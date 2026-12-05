@@ -122,20 +122,6 @@ public class LoansMvcController : Controller
         return RedirectToAction(nameof(Verification));
     }
 
-    [HttpGet]
-    public async Task<IActionResult> Verification()
-    {
-        ViewData["Title"] = "Loan Verification";
-        var loans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Include(l => l.Branch)
-            .Include(l => l.LoanProduct)
-            .OrderBy(l => l.Status)
-            .ThenByDescending(l => l.CreatedAtUtc)
-            .ToListAsync();
-        return View("~/Views/Loans/Verification.cshtml", loans);
-    }
-
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
