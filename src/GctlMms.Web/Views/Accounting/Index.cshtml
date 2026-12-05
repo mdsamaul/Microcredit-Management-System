@@ -1,0 +1,103 @@
+@model List<ChartOfAccount>
+@{
+    var vouchers = ViewBag.Vouchers as List<Voucher> ?? new();
+    var branches = ViewBag.Branches as List<Branch> ?? new();
+    var balances = ViewBag.AccountBalances as dynamic;
+}
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-scale-balanced text-primary me-2"></i>Double-Entry Accounting &amp; Vouchers</h1>
+        <div class="page-subtitle">Chart of Accounts (COA), Trial Balance &amp; Immutable Vouchers (MS SQL Server)</div>
+    </div>
+</div>
+
+<div class="mms-card mb-4">
+    <div class="mms-card-header"><h6><i class="fa-solid fa-file-invoice-dollar me-2"></i>Post Double-Entry Voucher (Dr = Cr)</h6></div>
+    <div class="mms-card-body">
+        <form asp-controller="AccountingMvc" asp-action="PostSimpleVoucher" method="post">
+            @Html.AntiForgeryToken()
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold">Branch *</label>
+                    <select name="branchId" class="form-select form-select-sm" required>
+                        @foreach (var b in branches) { <option value="@b.Id">@b.BranchCode — @b.NameEn</option> }
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-semibold">Type</label>
+                    <select name="voucherType" class="form-select form-select-sm">
+                        <option value="1">RV (Receipt)</option>
+                        <option value="2">PV (Payment)</option>
+                        <option value="3">JV (Journal)</option>
+                        <option value="4">CV (Contra)</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Debit Account (Dr) *</label>
+                    <select name="debitAccountId" class="form-select form-select-sm" required>
+                        @foreach (var c in Model) { <option value="@c.Id">@c.AccountCode — @c.NameEn</option> }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Credit Account (Cr) *</label>
+                    <select name="creditAccountId" class="form-select form-select-sm" required>
+                        @foreach (var c in Model) { <option value="@c.Id">@c.AccountCode — @c.NameEn</option> }
+                    </select>
+                </div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" required /></div>
+                <div class="col-md-10"><label class="form-label small fw-semibold">Narration *</label><input name="narration" class="form-control form-control-sm" placeholder="Describe transaction purpose..." required /></div>
+                <div class="col-md-2"><button type="submit" class="btn btn-navy btn-sm w-100">Post Voucher</button></div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Chart of Accounts (@Model.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Code</th><th>Account Name</th><th>Category</th><th class="num-col">Dr</th><th class="num-col">Cr</th></tr></thead>
+                    <tbody>
+                        @foreach (var a in Model)
+                        {
+                            decimal dr = 0m, cr = 0m;
+                            if (balances != null && balances.ContainsKey(a.Id)) { dr = balances[a.Id].Dr; cr = balances[a.Id].Cr; }
+                            <tr>
+                                <td><code>@a.AccountCode</code></td>
+                                <td><div class="fw-semibold small">@a.NameEn</div><div class="xsmall text-muted">@a.NameBn</div></td>
+                                <td><span class="badge bg-light text-dark border">@a.Category</span></td>
+                                <td class="num-col small">৳ @dr.ToString("N2")</td>
+                                <td class="num-col small">৳ @cr.ToString("N2")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Posted Vouchers (@vouchers.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Voucher No</th><th>Date</th><th>Narration</th><th class="num-col">Amount</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var v in vouchers)
+                        {
+                            <tr>
+                                <td><code>@v.VoucherNo</code></td>
+                                <td class="small">@v.PostingDate.ToString("yyyy-MM-dd")</td>
+                                <td class="small">@v.Narration</td>
+                                <td class="num-col fw-semibold">৳ @v.TotalDebit.ToString("N2")</td>
+                                <td><span class="badge @(v.Status == VoucherStatus.Posted ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger")">@v.Status</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>

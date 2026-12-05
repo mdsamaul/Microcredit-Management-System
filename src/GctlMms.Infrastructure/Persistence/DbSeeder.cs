@@ -320,5 +320,55 @@ public static class DbSeeder
             );
             await db.SaveChangesAsync();
         }
+
+        // 7. Seed Standard Microcredit Chart of Accounts (COA)
+        var anyCoa = await db.ChartOfAccounts.IgnoreQueryFilters().AnyAsync(c => c.TenantId == DefaultTenantId);
+        if (!anyCoa)
+        {
+            var coaList = new[]
+            {
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "1010", NameEn = "Cash in Hand", NameBn = "হাতে নগদ", Category = AccountCategory.Asset, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "1020", NameEn = "Cash at Bank", NameBn = "ব্যাংকে নগদ", Category = AccountCategory.Asset, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "1030", NameEn = "Loan Portfolio Receivable", NameBn = "প্রাপ্য ঋণ পোর্টফোলিও", Category = AccountCategory.Asset, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "2010", NameEn = "Member Savings Liability", NameBn = "সদস্য সঞ্চয় দায়", Category = AccountCategory.Liability, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "3010", NameEn = "Institutional Capital", NameBn = "প্রাতিষ্ঠানিক মূলধন", Category = AccountCategory.Equity, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "3020", NameEn = "Retained Earnings", NameBn = "অবণ্টিত মুনাফা", Category = AccountCategory.Equity, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "4010", NameEn = "Loan Interest Income", NameBn = "ঋণের সুদ আয়", Category = AccountCategory.Income, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "4020", NameEn = "Loan Processing Fee Income", NameBn = "ঋণ প্রসেসিং ফি আয়", Category = AccountCategory.Income, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "4030", NameEn = "Overdue Penalty Income", NameBn = "খেলাপি জরিমানা আয়", Category = AccountCategory.Income, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "5010", NameEn = "Staff Salary Expense", NameBn = "কর্মী বেতন ব্যয়", Category = AccountCategory.Expense, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "5020", NameEn = "Office Rent & Utilities", NameBn = "অফিস ভাড়া ও ইউটিলিটি", Category = AccountCategory.Expense, IsSystemAccount = true },
+                new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "5030", NameEn = "Savings Interest Expense", NameBn = "সঞ্চয় সুদ ব্যয়", Category = AccountCategory.Expense, IsSystemAccount = true }
+            };
+            db.ChartOfAccounts.AddRange(coaList);
+            await db.SaveChangesAsync();
+
+            // Seed Opening Capital Voucher (Dr Cash 500,000 + Dr Bank 1,000,000 / Cr Capital 1,500,000)
+            var cashAcc = coaList.First(x => x.AccountCode == "1010");
+            var bankAcc = coaList.First(x => x.AccountCode == "1020");
+            var capAcc = coaList.First(x => x.AccountCode == "3010");
+
+            var openingVoucher = new Voucher
+            {
+                TenantId = DefaultTenantId,
+                BranchId = dhakaBranch.Id,
+                VoucherNo = "JV-2026-0001",
+                VoucherType = VoucherType.JV,
+                PostingDate = new DateOnly(2026, 7, 1),
+                Narration = "Opening institutional capital & initial cash/bank balances (FY 2026-27)",
+                TotalDebit = 1500000m,
+                TotalCredit = 1500000m,
+                Status = VoucherStatus.Posted,
+                PostedBy = "System Admin",
+                Lines = new List<VoucherLine>
+                {
+                    new() { TenantId = DefaultTenantId, AccountId = cashAcc.Id, Debit = 500000m, Credit = 0m, Memo = "Opening Cash in Hand" },
+                    new() { TenantId = DefaultTenantId, AccountId = bankAcc.Id, Debit = 1000000m, Credit = 0m, Memo = "Opening Cash at Bank" },
+                    new() { TenantId = DefaultTenantId, AccountId = capAcc.Id, Debit = 0m, Credit = 1500000m, Memo = "Institutional Capital" }
+                }
+            };
+            db.Vouchers.Add(openingVoucher);
+            await db.SaveChangesAsync();
+        }
     }
 }
