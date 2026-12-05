@@ -1241,9 +1241,6 @@
     if (!parent) return true;
     if (SKIP_TAGS.has(parent.tagName)) return true;
     if (parent.closest('.lang-btn')) return true;
-    // Skip elements already natively translated in both EN & BN by app.js
-    if (parent.hasAttribute('data-i18n')) return true;
-    if (parent.id === 'topbar-org-name' || parent.id === 'topbar-breadcrumb') return true;
     return false;
   }
 
@@ -1270,7 +1267,6 @@
   function processElementAttrs(el, lang) {
     if (!el || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) return;
     if (el.classList && el.classList.contains('lang-btn')) return;
-    if (el.id === 'global-search-input') return;
 
     let saved = origAttrMap.get(el);
     for (let i = 0; i < TRANSLATE_ATTRS.length; i++) {
@@ -1330,11 +1326,13 @@
         document.getElementById('globalModal'),
         document.getElementById('confirmModal'),
         document.getElementById('print-area'),
-        document.getElementById('toast-container')
+        document.getElementById('toast-container'),
+        ...document.querySelectorAll('.modal')
       ];
       targets.forEach(el => {
         if (el) translateSubtree(el, activeLang);
       });
+      updateTrackedCharts(activeLang);
     } finally {
       observeBody();
     }
@@ -1368,10 +1366,41 @@
   }
 
   /* -------------------- 5. CHART.JS TRANSLATION HOOK -------------------- */
+  const trackedCharts = [];
+
+  function updateChartLang(chart, lang) {
+    if (!chart || !chart.data) return;
+    if (Array.isArray(chart.__origLabels)) {
+      chart.data.labels = chart.__origLabels.map(lbl =>
+        lang === 'bn' && typeof lbl === 'string' ? translateText(lbl) : lbl
+      );
+    }
+    if (Array.isArray(chart.data.datasets) && Array.isArray(chart.__origDsLabels)) {
+      chart.data.datasets.forEach((ds, idx) => {
+        const orig = chart.__origDsLabels[idx];
+        if (ds && typeof orig === 'string') {
+          ds.label = lang === 'bn' ? translateText(orig) : orig;
+        }
+      });
+    }
+    chart.update('none');
+  }
+
+  function updateTrackedCharts(lang) {
+    trackedCharts.forEach(ch => updateChartLang(ch, lang));
+  }
+
   function installChartHook() {
     if (!window.Chart || window.Chart.__gctlI18nWrapped) return;
     const OrigChart = window.Chart;
     const WrappedChart = function (ctx, config) {
+      const origLabels = (config && config.data && Array.isArray(config.data.labels))
+        ? config.data.labels.slice()
+        : null;
+      const origDsLabels = (config && config.data && Array.isArray(config.data.datasets))
+        ? config.data.datasets.map(ds => (ds && typeof ds.label === 'string' ? ds.label : null))
+        : null;
+
       if (activeLang === 'bn' && config && config.data) {
         if (Array.isArray(config.data.labels)) {
           config.data.labels = config.data.labels.map(lbl =>
@@ -1386,7 +1415,11 @@
           });
         }
       }
-      return new OrigChart(ctx, config);
+      const instance = new OrigChart(ctx, config);
+      instance.__origLabels = origLabels;
+      instance.__origDsLabels = origDsLabels;
+      trackedCharts.push(instance);
+      return instance;
     };
     WrappedChart.prototype = OrigChart.prototype;
     Object.setPrototypeOf(WrappedChart, OrigChart);
@@ -1394,14 +1427,16 @@
     window.Chart = WrappedChart;
   }
 
+  installChartHook();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
       installChartHook();
       startObserver();
+      if (activeLang === 'bn') applyFullTranslation('bn');
     });
   } else {
-    installChartHook();
     startObserver();
+    if (activeLang === 'bn') applyFullTranslation('bn');
   }
 
   // Expose global API for app.js
