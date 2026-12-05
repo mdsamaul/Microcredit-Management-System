@@ -31,12 +31,14 @@ public class DashboardController : Controller
             .Where(c => c.Status == CollectionStatus.Posted)
             .ToListAsync();
         var savingsAccts = await _db.SavingsAccounts.AsNoTracking().ToListAsync();
+        var branches = await _db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
+        var branchCodeById = branches.ToDictionary(b => b.Id, b => b.BranchCode);
         var savingsTx = await _db.SavingsTransactions.AsNoTracking()
-            .Include(t => t.Member).Include(t => t.Branch)
+            .Include(t => t.Member)
             .ToListAsync();
         var withdrawals = await _db.SavingsWithdrawalRequests.AsNoTracking()
             .Include(w => w.Member)
-            .Where(w => w.Status == WithdrawalStatus.Pending || w.Status == WithdrawalStatus.Approved)
+            .Where(w => w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved)
             .ToListAsync();
 
         var totalMembers = members.Count;
@@ -59,7 +61,7 @@ public class DashboardController : Controller
         var todaySavings = savingsTx.Where(t => t.TransactionDate == today && t.Type == SavingsTransactionType.Deposit).Sum(t => t.Amount);
         var totalSavingsBal = savingsAccts.Sum(s => s.Balance);
         var pendingApps = loans.Count(l => l.Status == LoanStatus.Pending || l.Status == LoanStatus.Verified || l.Status == LoanStatus.Returned);
-        var pendingWithdrawals = withdrawals.Count(w => w.Status == WithdrawalStatus.Pending);
+        var pendingWithdrawals = withdrawals.Count(w => w.Status == WithdrawalRequestStatus.Pending);
         var pendingKyc = members.Count(m => m.VerificationStatus == KycVerificationStatus.Pending);
         var pendingApprovals = pendingApps + pendingWithdrawals + pendingKyc;
 
@@ -67,14 +69,14 @@ public class DashboardController : Controller
         var cashAcc = await _db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.AccountCode == "1010");
         var bankAcc = await _db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.AccountCode == "1020");
 
-        decimal cashBal = cashAcc?.OpeningBalance ?? 0m;
+        decimal cashBal = 0m;
         if (cashAcc is not null)
         {
             cashBal += await _db.VoucherLines
                 .Where(v => v.AccountId == cashAcc.Id && v.Voucher != null && v.Voucher.Status == VoucherStatus.Posted)
                 .SumAsync(v => (decimal?)(v.Debit - v.Credit)) ?? 0m;
         }
-        decimal bankBal = bankAcc?.OpeningBalance ?? 0m;
+        decimal bankBal = 0m;
         if (bankAcc is not null)
         {
             bankBal += await _db.VoucherLines
@@ -100,7 +102,6 @@ public class DashboardController : Controller
         ViewBag.BankBalance = bankBal;
 
         // 4 Charts Data
-        var branches = await _db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
         ViewBag.BranchLabelsJson = JsonSerializer.Serialize(branches.Select(b => b.NameEn));
         ViewBag.BranchDisbJson = JsonSerializer.Serialize(branches.Select(b => loans.Where(l => l.BranchId == b.Id && (l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)).Sum(l => l.ApprovedAmount)));
         ViewBag.BranchColJson = JsonSerializer.Serialize(branches.Select(b => collections.Where(c => c.BranchId == b.Id).Sum(c => c.TotalPaid)));
@@ -133,8 +134,8 @@ public class DashboardController : Controller
         // Recent Transactions (merged)
         var recentTx = new List<DashboardTxRow>();
         recentTx.AddRange(collections.Select(c => new DashboardTxRow(c.CollectionDate, c.ReceiptNo, "Loan Collection", c.Member?.FullName ?? "-", c.Branch?.BranchCode ?? "-", c.TotalPaid, true)));
-        recentTx.AddRange(savingsTx.Select(t => new DashboardTxRow(t.TransactionDate, t.ReceiptNo, $"Savings {t.Type}", t.Member?.FullName ?? "-", t.Branch?.BranchCode ?? "-", t.Amount, t.Type == SavingsTransactionType.Deposit)));
-        recentTx.AddRange(loans.Where(l => l.DisbursedDate != null).Select(l => new DashboardTxRow(l.DisbursedDate!.Value, l.LoanCode, "Loan Disbursement", l.Member?.FullName ?? "-", l.Branch?.BranchCode ?? "-", l.NetDisbursement, false)));
+        recentTx.AddRange(savingsTx.Select(t => new DashboardTxRow(t.TransactionDate, t.ReceiptNo, $"Savings {t.Type}", t.Member?.FullName ?? "-", branchCodeById.GetValueOrDefault(t.BranchId, "-"), t.Amount, t.Type == SavingsTransactionType.Deposit)));
+        recentTx.AddRange(loans.Where(l => l.DisbursedDate != null).Select(l => new DashboardTxRow(l.DisbursedDate!.Value, l.LoanCode, "Loan Disbursement", l.Member?.FullName ?? "-", l.Branch?.BranchCode ?? "-", l.NetDisbursedAmount, false)));
         ViewBag.RecentTransactions = recentTx.OrderByDescending(x => x.Date).ThenByDescending(x => x.Ref).Take(8).ToList();
 
         // Pending Tasks & Approvals
