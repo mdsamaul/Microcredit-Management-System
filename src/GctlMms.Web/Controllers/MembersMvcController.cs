@@ -282,7 +282,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> ChangeStatus(Guid id, MemberStatus newStatus, string reason)
+    public async Task<IActionResult> ChangeStatus(Guid id, MemberStatus newStatus, string reason, string? returnTo = null)
     {
         var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == id);
         if (member is null) return NotFound();
@@ -290,7 +290,7 @@ public class MembersMvcController : Controller
         if (newStatus == MemberStatus.Closed && await _db.Loans.AnyAsync(l => l.MemberId == id && l.Status == LoanStatus.Active))
         {
             TempData["Error"] = "Cannot close member while active loans remain unpaid.";
-            return RedirectToAction(nameof(Details), new { id });
+            return returnTo == "status" ? RedirectToAction(nameof(Status)) : RedirectToAction(nameof(Details), new { id });
         }
 
         member.Status = newStatus;
@@ -314,7 +314,7 @@ public class MembersMvcController : Controller
 
         await _db.SaveChangesAsync();
         TempData["Success"] = $"Member {member.MemberCode} status updated to {newStatus}.";
-        return RedirectToAction(nameof(Details), new { id });
+        return returnTo == "status" ? RedirectToAction(nameof(Status)) : RedirectToAction(nameof(Details), new { id });
     }
 
     public async Task<IActionResult> Profile()
@@ -394,8 +394,17 @@ public class MembersMvcController : Controller
 
     public async Task<IActionResult> Status()
     {
-        ViewData["Title"] = "Member Status Control";
+        ViewData["Title"] = "Member Status";
         var members = await _db.Members.AsNoTracking().Include(m => m.Branch).OrderBy(m => m.MemberCode).ToListAsync();
+        ViewBag.LoanCounts = await _db.Loans.AsNoTracking()
+            .Where(l => l.Status == LoanStatus.Active)
+            .GroupBy(l => l.MemberId)
+            .Select(g => new { MemberId = g.Key, Cnt = g.Count() })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Cnt);
+        ViewBag.SavingsTotals = await _db.SavingsAccounts.AsNoTracking()
+            .GroupBy(s => s.MemberId)
+            .Select(g => new { MemberId = g.Key, Bal = g.Sum(x => x.Balance) })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Bal);
         return View("~/Views/Members/Status.cshtml", members);
     }
 }
