@@ -192,9 +192,11 @@ public class MembersMvcController : Controller
         if (member is null) return NotFound();
 
         ViewData["Title"] = $"Member Profile — {member.MemberCode}";
+        ViewBag.AllMembers = await _db.Members.AsNoTracking().OrderBy(m => m.MemberCode).ToListAsync();
         ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
-        ViewBag.Loans = await _db.Loans.AsNoTracking().Include(l => l.LoanProduct).Where(l => l.MemberId == id).OrderByDescending(l => l.CreatedAtUtc).ToListAsync();
+        ViewBag.Loans = await _db.Loans.AsNoTracking().Include(l => l.LoanProduct).Include(l => l.ScheduleItems).Where(l => l.MemberId == id).OrderByDescending(l => l.CreatedAtUtc).ToListAsync();
         ViewBag.Savings = await _db.SavingsAccounts.AsNoTracking().Where(s => s.MemberId == id).ToListAsync();
+        ViewBag.SavingsTransactions = await _db.SavingsTransactions.AsNoTracking().Include(t => t.SavingsAccount).Where(t => t.MemberId == id).OrderByDescending(t => t.TransactionDate).ThenByDescending(t => t.CreatedAtUtc).Take(15).ToListAsync();
         ViewBag.Audits = await _db.AuditLogs.AsNoTracking().Where(a => a.RefId == member.MemberCode).OrderByDescending(a => a.TimestampUtc).Take(10).ToListAsync();
 
         return View("~/Views/Members/Details.cshtml", member);
