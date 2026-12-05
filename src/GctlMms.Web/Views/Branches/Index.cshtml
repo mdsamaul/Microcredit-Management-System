@@ -10,23 +10,31 @@
     </button>
 </div>
 
-<!-- 4 KPI Cards matching prototype -->
-<div class="kpi-grid mb-4">
-    <div class="kpi-card kpi-blue">
-        <div><div class="kpi-label">TOTAL BRANCHES</div><div class="kpi-value">@ViewBag.TotalBranches</div></div>
-        <div class="kpi-icon"><i class="fa-solid fa-building"></i></div>
+<!-- 4 Equal KPI Cards matching prototype -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div><div class="kpi-label">TOTAL BRANCHES</div><div class="kpi-value">@ViewBag.TotalBranches</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-building"></i></div>
+        </div>
     </div>
-    <div class="kpi-card kpi-green">
-        <div><div class="kpi-label">ACTIVE BRANCHES</div><div class="kpi-value">@ViewBag.ActiveBranches</div></div>
-        <div class="kpi-icon"><i class="fa-solid fa-circle-check"></i></div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-green h-100">
+            <div><div class="kpi-label">ACTIVE BRANCHES</div><div class="kpi-value">@ViewBag.ActiveBranches</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-check"></i></div>
+        </div>
     </div>
-    <div class="kpi-card kpi-blue">
-        <div><div class="kpi-label">TOTAL NETWORK MEMBERS</div><div class="kpi-value">@ViewBag.TotalMembers</div></div>
-        <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div><div class="kpi-label">TOTAL NETWORK MEMBERS</div><div class="kpi-value">@ViewBag.TotalMembers</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
+        </div>
     </div>
-    <div class="kpi-card kpi-amber">
-        <div><div class="kpi-label">GROSS LOAN PORTFOLIO</div><div class="kpi-value">৳ @(((decimal)ViewBag.GrossPortfolio).ToString("N2"))</div></div>
-        <div class="kpi-icon"><i class="fa-solid fa-hand-holding-dollar"></i></div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-amber h-100">
+            <div><div class="kpi-label">GROSS LOAN PORTFOLIO</div><div class="kpi-value">৳ @(((decimal)ViewBag.GrossPortfolio).ToString("N2"))</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-hand-holding-dollar"></i></div>
+        </div>
     </div>
 </div>
 
@@ -46,6 +54,7 @@
                     <th class="num-col">ACTIVE LOANS</th>
                     <th class="num-col">OUTSTANDING</th>
                     <th class="num-col">SAVINGS</th>
+                    <th class="num-col">CASH BAL</th>
                     <th>STATUS</th>
                     <th class="text-end">ACTIONS</th>
                 </tr>
@@ -71,9 +80,10 @@
                         <td class="num-col fw-semibold">@r.ActiveLoanCount</td>
                         <td class="num-col fw-semibold">৳ @r.Outstanding.ToString("N2")</td>
                         <td class="num-col fw-semibold text-success">৳ @r.Savings.ToString("N2")</td>
+                        <td class="num-col fw-semibold">৳ @r.CashBalance.ToString("N2")</td>
                         <td>
                             <span class="status-badge @(b.IsActive ? "badge-active" : "badge-inactive")">
-                                @(b.IsActive ? "Active" : "Inactive")
+                                &bull; @(b.IsActive ? "Active" : "Inactive")
                             </span>
                         </td>
                         <td class="text-end">
