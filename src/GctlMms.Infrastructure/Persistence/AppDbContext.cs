@@ -33,6 +33,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<SavingsTransaction> SavingsTransactions => Set<SavingsTransaction>();
     public DbSet<SavingsWithdrawalRequest> SavingsWithdrawalRequests => Set<SavingsWithdrawalRequest>();
     public DbSet<SavingsInterestRun> SavingsInterestRuns => Set<SavingsInterestRun>();
+    public DbSet<ChartOfAccount> ChartOfAccounts => Set<ChartOfAccount>();
+    public DbSet<Voucher> Vouchers => Set<Voucher>();
+    public DbSet<VoucherLine> VoucherLines => Set<VoucherLine>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -337,6 +340,52 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.PostedBy).HasMaxLength(120).IsRequired();
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.RunCode }).IsUnique();
+        });
+
+        // ChartOfAccount Configuration
+        builder.Entity<ChartOfAccount>(e =>
+        {
+            e.ToTable("ChartOfAccounts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.AccountCode).HasMaxLength(20).IsRequired();
+            e.Property(x => x.NameEn).HasMaxLength(160).IsRequired();
+            e.Property(x => x.NameBn).HasMaxLength(160).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.AccountCode }).IsUnique();
+        });
+
+        // Voucher Configuration (Immutable Double-Entry Ledger)
+        builder.Entity<Voucher>(e =>
+        {
+            e.ToTable("Vouchers");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.VoucherNo).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Narration).HasMaxLength(500).IsRequired();
+            e.Property(x => x.ReferenceNo).HasMaxLength(64);
+            e.Property(x => x.TotalDebit).HasPrecision(18, 2);
+            e.Property(x => x.TotalCredit).HasPrecision(18, 2);
+            e.Property(x => x.PostedBy).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ReversalReason).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.VoucherNo }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.PostingDate });
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // VoucherLine Configuration
+        builder.Entity<VoucherLine>(e =>
+        {
+            e.ToTable("VoucherLines");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Debit).HasPrecision(18, 2);
+            e.Property(x => x.Credit).HasPrecision(18, 2);
+            e.Property(x => x.Memo).HasMaxLength(300);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.AccountId, x.VoucherId });
+            e.HasOne(x => x.Voucher).WithMany(v => v.Lines).HasForeignKey(x => x.VoucherId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Account).WithMany(a => a.VoucherLines).HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Restrict);
         });
 
         // ApplicationUser Multi-Tenant Index
