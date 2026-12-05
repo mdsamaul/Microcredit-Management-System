@@ -1,76 +1,230 @@
 @model List<RecoveryCase>
 @{
-    var activeLoans = ViewBag.ActiveLoans as List<Loan> ?? new();
+    ViewData["Title"] = "Recovery Management";
+    var activeLoans = ViewBag.ActiveLoans as List<Loan> ?? new List<Loan>();
+    Guid? selectedLoanId = ViewBag.SelectedLoanId as Guid?;
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+    int GetLoanDpd(Loan? loan)
+    {
+        if (loan is null) return 0;
+        var oldest = loan.ScheduleItems
+            .Where(s => s.Status != ScheduleItemStatus.Paid && s.Status != ScheduleItemStatus.Advance && s.DueDate < today && (s.TotalDue - s.TotalPaid) > 0.01m)
+            .OrderBy(s => s.DueDate)
+            .FirstOrDefault();
+        return oldest is not null ? Math.Max(0, today.DayNumber - oldest.DueDate.DayNumber) : 0;
+    }
+
+    string FormatStage(RecoveryStage st) => st switch
+    {
+        RecoveryStage.SoftReminder => "Soft Reminder",
+        RecoveryStage.FieldVisit => "Field Visit",
+        RecoveryStage.ManagerEscalation => "Manager Escalation",
+        RecoveryStage.FinalLegalNotice => "Final Legal Notice",
+        RecoveryStage.Recovered => "Recovered",
+        _ => st.ToString()
+    };
+
+    var overdueLoans = activeLoans.Where(l => GetLoanDpd(l) > 0).ToList();
+    var targetLoans = overdueLoans.Any() ? overdueLoans : activeLoans;
+    var openCases = Model.Count(c => !c.IsRecovered);
+    var recoveredCases = Model.Count(c => c.IsRecovered);
+    var totalPromised = Model.Where(c => !c.IsRecovered).Sum(c => c.PromisedAmount);
+    var canManage = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.LoanOfficer);
 }
 
-<div class="page-header mb-3">
+<div class="page-header">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-phone-volume text-primary me-2"></i>Recovery Management</h1>
+        <h1 class="page-title"><i class="fa-solid fa-user-clock text-danger"></i> Recovery Management</h1>
         <div class="page-subtitle">Track delinquent account follow-ups, field visits, promises-to-pay &amp; recovery escalations</div>
+    </div>
+    @if (canManage)
+    {
+        <button type="button" class="btn btn-navy btn-sm" data-bs-toggle="modal" data-bs-target="#recoveryFollowUpModal" @(!targetLoans.Any() ? "disabled" : "")>
+            <i class="fa-solid fa-plus me-1"></i>Log Recovery Follow-up
+        </button>
+    }
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-md-4">
+        <div class="kpi-card kpi-red">
+            <div>
+                <div class="kpi-label">Open Recovery Cases</div>
+                <div class="kpi-value">@openCases</div>
+                <div class="kpi-sub">@overdueLoans.Count overdue loan(s) in branch</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-bullhorn"></i></div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-amber">
+            <div>
+                <div class="kpi-label">Active Promises-to-Pay</div>
+                <div class="kpi-value">৳ @totalPromised.ToString("N2")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-handshake"></i></div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-green">
+            <div>
+                <div class="kpi-label">Cases Recovered / Closed</div>
+                <div class="kpi-value">@recoveredCases</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-check"></i></div>
+        </div>
     </div>
 </div>
 
-<div class="row g-3">
-    <div class="col-lg-5">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Log Recovery Follow-up / Field Visit</h6></div>
-            <div class="mms-card-body">
-                <form asp-controller="CollectionsMvc" asp-action="LogRecovery" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold">Select Loan *</label>
-                        <select name="loanId" class="form-select form-select-sm" required>
-                            @foreach (var l in activeLoans) { <option value="@l.Id">@l.LoanCode &mdash; @l.Member?.FullName</option> }
-                        </select>
-                    </div>
-                    <div class="row g-2 mb-2">
-                        <div class="col-6">
+<div class="mms-card">
+    <div class="mms-card-header">
+        <h6>Recovery Action Register (@Model.Count)</h6>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms">
+            <thead>
+                <tr>
+                    <th>Case ID</th>
+                    <th>Loan &amp; Member</th>
+                    <th>Officer</th>
+                    <th>Stage</th>
+                    <th>Promise Date</th>
+                    <th class="num-col">Promised Amt</th>
+                    <th>Follow-up Notes</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var c in Model)
+                    {
+                        var dpd = GetLoanDpd(c.Loan);
+                        <tr>
+                            <td>
+                                <code>@c.CaseCode</code>
+                                <div class="xsmall text-muted">@c.FollowUpDate.ToString("yyyy-MM-dd")</div>
+                            </td>
+                            <td class="small">
+                                <strong>@(c.Member?.FullName ?? "-")</strong>
+                                <div class="xsmall text-muted"><code>@(c.Loan?.LoanCode ?? "-")</code> &bull; DPD: @(dpd)d</div>
+                            </td>
+                            <td class="small">@c.OfficerName</td>
+                            <td><span class="badge bg-light text-navy border">@FormatStage(c.Stage)</span></td>
+                            <td class="small fw-semibold">@(c.PromiseToPayDate?.ToString("yyyy-MM-dd") ?? "-")</td>
+                            <td class="num-col fw-semibold">৳ @c.PromisedAmount.ToString("N2")</td>
+                            <td class="small text-muted" style="max-width:240px">@c.Notes</td>
+                            <td>
+                                @if (c.IsRecovered)
+                                {
+                                    <span class="status-badge bg-success-subtle text-success">&bull; Paid</span>
+                                }
+                                else
+                                {
+                                    <span class="status-badge bg-warning-subtle text-warning">&bull; Pending</span>
+                                }
+                            </td>
+                            <td>
+                                <div class="btn-group btn-group-sm">
+                                    @if (!c.IsRecovered && canManage)
+                                    {
+                                        <form asp-action="MarkRecovered" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@c.Id" />
+                                            <button type="submit" class="btn btn-outline-success btn-sm" title="Mark Recovered">
+                                                <i class="fa-solid fa-check"></i>
+                                            </button>
+                                        </form>
+                                    }
+                                    <a asp-controller="CollectionsMvc" asp-action="Index" asp-route-loanId="@c.LoanId" class="btn btn-outline-navy btn-sm" title="Collect">
+                                        <i class="fa-solid fa-coins"></i>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr>
+                        <td colspan="9" class="text-center text-muted py-4">No recovery cases logged yet.</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@if (canManage)
+{
+    <div class="modal fade" id="recoveryFollowUpModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form asp-controller="CollectionsMvc" asp-action="LogRecovery" method="post" class="modal-content">
+                @Html.AntiForgeryToken()
+                <div class="modal-header">
+                    <h6 class="modal-title fw-bold">Log Recovery Follow-up / Field Visit</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2">
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Select Loan *</label>
+                            <select name="loanId" class="form-select form-select-sm" required>
+                                @foreach (var l in targetLoans)
+                                {
+                                    var dpd = GetLoanDpd(l);
+                                    <option value="@l.Id" selected="@(selectedLoanId == l.Id)">@l.LoanCode — @(l.Member?.FullName ?? "-") (DPD: @(dpd)d)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
                             <label class="form-label small fw-semibold">Recovery Stage</label>
                             <select name="stage" class="form-select form-select-sm">
                                 <option value="0">Soft Reminder</option>
                                 <option value="1">Field Visit</option>
                                 <option value="2">Manager Escalation</option>
                                 <option value="3">Final Legal Notice</option>
-                                <option value="4">Recovered</option>
                             </select>
                         </div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Promised Amt (৳)</label><input type="number" name="promisedAmount" class="form-control form-control-sm" value="0" /></div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Assigned Officer</label>
+                            <input name="officerName" class="form-control form-control-sm" value="@(User.Identity?.Name ?? "Admin")" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Promise-to-Pay Date</label>
+                            <input type="date" name="promiseDate" class="form-control form-control-sm" value="@today.AddDays(4).ToString("yyyy-MM-dd")" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Promised Amount (৳)</label>
+                            <input type="number" name="promisedAmount" class="form-control form-control-sm" value="2500" min="0" step="0.01" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Visit / Call Notes *</label>
+                            <textarea name="notes" class="form-control form-control-sm" rows="2" placeholder="Record borrower commitment or site observation..." required></textarea>
+                        </div>
                     </div>
-                    <div class="mb-2"><label class="form-label small fw-semibold">Promise-to-Pay Date</label><input type="date" name="promiseDate" class="form-control form-control-sm" /></div>
-                    <div class="mb-3"><label class="form-label small fw-semibold">Visit / Call Notes *</label><input name="notes" class="form-control form-control-sm" placeholder="Record borrower commitment or site observation..." required /></div>
-                    <button type="submit" class="btn btn-navy btn-sm w-100">Save Follow-up</button>
-                </form>
-            </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm">Save Follow-up</button>
+                </div>
+            </form>
         </div>
     </div>
-    <div class="col-lg-7">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Recovery Cases (@Model.Count)</h6></div>
-            <div class="table-responsive">
-                <table class="table table-mms mb-0 align-middle">
-                    <thead><tr><th>CASE ID</th><th>LOAN</th><th>MEMBER</th><th>STAGE</th><th>PROMISED</th><th>NOTES</th></tr></thead>
-                    <tbody>
-                        @if (Model.Any())
-                        {
-                            foreach (var r in Model)
-                            {
-                                <tr>
-                                    <td><code>@r.CaseCode</code></td>
-                                    <td><code>@r.Loan?.LoanCode</code></td>
-                                    <td class="small fw-semibold">@r.Member?.FullName</td>
-                                    <td><span class="badge bg-warning-subtle text-warning">@r.Stage</span></td>
-                                    <td class="small">৳ @r.PromisedAmount.ToString("N2")</td>
-                                    <td class="small">@r.Notes</td>
-                                </tr>
-                            }
-                        }
-                        else
-                        {
-                            <tr><td colspan="6" class="text-center text-muted py-4">No recovery cases logged yet.</td></tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-</div>
+}
+
+@if (selectedLoanId.HasValue && canManage)
+{
+    @section Scripts {
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                const modalEl = document.getElementById('recoveryFollowUpModal');
+                if (modalEl && window.bootstrap) {
+                    new bootstrap.Modal(modalEl).show();
+                }
+            });
+        </script>
+    }
+}

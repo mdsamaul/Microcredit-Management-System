@@ -137,13 +137,17 @@ public class CollectionsMvcController : Controller
         return View("~/Views/Collections/OverduePar.cshtml", loans);
     }
 
-    public async Task<IActionResult> Recovery()
+    public async Task<IActionResult> Recovery(Guid? loanId = null)
     {
         ViewData["Title"] = "Recovery Management";
+        ViewBag.SelectedLoanId = loanId;
         ViewBag.ActiveLoans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member).Where(l => l.Status == LoanStatus.Active).OrderBy(l => l.LoanCode).ToListAsync();
+            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active)
+            .OrderBy(l => l.LoanCode).ToListAsync();
         var cases = await _db.RecoveryCases.AsNoTracking()
-            .Include(r => r.Loan).Include(r => r.Member)
+            .Include(r => r.Loan).ThenInclude(l => l!.ScheduleItems)
+            .Include(r => r.Member)
             .OrderByDescending(r => r.CreatedAtUtc).ToListAsync();
         return View("~/Views/Collections/Recovery.cshtml", cases);
     }
@@ -299,7 +303,7 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> LogRecovery(Guid loanId, RecoveryStage stage, DateOnly? promiseDate, decimal promisedAmount, string notes)
+    public async Task<IActionResult> LogRecovery(Guid loanId, RecoveryStage stage, DateOnly? promiseDate, decimal promisedAmount, string notes, string? officerName = null)
     {
         var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == loanId);
         if (loan is null || string.IsNullOrWhiteSpace(notes))
@@ -319,13 +323,29 @@ public class CollectionsMvcController : Controller
             Stage = stage,
             PromiseToPayDate = promiseDate,
             PromisedAmount = promisedAmount,
-            OfficerName = _tenant.UserName ?? "system",
+            OfficerName = string.IsNullOrWhiteSpace(officerName) ? (_tenant.UserName ?? "system") : officerName.Trim(),
             Notes = notes.Trim(),
             IsRecovered = stage == RecoveryStage.Recovered
         });
         await _db.SaveChangesAsync();
 
         TempData["Success"] = "Recovery follow-up logged.";
+        return RedirectToAction(nameof(Recovery));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> MarkRecovered(Guid id)
+    {
+        var c = await _db.RecoveryCases.FirstOrDefaultAsync(x => x.Id == id);
+        if (c is not null && !c.IsRecovered)
+        {
+            c.IsRecovered = true;
+            c.Stage = RecoveryStage.Recovered;
+            await _db.SaveChangesAsync();
+            TempData["Success"] = $"Recovery case {c.CaseCode} marked Recovered.";
+        }
         return RedirectToAction(nameof(Recovery));
     }
 }
