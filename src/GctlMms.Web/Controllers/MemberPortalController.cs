@@ -127,4 +127,27 @@ public class MemberPortalController : ControllerBase
 
         return Ok(new { loan.Id, loan.LoanCode, status = loan.Status.ToString(), schedule = rows });
     }
+
+    [HttpGet("receipts")]
+    public async Task<IActionResult> GetMyReceipts()
+    {
+        var memberIdClaim = User.FindFirstValue("member_id");
+        if (!Guid.TryParse(memberIdClaim, out var memberId))
+            return Unauthorized();
+
+        var receipts = await _db.LoanCollections.AsNoTracking()
+            .Include(c => c.Loan)
+            .Where(c => c.MemberId == memberId)
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .Select(c => new
+            {
+                c.Id, c.ReceiptNo, c.CollectionDate,
+                loanCode = c.Loan != null ? c.Loan.LoanCode : "",
+                c.PrincipalPaid, c.InterestPaid, c.PenaltyPaid, c.TotalPaid,
+                status = c.Status.ToString()
+            })
+            .ToListAsync();
+
+        return Ok(receipts);
+    }
 }
