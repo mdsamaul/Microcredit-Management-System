@@ -24,11 +24,12 @@ public class MembersMvcController : Controller
         _userManager = userManager;
     }
 
-    public async Task<IActionResult> Index(string? search)
+    public async Task<IActionResult> Index(string? search, MemberStatus? status, KycVerificationStatus? verificationStatus)
     {
-        ViewData["Title"] = "Member Management";
+        ViewData["Title"] = "Member List";
         ViewBag.Search = search;
-        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+        ViewBag.StatusFilter = status;
+        ViewBag.VerifyFilter = verificationStatus;
 
         var q = _db.Members.AsNoTracking().Include(m => m.Branch).Include(m => m.Nominee).AsQueryable();
         if (!string.IsNullOrWhiteSpace(search))
@@ -36,9 +37,43 @@ public class MembersMvcController : Controller
             var s = search.Trim();
             q = q.Where(m => m.MemberCode.Contains(s) || m.FullName.Contains(s) || m.Phone.Contains(s) || m.NidNumber.Contains(s));
         }
+        if (status.HasValue) q = q.Where(m => m.Status == status.Value);
+        if (verificationStatus.HasValue) q = q.Where(m => m.VerificationStatus == verificationStatus.Value);
 
         var members = await q.OrderByDescending(m => m.CreatedAtUtc).ToListAsync();
+        ViewBag.LoanCounts = await _db.Loans.AsNoTracking()
+            .Where(l => l.Status == LoanStatus.Active)
+            .GroupBy(l => l.MemberId)
+            .Select(g => new { MemberId = g.Key, Cnt = g.Count() })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Cnt);
+        ViewBag.SavingsTotals = await _db.SavingsAccounts.AsNoTracking()
+            .GroupBy(s => s.MemberId)
+            .Select(g => new { MemberId = g.Key, Bal = g.Sum(x => x.Balance) })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Bal);
+
         return View("~/Views/Members/Index.cshtml", members);
+    }
+
+    [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> Register()
+    {
+        ViewData["Title"] = "Member Registration";
+        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+        return View("~/Views/Members/Register.cshtml");
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> ExportCsv()
+    {
+        var members = await _db.Members.AsNoTracking().Include(m => m.Branch).OrderBy(m => m.MemberCode).ToListAsync();
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("MemberID,Name,Branch,Phone,NID,Verification,Status");
+        foreach (var m in members)
+        {
+            sb.AppendLine($"\"{m.MemberCode}\",\"{m.FullName}\",\"{m.Branch?.BranchCode}\",\"{m.Phone}\",\"{m.NidNumber}\",\"{m.VerificationStatus}\",\"{m.Status}\"");
+        }
+        return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", "members_list.csv");
     }
 
     [HttpPost]
@@ -47,14 +82,15 @@ public class MembersMvcController : Controller
     public async Task<IActionResult> Register(
         Guid branchId, string fullName, string? fullNameBn, string fatherOrSpouseName,
         DateOnly dateOfBirth, string gender, string occupation, decimal monthlyIncome,
-        string phone, string nidNumber, string presentAddress, string permanentAddress,
-        string nomineeName, string nomineeRelation, string nomineeNid, string nomineePhone)
+        string phone, string? email, string nidNumber, string presentAddress, string permanentAddress,
+        string? photoBase64, string? nidDocName, DateOnly? registrationDate,
+        string nomineeName, string nomineeRelation, string nomineeNid, string nomineePhone, decimal nomineeSharePercent, string? nomineeAddress)
     {
         var branch = await _db.Branches.FirstOrDefaultAsync(b => b.Id == branchId && b.IsActive);
         if (branch is null)
         {
             TempData["Error"] = "Please select a valid branch.";
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(nameof(Register));
         }
 
         var seq = await _db.Members.CountAsync(m => m.BranchId == branch.Id) + 1001;
@@ -79,7 +115,11 @@ public class MembersMvcController : Controller
             Occupation = occupation.Trim(),
             MonthlyIncome = monthlyIncome,
             Phone = phone.Trim(),
+            Email = email?.Trim(),
             NidNumber = nidNumber.Trim(),
+            NidDocName = string.IsNullOrWhiteSpace(nidDocName) ? $"nid_{portalUserName}.jpg" : nidDocName.Trim(),
+            PhotoBase64 = photoBase64,
+            RegistrationDate = registrationDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
             PresentAddress = presentAddress.Trim(),
             PermanentAddress = string.IsNullOrWhiteSpace(permanentAddress) ? presentAddress.Trim() : permanentAddress.Trim(),
             VerificationStatus = KycVerificationStatus.Pending,
@@ -92,7 +132,8 @@ public class MembersMvcController : Controller
                 Relation = string.IsNullOrWhiteSpace(nomineeRelation) ? "Spouse" : nomineeRelation,
                 NidNumber = nomineeNid.Trim(),
                 Phone = nomineePhone.Trim(),
-                SharePercent = 100m
+                SharePercent = nomineeSharePercent <= 0 ? 100m : nomineeSharePercent,
+                Address = nomineeAddress?.Trim()
             }
         };
 

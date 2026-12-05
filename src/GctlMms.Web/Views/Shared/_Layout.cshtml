@@ -71,7 +71,7 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Index" ? "active" : "")" href="@Url.Action("Index", "MembersMvc")#register-member">Member Registration</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Register" ? "active" : "")" asp-controller="MembersMvc" asp-action="Register">Member Registration</a>
                             <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Index" ? "active" : "")" asp-controller="MembersMvc" asp-action="Index">Member List</a>
                             <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && (act == "Details" || act == "Profile") ? "active" : "")" asp-controller="MembersMvc" asp-action="Profile">Member Profile</a>
                             <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nid" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nid">NID Information</a>
