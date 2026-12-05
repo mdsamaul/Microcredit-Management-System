@@ -1,0 +1,147 @@
+@model List<Loan>
+@{
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    var next30 = today.AddDays(30);
+
+    var overdueRows = new List<(Loan Loan, LoanScheduleItem Inst, int DaysOverdue, decimal OutAmt)>();
+    var upcomingRows = new List<(Loan Loan, LoanScheduleItem Inst, decimal DueAmt)>();
+
+    foreach (var l in Model)
+    {
+        foreach (var s in l.ScheduleItems.Where(x => x.Status != ScheduleItemStatus.Paid && x.Status != ScheduleItemStatus.Advance))
+        {
+            var rem = Math.Max(0m, s.TotalDue - s.TotalPaid);
+            if (rem <= 0m) continue;
+            if (s.DueDate < today)
+                overdueRows.Add((l, s, today.DayNumber - s.DueDate.DayNumber, rem));
+            else if (s.DueDate <= next30)
+                upcomingRows.Add((l, s, rem));
+        }
+    }
+    overdueRows = overdueRows.OrderByDescending(x => x.DaysOverdue).ToList();
+    upcomingRows = upcomingRows.OrderBy(x => x.Inst.DueDate).ToList();
+}
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-bell text-danger me-2"></i>Due Collection</h1>
+        <div class="page-subtitle">Monitor overdue installments with red risk indicators &amp; upcoming 30-day due schedule</div>
+    </div>
+</div>
+
+<!-- 2 Equal KPI Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-md-6">
+        <div class="kpi-card kpi-red h-100">
+            <div>
+                <div class="kpi-label">TOTAL OVERDUE INSTALLMENTS (@overdueRows.Count)</div>
+                <div class="kpi-value text-danger">৳ @overdueRows.Sum(x => x.OutAmt).ToString("N2")</div>
+                <div class="kpi-sub">Immediate field follow-up required</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-exclamation"></i></div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="kpi-card kpi-amber h-100">
+            <div>
+                <div class="kpi-label">UPCOMING DUE (NEXT 30 DAYS: @upcomingRows.Count)</div>
+                <div class="kpi-value">৳ @upcomingRows.Sum(x => x.DueAmt).ToString("N2")</div>
+                <div class="kpi-sub">Scheduled collections</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-clock"></i></div>
+        </div>
+    </div>
+</div>
+
+<!-- Overdue Installment List -->
+<div class="mms-card mb-4">
+    <div class="mms-card-header">
+        <h6 class="text-danger"><i class="fa-solid fa-bell me-2"></i>Overdue Installment List (@overdueRows.Count)</h6>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>LOAN / INST #</th>
+                    <th>MEMBER &amp; PHONE</th>
+                    <th>BRANCH</th>
+                    <th>DUE DATE</th>
+                    <th>DAYS OVERDUE</th>
+                    <th class="num-col">OUTSTANDING</th>
+                    <th>STATUS</th>
+                    <th class="text-end">ACTION</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (overdueRows.Any())
+                {
+                    foreach (var r in overdueRows)
+                    {
+                        <tr class="table-danger">
+                            <td><code>@r.Loan.LoanCode</code> <span class="badge bg-dark ms-1">#@r.Inst.InstallmentNo</span></td>
+                            <td>
+                                <div class="fw-semibold">@r.Loan.Member?.FullName</div>
+                                <div class="xsmall text-muted">@r.Loan.Member?.Phone</div>
+                            </td>
+                            <td class="small">@r.Loan.Branch?.NameEn</td>
+                            <td class="small text-danger fw-semibold">@r.Inst.DueDate.ToString("yyyy-MM-dd")</td>
+                            <td><span class="badge bg-danger">@r.DaysOverdue days</span></td>
+                            <td class="num-col text-danger fw-semibold">৳ @r.OutAmt.ToString("N2")</td>
+                            <td><span class="status-badge badge-rejected">&bull; Overdue</span></td>
+                            <td class="text-end">
+                                <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-danger btn-sm fw-semibold">Collect Now</a>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="8" class="text-center text-success py-4">Zero overdue installments! Portfolio is 100% current.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Upcoming Due Installments (Next 30 Days) -->
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Upcoming Due Installments (Next 30 Days)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>LOAN / INST #</th>
+                    <th>MEMBER</th>
+                    <th>BRANCH</th>
+                    <th>DUE DATE</th>
+                    <th class="num-col">DUE AMOUNT</th>
+                    <th>STATUS</th>
+                    <th class="text-end">ACTION</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (upcomingRows.Any())
+                {
+                    foreach (var r in upcomingRows)
+                    {
+                        <tr>
+                            <td><code>@r.Loan.LoanCode</code> <span class="badge bg-dark ms-1">#@r.Inst.InstallmentNo</span></td>
+                            <td class="fw-semibold">@r.Loan.Member?.FullName</td>
+                            <td class="small">@r.Loan.Branch?.NameEn</td>
+                            <td class="small">@r.Inst.DueDate.ToString("yyyy-MM-dd")</td>
+                            <td class="num-col fw-semibold">৳ @r.DueAmt.ToString("N2")</td>
+                            <td><span class="status-badge badge-pending">&bull; Pending</span></td>
+                            <td class="text-end">
+                                <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">Collect</a>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="text-center text-muted py-4">No installments due in the next 30 days.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

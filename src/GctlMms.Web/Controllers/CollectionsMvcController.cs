@@ -108,19 +108,7 @@ public class CollectionsMvcController : Controller
             .Where(l => l.Status == LoanStatus.Active)
             .OrderBy(l => l.LoanCode).ToListAsync();
 
-        var cols = await _db.LoanCollections.AsNoTracking()
-            .Where(c => c.Status == CollectionStatus.Posted)
-            .ToListAsync();
-
-        ViewBag.ModeLabel = "Upcoming Due Installments (Next 30 Days)";
-        ViewBag.Subtitle = "Monitor overdue installments with red risk indicators & upcoming 30-day due schedule";
-        ViewBag.PrintBtnText = "Print Due Sheet";
-        ViewBag.Kpi1Label = "ALL ACTIVE LOANS";
-        ViewBag.Kpi2Label = "TOTAL COLLECTED";
-        ViewBag.Kpi3Label = "RECEIPTS ISSUED";
-        ViewBag.TotalCollected = cols.Sum(c => c.TotalPaid);
-        ViewBag.ReceiptCount = cols.Count;
-        return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
+        return View("~/Views/Collections/Due.cshtml", loans);
     }
 
     public async Task<IActionResult> Advance()
