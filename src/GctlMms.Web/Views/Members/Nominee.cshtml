@@ -8,29 +8,128 @@
 </div>
 
 <div class="mms-card">
-    <div class="mms-card-header"><h6>Member Nominee Registry (@Model.Count)</h6></div>
+    <div class="mms-card-header"><h6>Nominee Directory (@Model.Count)</h6></div>
     <div class="table-responsive">
-        <table class="table table-mms mb-0">
-            <thead><tr><th>Member</th><th>Nominee Name</th><th>Relation</th><th>Nominee NID</th><th>Mobile</th><th>Share %</th><th>Action</th></tr></thead>
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>MEMBER</th>
+                    <th>NOMINEE NAME</th>
+                    <th>RELATIONSHIP</th>
+                    <th>NOMINEE NID</th>
+                    <th>MOBILE</th>
+                    <th class="num-col">SHARE %</th>
+                    <th class="text-end">ACTIONS</th>
+                </tr>
+            </thead>
             <tbody>
-                @foreach (var m in Model)
+                @if (Model.Any())
                 {
-                    <tr>
-                        <td><code>@m.MemberCode</code><div class="xsmall text-muted">@m.FullName</div></td>
-                        <td colspan="6">
-                            <form asp-controller="MembersMvc" asp-action="UpdateNominee" asp-route-id="@m.Id" method="post" class="row g-1 align-items-center">
-                                @Html.AntiForgeryToken()
-                                <div class="col-md-3"><input name="fullName" value="@m.Nominee?.FullName" class="form-control form-control-sm" placeholder="Nominee Name" required /></div>
-                                <div class="col-md-2"><input name="relation" value="@(m.Nominee?.Relation ?? "Spouse")" class="form-control form-control-sm" placeholder="Relation" required /></div>
-                                <div class="col-md-2"><input name="nidNumber" value="@m.Nominee?.NidNumber" class="form-control form-control-sm" placeholder="NID" required /></div>
-                                <div class="col-md-2"><input name="phone" value="@m.Nominee?.Phone" class="form-control form-control-sm" placeholder="Mobile" required /></div>
-                                <div class="col-md-1"><input type="number" name="sharePercent" value="@(m.Nominee?.SharePercent ?? 100)" class="form-control form-control-sm" /></div>
-                                <div class="col-md-2"><button type="submit" class="btn btn-outline-navy btn-sm w-100">Update Nominee</button></div>
-                            </form>
-                        </td>
-                    </tr>
+                    foreach (var m in Model)
+                    {
+                        var nom = m.Nominee;
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">@m.FullName</div>
+                                <div class="xsmall"><code>@m.MemberCode</code></div>
+                            </td>
+                            <td class="fw-semibold">@(nom?.FullName ?? "-")</td>
+                            <td><span class="badge bg-light text-dark border">@(nom?.Relation ?? "-")</span></td>
+                            <td><code>@(nom?.NidNumber ?? "-")</code></td>
+                            <td class="small">@(nom?.Phone ?? "-")</td>
+                            <td class="num-col fw-semibold">@((nom?.SharePercent ?? 100m).ToString("0"))%</td>
+                            <td class="text-end">
+                                <button type="button" class="btn btn-outline-navy btn-sm edit-nom-btn"
+                                        data-id="@m.Id"
+                                        data-code="@m.MemberCode"
+                                        data-mname="@m.FullName"
+                                        data-name="@(nom?.FullName ?? "")"
+                                        data-rel="@(nom?.Relation ?? "Spouse")"
+                                        data-nid="@(nom?.NidNumber ?? "")"
+                                        data-phone="@(nom?.Phone ?? "")"
+                                        data-share="@(nom?.SharePercent ?? 100m)"
+                                        data-addr="@(nom?.Address ?? "")">
+                                    <i class="fa-solid fa-pen me-1"></i>Edit
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="text-center text-muted py-4">No members registered yet.</td></tr>
                 }
             </tbody>
         </table>
     </div>
 </div>
+
+<!-- Edit Nominee Modal -->
+<div class="modal fade" id="nomModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title">Update Nominee &mdash; <span id="nom-m-code"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form asp-controller="MembersMvc" asp-action="UpdateNominee" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="nom-m-id" />
+                <div class="modal-body">
+                    <div class="small text-muted mb-2">Member: <strong id="nom-m-name"></strong></div>
+                    <div class="row g-2">
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Nominee Full Name *</label>
+                            <input name="fullName" id="nom-name" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Relationship *</label>
+                            <select name="relation" id="nom-rel" class="form-select form-select-sm">
+                                <option>Spouse</option><option>Father</option><option>Mother</option><option>Son</option><option>Daughter</option><option>Sibling</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Share %</label>
+                            <input type="number" name="sharePercent" id="nom-share" class="form-control form-control-sm" min="1" max="100" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Nominee NID *</label>
+                            <input name="nidNumber" id="nom-nid" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Nominee Mobile *</label>
+                            <input name="phone" id="nom-phone" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Nominee Address</label>
+                            <input name="address" id="nom-addr" class="form-control form-control-sm" />
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-check me-1"></i>Update Nominee</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+document.querySelectorAll('.edit-nom-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.getElementById('nom-m-id').value = btn.dataset.id;
+        document.getElementById('nom-m-code').textContent = btn.dataset.code;
+        document.getElementById('nom-m-name').textContent = btn.dataset.mname;
+        document.getElementById('nom-name').value = btn.dataset.name;
+        document.getElementById('nom-rel').value = btn.dataset.rel;
+        document.getElementById('nom-nid').value = btn.dataset.nid;
+        document.getElementById('nom-phone').value = btn.dataset.phone;
+        document.getElementById('nom-share').value = btn.dataset.share;
+        document.getElementById('nom-addr').value = btn.dataset.addr;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('nomModal')).show();
+    });
+});
+</script>
+}
