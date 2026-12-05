@@ -142,5 +142,110 @@ public static class DbSeeder
                 }
             }
         }
+
+        // 5. Seed Sample Members with Auto Member Portal Accounts (Password: Member@123)
+        var anyMembers = await db.Members.IgnoreQueryFilters().AnyAsync(m => m.TenantId == DefaultTenantId);
+        if (!anyMembers)
+        {
+            var ctg = await db.Branches.IgnoreQueryFilters().FirstAsync(b => b.TenantId == DefaultTenantId && b.BranchCode == "BR-02");
+            var sampleMembers = new[]
+            {
+                new Member
+                {
+                    TenantId = DefaultTenantId,
+                    BranchId = dhakaBranch.Id,
+                    MemberCode = "MEM-DH-1001",
+                    FullName = "Fatema Begum",
+                    FullNameBn = "ফাতেমা বেগম",
+                    FatherOrSpouseName = "Abdul Karim",
+                    DateOfBirth = new DateOnly(1988, 5, 14),
+                    Gender = "Female",
+                    Occupation = "Tailoring",
+                    MonthlyIncome = 22000m,
+                    Phone = "01712-100101",
+                    PresentAddress = "House 12, Mirpur-10, Dhaka",
+                    PermanentAddress = "Village Sonargaon, Narayanganj",
+                    NidNumber = "19882610459128341",
+                    NidVerified = true,
+                    NidDocName = "nid_mem_dh_1001.jpg",
+                    RegistrationDate = new DateOnly(2025, 3, 14),
+                    VerificationStatus = KycVerificationStatus.Verified,
+                    VerificationRemarks = "NID & home address verified by field officer.",
+                    Status = MemberStatus.Active,
+                    PortalUsername = "mem-dh-1001",
+                    Nominee = new MemberNominee
+                    {
+                        TenantId = DefaultTenantId,
+                        FullName = "Abdul Karim",
+                        Relation = "Spouse",
+                        NidNumber = "19822610459128000",
+                        Phone = "01712-100102",
+                        SharePercent = 100m,
+                        Address = "House 12, Mirpur-10, Dhaka"
+                    }
+                },
+                new Member
+                {
+                    TenantId = DefaultTenantId,
+                    BranchId = ctg.Id,
+                    MemberCode = "MEM-CT-1002",
+                    FullName = "Jahangir Alam",
+                    FullNameBn = "জাহাঙ্গীর আলম",
+                    FatherOrSpouseName = "Md. Ismail",
+                    DateOfBirth = new DateOnly(1983, 8, 22),
+                    Gender = "Male",
+                    Occupation = "Grocery Shop",
+                    MonthlyIncome = 35000m,
+                    Phone = "01819-200201",
+                    PresentAddress = "Agrabad C/A, Chattogram",
+                    PermanentAddress = "Patiya, Chattogram",
+                    NidNumber = "19832610884321098",
+                    NidVerified = true,
+                    NidDocName = "nid_mem_ct_1002.jpg",
+                    RegistrationDate = new DateOnly(2025, 5, 2),
+                    VerificationStatus = KycVerificationStatus.Verified,
+                    VerificationRemarks = "Shop inspection completed.",
+                    Status = MemberStatus.Active,
+                    PortalUsername = "mem-ct-1002",
+                    Nominee = new MemberNominee
+                    {
+                        TenantId = DefaultTenantId,
+                        FullName = "Salma Khatun",
+                        Relation = "Spouse",
+                        NidNumber = "19892610884321111",
+                        Phone = "01819-200202",
+                        SharePercent = 100m,
+                        Address = "Agrabad C/A, Chattogram"
+                    }
+                }
+            };
+
+            db.Members.AddRange(sampleMembers);
+            await db.SaveChangesAsync();
+
+            foreach (var m in sampleMembers)
+            {
+                var portalUser = new ApplicationUser
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = DefaultTenantId,
+                    BranchId = m.BranchId,
+                    MemberId = m.Id,
+                    UserName = m.PortalUsername,
+                    FullName = m.FullName,
+                    FullNameBn = m.FullNameBn,
+                    PhoneNumber = m.Phone,
+                    EmailConfirmed = true,
+                    IsActive = true
+                };
+                var res = await userManager.CreateAsync(portalUser, "Member@123");
+                if (res.Succeeded)
+                {
+                    await userManager.AddToRoleAsync(portalUser, AppRoles.Member);
+                    m.PortalUserId = portalUser.Id;
+                }
+            }
+            await db.SaveChangesAsync();
+        }
     }
 }
