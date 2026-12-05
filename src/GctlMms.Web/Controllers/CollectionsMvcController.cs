@@ -156,8 +156,8 @@ public class CollectionsMvcController : Controller
     {
         ViewData["Title"] = "Collection Receipt";
         var receipts = await _db.LoanCollections.AsNoTracking()
-            .Include(c => c.Loan).Include(c => c.Member)
-            .OrderByDescending(c => c.CreatedAtUtc).Take(100).ToListAsync();
+            .Include(c => c.Loan).Include(c => c.Member).Include(c => c.Branch)
+            .OrderByDescending(c => c.CreatedAtUtc).Take(200).ToListAsync();
         return View("~/Views/Collections/Receipts.cshtml", receipts);
     }
 
