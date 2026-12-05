@@ -1,0 +1,49 @@
+@model List<Member>
+@{
+    var pending = Model.Where(m => m.VerificationStatus != KycVerificationStatus.Verified).ToList();
+    var verified = Model.Where(m => m.VerificationStatus == KycVerificationStatus.Verified).ToList();
+}
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-user-check text-primary me-2"></i>Member Verification (KYC)</h1>
+        <div class="page-subtitle">KYC verification workflow — inspect NID, address &amp; nominee before activating member</div>
+    </div>
+</div>
+
+<div class="kpi-grid mb-4">
+    <div class="kpi-card kpi-amber"><div><div class="kpi-label">Pending Verification</div><div class="kpi-value">@pending.Count</div></div></div>
+    <div class="kpi-card kpi-green"><div><div class="kpi-label">Verified Members</div><div class="kpi-value">@verified.Count</div></div></div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Verification Queue &amp; History</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead><tr><th>Member ID</th><th>Full Name</th><th>Branch</th><th>NID</th><th>KYC Status</th><th>Member Status</th><th>Actions</th></tr></thead>
+            <tbody>
+                @foreach (var m in Model)
+                {
+                    <tr>
+                        <td><code>@m.MemberCode</code></td>
+                        <td class="fw-semibold">@m.FullName</td>
+                        <td class="small">@m.Branch?.NameEn</td>
+                        <td class="small">@m.NidNumber</td>
+                        <td><span class="badge @(m.VerificationStatus == KycVerificationStatus.Verified ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning")">@m.VerificationStatus</span></td>
+                        <td><span class="badge @(m.Status == MemberStatus.Active ? "bg-success-subtle text-success" : "bg-secondary")">@m.Status</span></td>
+                        <td class="d-flex gap-1">
+                            <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy btn-sm">Review KYC</a>
+                            @if (m.VerificationStatus != KycVerificationStatus.Verified)
+                            {
+                                <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
+                                    @Html.AntiForgeryToken()
+                                    <button type="submit" class="btn btn-success btn-sm">Verify &amp; Activate</button>
+                                </form>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

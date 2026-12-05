@@ -1,0 +1,48 @@
+@model List<Member>
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-toggle-on text-primary me-2"></i>Member Status Control</h1>
+        <div class="page-subtitle">Manage Active, Inactive, Suspended, and Closed member lifecycle statuses</div>
+    </div>
+</div>
+
+<div class="kpi-grid mb-4">
+    <div class="kpi-card kpi-green"><div><div class="kpi-label">Active</div><div class="kpi-value">@Model.Count(m => m.Status == MemberStatus.Active)</div></div></div>
+    <div class="kpi-card kpi-amber"><div><div class="kpi-label">Inactive</div><div class="kpi-value">@Model.Count(m => m.Status == MemberStatus.Inactive)</div></div></div>
+    <div class="kpi-card kpi-red"><div><div class="kpi-label">Suspended</div><div class="kpi-value">@Model.Count(m => m.Status == MemberStatus.Suspended)</div></div></div>
+    <div class="kpi-card"><div><div class="kpi-label">Closed</div><div class="kpi-value">@Model.Count(m => m.Status == MemberStatus.Closed)</div></div></div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Member Status Control Register</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead><tr><th>Member ID</th><th>Name</th><th>Branch</th><th>Current Status</th><th>Update Status</th></tr></thead>
+            <tbody>
+                @foreach (var m in Model)
+                {
+                    <tr>
+                        <td><code>@m.MemberCode</code></td>
+                        <td class="fw-semibold">@m.FullName</td>
+                        <td class="small">@m.Branch?.NameEn</td>
+                        <td><span class="badge bg-info-subtle text-info">@m.Status</span></td>
+                        <td>
+                            <form asp-controller="MembersMvc" asp-action="ChangeStatus" asp-route-id="@m.Id" method="post" class="d-flex gap-2 align-items-center">
+                                @Html.AntiForgeryToken()
+                                <select name="newStatus" class="form-select form-select-sm" style="max-width:130px;">
+                                    <option value="1" selected="@(m.Status == MemberStatus.Active)">Active</option>
+                                    <option value="0" selected="@(m.Status == MemberStatus.Inactive)">Inactive</option>
+                                    <option value="2" selected="@(m.Status == MemberStatus.Suspended)">Suspended</option>
+                                    <option value="3" selected="@(m.Status == MemberStatus.Closed)">Closed</option>
+                                </select>
+                                <input name="reason" class="form-control form-control-sm" placeholder="Reason..." style="max-width:180px;" required />
+                                <button type="submit" class="btn btn-outline-navy btn-sm">Update</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

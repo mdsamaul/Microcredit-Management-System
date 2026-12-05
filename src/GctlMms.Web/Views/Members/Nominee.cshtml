@@ -1,0 +1,36 @@
+@model List<Member>
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-user-group text-primary me-2"></i>Nominee Information</h1>
+        <div class="page-subtitle">Manage legal nominees for member savings &amp; credit protection</div>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Member Nominee Registry (@Model.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead><tr><th>Member</th><th>Nominee Name</th><th>Relation</th><th>Nominee NID</th><th>Mobile</th><th>Share %</th><th>Action</th></tr></thead>
+            <tbody>
+                @foreach (var m in Model)
+                {
+                    <tr>
+                        <td><code>@m.MemberCode</code><div class="xsmall text-muted">@m.FullName</div></td>
+                        <td colspan="6">
+                            <form asp-controller="MembersMvc" asp-action="UpdateNominee" asp-route-id="@m.Id" method="post" class="row g-1 align-items-center">
+                                @Html.AntiForgeryToken()
+                                <div class="col-md-3"><input name="fullName" value="@m.Nominee?.FullName" class="form-control form-control-sm" placeholder="Nominee Name" required /></div>
+                                <div class="col-md-2"><input name="relation" value="@(m.Nominee?.Relation ?? "Spouse")" class="form-control form-control-sm" placeholder="Relation" required /></div>
+                                <div class="col-md-2"><input name="nidNumber" value="@m.Nominee?.NidNumber" class="form-control form-control-sm" placeholder="NID" required /></div>
+                                <div class="col-md-2"><input name="phone" value="@m.Nominee?.Phone" class="form-control form-control-sm" placeholder="Mobile" required /></div>
+                                <div class="col-md-1"><input type="number" name="sharePercent" value="@(m.Nominee?.SharePercent ?? 100)" class="form-control form-control-sm" /></div>
+                                <div class="col-md-2"><button type="submit" class="btn btn-outline-navy btn-sm w-100">Update Nominee</button></div>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
