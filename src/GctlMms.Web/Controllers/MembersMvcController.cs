@@ -256,4 +256,79 @@ public class MembersMvcController : Controller
         TempData["Success"] = $"Member {member.MemberCode} status updated to {newStatus}.";
         return RedirectToAction(nameof(Details), new { id });
     }
+
+    public async Task<IActionResult> Profile()
+    {
+        var first = await _db.Members.AsNoTracking().OrderByDescending(m => m.CreatedAtUtc).FirstOrDefaultAsync();
+        if (first is null) return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Details), new { id = first.Id });
+    }
+
+    public async Task<IActionResult> Nid()
+    {
+        ViewData["Title"] = "NID Information";
+        var members = await _db.Members.AsNoTracking().Include(m => m.Branch).OrderBy(m => m.MemberCode).ToListAsync();
+        return View("~/Views/Members/Nid.cshtml", members);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> UpdateNid(Guid id, string nidNumber, bool nidVerified)
+    {
+        var m = await _db.Members.FirstOrDefaultAsync(x => x.Id == id);
+        if (m is not null && !string.IsNullOrWhiteSpace(nidNumber))
+        {
+            m.NidNumber = nidNumber.Trim();
+            m.NidVerified = nidVerified;
+            await _db.SaveChangesAsync();
+            TempData["Success"] = $"NID updated for {m.MemberCode}.";
+        }
+        return RedirectToAction(nameof(Nid));
+    }
+
+    public async Task<IActionResult> Nominee()
+    {
+        ViewData["Title"] = "Nominee Information";
+        var members = await _db.Members.AsNoTracking().Include(m => m.Branch).Include(m => m.Nominee).OrderBy(m => m.MemberCode).ToListAsync();
+        return View("~/Views/Members/Nominee.cshtml", members);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> UpdateNominee(Guid id, string fullName, string relation, string nidNumber, string phone, decimal sharePercent)
+    {
+        var m = await _db.Members.Include(x => x.Nominee).FirstOrDefaultAsync(x => x.Id == id);
+        if (m is not null)
+        {
+            if (m.Nominee is null)
+            {
+                m.Nominee = new MemberNominee { TenantId = _tenant.TenantId, MemberId = m.Id };
+                _db.MemberNominees.Add(m.Nominee);
+            }
+            m.Nominee.FullName = fullName.Trim();
+            m.Nominee.Relation = relation.Trim();
+            m.Nominee.NidNumber = nidNumber.Trim();
+            m.Nominee.Phone = phone.Trim();
+            m.Nominee.SharePercent = sharePercent <= 0 ? 100m : sharePercent;
+            await _db.SaveChangesAsync();
+            TempData["Success"] = $"Nominee updated for {m.MemberCode}.";
+        }
+        return RedirectToAction(nameof(Nominee));
+    }
+
+    public async Task<IActionResult> Verification()
+    {
+        ViewData["Title"] = "Member Verification (KYC)";
+        var members = await _db.Members.AsNoTracking().Include(m => m.Branch).OrderBy(m => m.VerificationStatus).ThenByDescending(m => m.CreatedAtUtc).ToListAsync();
+        return View("~/Views/Members/Verification.cshtml", members);
+    }
+
+    public async Task<IActionResult> Status()
+    {
+        ViewData["Title"] = "Member Status Control";
+        var members = await _db.Members.AsNoTracking().Include(m => m.Branch).OrderBy(m => m.MemberCode).ToListAsync();
+        return View("~/Views/Members/Status.cshtml", members);
+    }
 }

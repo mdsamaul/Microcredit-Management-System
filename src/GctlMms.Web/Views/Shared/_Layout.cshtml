@@ -64,17 +64,20 @@
 
                     <div class="nav-section-label">Core Modules</div>
 
-                    <!-- Member Management -->
+                    <!-- Member Management (7 exact sub-items) -->
                     <div class="nav-group @(ctrl == "MembersMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
                             <i class="fa-solid fa-users nav-icon"></i><span>Member Management</span>
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">Member List &amp; Register</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">KYC &amp; Verification</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">NID &amp; Nominee</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">Member Profile &amp; Status</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Index" ? "active" : "")" href="@Url.Action("Index", "MembersMvc")#register-member">Member Registration</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Index" ? "active" : "")" asp-controller="MembersMvc" asp-action="Index">Member List</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && (act == "Details" || act == "Profile") ? "active" : "")" asp-controller="MembersMvc" asp-action="Profile">Member Profile</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nid" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nid">NID Information</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nominee" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nominee">Nominee Information</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Verification" ? "active" : "")" asp-controller="MembersMvc" asp-action="Verification">Member Verification</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Status" ? "active" : "")" asp-controller="MembersMvc" asp-action="Status">Member Status</a>
                         </div>
                     </div>
 
