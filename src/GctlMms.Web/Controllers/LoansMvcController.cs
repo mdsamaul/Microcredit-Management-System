@@ -153,4 +153,95 @@ public class LoansMvcController : Controller
         TempData["Success"] = $"Loan {loan.LoanCode} Disbursed with {sched.Rows.Count} installments.";
         return RedirectToAction(nameof(Schedule), new { id = loan.Id });
     }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> Verify(Guid id, decimal recommendedAmount, string? remarks)
+    {
+        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        loan.RecommendedAmount = recommendedAmount > 0 ? recommendedAmount : loan.RequestedAmount;
+        loan.FieldRemarks = string.IsNullOrWhiteSpace(remarks) ? "Field & credit appraisal verified." : remarks.Trim();
+        loan.VerifiedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        loan.Status = LoanStatus.Verified;
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = $"Loan {loan.LoanCode} verified & forwarded for Manager approval.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpGet]
+    public IActionResult Simulator(
+        decimal principal = 50000m,
+        decimal rate = 18m,
+        int installments = 12,
+        InterestMethod interestMethod = InterestMethod.Declining,
+        RepaymentMethod repaymentMethod = RepaymentMethod.Emi,
+        InstallmentFrequency frequency = InstallmentFrequency.Monthly)
+    {
+        ViewData["Title"] = "Interest Calculator & Schedule Simulator";
+        var firstDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1));
+        var result = LoanScheduleCalculator.Generate(
+            Math.Max(100m, principal), Math.Max(0m, rate), Math.Max(1, installments),
+            interestMethod, repaymentMethod, frequency, firstDate);
+
+        ViewBag.Principal = principal;
+        ViewBag.Rate = rate;
+        ViewBag.Installments = installments;
+        ViewBag.InterestMethod = interestMethod;
+        ViewBag.RepaymentMethod = repaymentMethod;
+        ViewBag.Frequency = frequency;
+        return View("~/Views/Loans/Simulator.cshtml", result);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Closing(Guid id)
+    {
+        var loan = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.LoanProduct)
+            .Include(l => l.ScheduleItems)
+            .FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        ViewData["Title"] = $"Loan Closing & Clearance — {loan.LoanCode}";
+        return View("~/Views/Loans/Closing.cshtml", loan);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    public async Task<IActionResult> CloseLoan(Guid id, bool isEarlyClosure, decimal rebatePercent, decimal otherCharges)
+    {
+        var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null || loan.Status != LoanStatus.Active)
+        {
+            TempData["Error"] = "Only Active loans can be closed.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var unpaid = loan.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
+        var remInt = unpaid.Sum(s => s.InterestDue - s.InterestPaid);
+        var rebate = isEarlyClosure ? Math.Round(remInt * Math.Clamp(rebatePercent, 0m, 100m) / 100m, 2, MidpointRounding.AwayFromZero) : 0m;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        foreach (var row in unpaid)
+        {
+            row.PrincipalPaid = row.PrincipalDue;
+            row.InterestPaid = row.InterestDue;
+            row.TotalPaid = row.TotalDue;
+            row.PaidDate = today;
+            row.Status = ScheduleItemStatus.Paid;
+        }
+
+        loan.EarlyClosureRebate = rebate;
+        loan.ClosedDate = today;
+        loan.Status = LoanStatus.Closed;
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = $"Loan {loan.LoanCode} settled & closed (Rebate: ৳ {rebate:N2}).";
+        return RedirectToAction(nameof(Closing), new { id = loan.Id });
+    }
 }

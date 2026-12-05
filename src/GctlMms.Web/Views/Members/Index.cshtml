@@ -32,17 +32,16 @@
                         <td><code>@m.PortalUsername</code></td>
                         <td><span class="badge @(m.VerificationStatus == KycVerificationStatus.Verified ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning")">@m.VerificationStatus</span></td>
                         <td><span class="badge @(m.Status == MemberStatus.Active ? "bg-success-subtle text-success" : "bg-secondary-subtle text-secondary")">@m.Status</span></td>
-                        <td>
+                        <td class="d-flex gap-1">
+                            <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy btn-sm" title="Profile &amp; Edit">
+                                <i class="fa-solid fa-pen-to-square me-1"></i>Profile / Edit
+                            </a>
                             @if (m.VerificationStatus != KycVerificationStatus.Verified)
                             {
                                 <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
                                     @Html.AntiForgeryToken()
                                     <button type="submit" class="btn btn-success btn-sm">Verify &amp; Activate</button>
                                 </form>
-                            }
-                            else
-                            {
-                                <span class="text-success small"><i class="fa-solid fa-check-circle"></i> Verified</span>
                             }
                         </td>
                     </tr>

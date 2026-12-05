@@ -141,4 +141,119 @@ public class MembersMvcController : Controller
         TempData["Success"] = $"Member {member.MemberCode} KYC Verified & Activated.";
         return RedirectToAction(nameof(Index));
     }
+
+    public async Task<IActionResult> Details(Guid id)
+    {
+        var member = await _db.Members.AsNoTracking()
+            .Include(m => m.Branch)
+            .Include(m => m.Nominee)
+            .FirstOrDefaultAsync(m => m.Id == id);
+        if (member is null) return NotFound();
+
+        ViewData["Title"] = $"Member Profile — {member.MemberCode}";
+        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+        ViewBag.Loans = await _db.Loans.AsNoTracking().Include(l => l.LoanProduct).Where(l => l.MemberId == id).OrderByDescending(l => l.CreatedAtUtc).ToListAsync();
+        ViewBag.Savings = await _db.SavingsAccounts.AsNoTracking().Where(s => s.MemberId == id).ToListAsync();
+        ViewBag.Audits = await _db.AuditLogs.AsNoTracking().Where(a => a.RefId == member.MemberCode).OrderByDescending(a => a.TimestampUtc).Take(10).ToListAsync();
+
+        return View("~/Views/Members/Details.cshtml", member);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> UpdateProfile(
+        Guid id, Guid branchId, string fullName, string? fullNameBn, string fatherOrSpouseName,
+        DateOnly dateOfBirth, string gender, string occupation, decimal monthlyIncome,
+        string phone, string? email, string presentAddress, string permanentAddress,
+        string? nidNumber, bool nidVerified, string? nomineeName, string? nomineeRelation, string? nomineePhone)
+    {
+        var member = await _db.Members.Include(m => m.Nominee).FirstOrDefaultAsync(m => m.Id == id);
+        if (member is null) return NotFound();
+
+        member.BranchId = branchId;
+        member.FullName = fullName.Trim();
+        member.FullNameBn = fullNameBn?.Trim();
+        member.FatherOrSpouseName = fatherOrSpouseName.Trim();
+        member.DateOfBirth = dateOfBirth;
+        member.Gender = gender;
+        member.Occupation = occupation.Trim();
+        member.MonthlyIncome = monthlyIncome;
+        member.Phone = phone.Trim();
+        member.Email = email?.Trim();
+        member.PresentAddress = presentAddress.Trim();
+        member.PermanentAddress = permanentAddress.Trim();
+        if (!string.IsNullOrWhiteSpace(nidNumber)) member.NidNumber = nidNumber.Trim();
+        member.NidVerified = nidVerified;
+
+        if (member.Nominee is not null && !string.IsNullOrWhiteSpace(nomineeName))
+        {
+            member.Nominee.FullName = nomineeName.Trim();
+            if (!string.IsNullOrWhiteSpace(nomineeRelation)) member.Nominee.Relation = nomineeRelation.Trim();
+            if (!string.IsNullOrWhiteSpace(nomineePhone)) member.Nominee.Phone = nomineePhone.Trim();
+        }
+
+        if (member.PortalUserId.HasValue)
+        {
+            var portalUser = await _userManager.FindByIdAsync(member.PortalUserId.Value.ToString());
+            if (portalUser is not null)
+            {
+                portalUser.FullName = member.FullName;
+                portalUser.FullNameBn = member.FullNameBn;
+                portalUser.PhoneNumber = member.Phone;
+                portalUser.BranchId = member.BranchId;
+                await _userManager.UpdateAsync(portalUser);
+            }
+        }
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId, BranchId = member.BranchId, Module = "Member Management",
+            Action = "Updated Member Profile", RefId = member.MemberCode,
+            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Admin,
+            Details = $"Updated profile for {member.FullName} ({member.MemberCode})"
+        });
+
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Member profile {member.MemberCode} updated successfully!";
+        return RedirectToAction(nameof(Details), new { id = member.Id });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> ChangeStatus(Guid id, MemberStatus newStatus, string reason)
+    {
+        var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == id);
+        if (member is null) return NotFound();
+
+        if (newStatus == MemberStatus.Closed && await _db.Loans.AnyAsync(l => l.MemberId == id && l.Status == LoanStatus.Active))
+        {
+            TempData["Error"] = "Cannot close member while active loans remain unpaid.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+
+        member.Status = newStatus;
+        if (member.PortalUserId.HasValue)
+        {
+            var pu = await _userManager.FindByIdAsync(member.PortalUserId.Value.ToString());
+            if (pu is not null)
+            {
+                pu.IsActive = newStatus != MemberStatus.Suspended && newStatus != MemberStatus.Closed;
+                await _userManager.UpdateAsync(pu);
+            }
+        }
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId, BranchId = member.BranchId, Module = "Member Management",
+            Action = "Changed Member Status", RefId = member.MemberCode,
+            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+            Details = $"Status -> {newStatus}. Reason: {reason}"
+        });
+
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Member {member.MemberCode} status updated to {newStatus}.";
+        return RedirectToAction(nameof(Details), new { id });
+    }
 }

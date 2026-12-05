@@ -8,11 +8,13 @@
         <div>
             <div class="hero-badge"><i class="fa-solid fa-database"></i> Live MS SQL Server (GctlMmsDb) &bull; ASP.NET Core 10 MVC</div>
             <h1>GCTL Microcredit Management System</h1>
-            <div class="hero-sub">Real-time multi-tenant branches, member KYC lifecycle &amp; loan portfolio</div>
+            <div class="hero-sub">Real-time multi-tenant branches, member KYC, loan portfolio, savings liability &amp; double-entry accounting</div>
         </div>
         <div class="d-flex flex-wrap gap-2">
             <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-light btn-sm fw-semibold"><i class="fa-solid fa-user-plus me-1"></i>Members</a>
             <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-warning btn-sm fw-semibold text-dark"><i class="fa-solid fa-hand-holding-dollar me-1"></i>Loans</a>
+            <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-success btn-sm fw-semibold"><i class="fa-solid fa-coins me-1"></i>Collect</a>
+            <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-light btn-sm fw-semibold"><i class="fa-solid fa-calculator me-1"></i>Calculator</a>
         </div>
     </div>
 </div>
@@ -31,8 +33,28 @@
         <div class="kpi-icon"><i class="fa-solid fa-hand-holding-dollar"></i></div>
     </div>
     <div class="kpi-card">
-        <div><div class="kpi-label">Total Disbursed</div><div class="kpi-value">৳ @(((decimal)ViewBag.TotalDisbursed).ToString("N2"))</div><div class="kpi-sub">Live SQL portfolio</div></div>
+        <div><div class="kpi-label">Total Disbursed</div><div class="kpi-value">৳ @(((decimal)ViewBag.TotalDisbursed).ToString("N2"))</div><div class="kpi-sub">Total Collected: ৳ @(((decimal)ViewBag.TotalCollected).ToString("N2"))</div></div>
         <div class="kpi-icon"><i class="fa-solid fa-coins"></i></div>
+    </div>
+    <div class="kpi-card kpi-green">
+        <div><div class="kpi-label">Total Savings (Liability)</div><div class="kpi-value">৳ @(((decimal)ViewBag.TotalSavings).ToString("N2"))</div><div class="kpi-sub">COA 2010 Member Savings</div></div>
+        <div class="kpi-icon"><i class="fa-solid fa-piggy-bank"></i></div>
+    </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6><i class="fa-solid fa-chart-column text-success me-2"></i>Monthly Collection &amp; Disbursement</h6><span class="badge bg-light text-muted border">6 Months</span></div>
+            <div class="mms-card-body"><canvas id="chart-monthly-col" height="190"></canvas></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6><i class="fa-solid fa-building-columns text-primary me-2"></i>Branch Performance (Disbursed vs Savings)</h6><span class="badge bg-light text-muted border">Live SQL</span></div>
+            <div class="mms-card-body"><canvas id="chart-branch-perf" height="190"></canvas></div>
+        </div>
     </div>
 </div>
 
@@ -92,3 +114,43 @@
         </div>
     </div>
 </div>
+
+@section Scripts {
+<script>
+(function () {
+    const mLabels = @Html.Raw(ViewBag.MonthLabelsJson ?? "[]");
+    const mCol = @Html.Raw(ViewBag.MonthColJson ?? "[]");
+    const mDisb = @Html.Raw(ViewBag.MonthDisbJson ?? "[]");
+    const mSav = @Html.Raw(ViewBag.MonthSavJson ?? "[]");
+
+    new Chart(document.getElementById('chart-monthly-col'), {
+        type: 'bar',
+        data: {
+            labels: mLabels,
+            datasets: [
+                { label: 'Collections (৳)', data: mCol, backgroundColor: '#10b981', borderRadius: 6 },
+                { label: 'Disbursed (৳)', data: mDisb, backgroundColor: '#4f46e5', borderRadius: 6 },
+                { label: 'Savings Deposit (৳)', data: mSav, backgroundColor: '#0ea5e9', borderRadius: 6 }
+            ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+    });
+
+    const bLabels = @Html.Raw(ViewBag.BranchLabelsJson ?? "[]");
+    const bDisb = @Html.Raw(ViewBag.BranchDisbJson ?? "[]");
+    const bSav = @Html.Raw(ViewBag.BranchSavJson ?? "[]");
+
+    new Chart(document.getElementById('chart-branch-perf'), {
+        type: 'bar',
+        data: {
+            labels: bLabels,
+            datasets: [
+                { label: 'Loan Portfolio (৳)', data: bDisb, backgroundColor: '#6366f1', borderRadius: 6 },
+                { label: 'Savings Liability (৳)', data: bSav, backgroundColor: '#10b981', borderRadius: 6 }
+            ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+    });
+})();
+</script>
+}

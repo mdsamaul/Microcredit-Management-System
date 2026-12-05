@@ -133,4 +133,76 @@ public class CollectionsMvcController : Controller
         }
         return RedirectToAction(nameof(Index));
     }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    public async Task<IActionResult> Reverse(Guid id, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            TempData["Error"] = "Reversal reason is required.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var c = await _db.LoanCollections.FirstOrDefaultAsync(x => x.Id == id);
+        if (c is null || c.Status == CollectionStatus.Reversed) return RedirectToAction(nameof(Index));
+
+        var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == c.LoanId);
+        if (loan is not null)
+        {
+            decimal pBack = c.PrincipalPaid, iBack = c.InterestPaid;
+            foreach (var row in loan.ScheduleItems.OrderByDescending(s => s.InstallmentNo))
+            {
+                if (pBack <= 0m && iBack <= 0m) break;
+                var dp = Math.Min(pBack, row.PrincipalPaid); row.PrincipalPaid -= dp; pBack -= dp;
+                var di = Math.Min(iBack, row.InterestPaid); row.InterestPaid -= di; iBack -= di;
+                row.TotalPaid = row.PrincipalPaid + row.InterestPaid;
+                if (row.TotalPaid <= 0m) { row.Status = ScheduleItemStatus.Due; row.PaidDate = null; }
+                else if (row.TotalPaid < row.TotalDue) row.Status = ScheduleItemStatus.Partial;
+            }
+            if (loan.Status == LoanStatus.Closed) { loan.Status = LoanStatus.Active; loan.ClosedDate = null; }
+        }
+
+        c.Status = CollectionStatus.Reversed;
+        c.ReversalReason = reason.Trim();
+        c.ReversedAtUtc = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = $"Receipt {c.ReceiptNo} reversed (audit-safe).";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> LogRecovery(Guid loanId, RecoveryStage stage, DateOnly? promiseDate, decimal promisedAmount, string notes)
+    {
+        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == loanId);
+        if (loan is null || string.IsNullOrWhiteSpace(notes))
+        {
+            TempData["Error"] = "Select loan and enter follow-up notes.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var seq = await _db.RecoveryCases.CountAsync() + 1;
+        _db.RecoveryCases.Add(new RecoveryCase
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = loan.BranchId,
+            LoanId = loan.Id,
+            MemberId = loan.MemberId,
+            CaseCode = $"REC-{DateTime.UtcNow.Year}-{seq:D4}",
+            Stage = stage,
+            PromiseToPayDate = promiseDate,
+            PromisedAmount = promisedAmount,
+            OfficerName = _tenant.UserName ?? "system",
+            Notes = notes.Trim(),
+            IsRecovered = stage == RecoveryStage.Recovered
+        });
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = "Recovery follow-up logged.";
+        return RedirectToAction(nameof(Index));
+    }
 }
