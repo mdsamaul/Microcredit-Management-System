@@ -1,0 +1,76 @@
+@model List<RecoveryCase>
+@{
+    var activeLoans = ViewBag.ActiveLoans as List<Loan> ?? new();
+}
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-phone-volume text-primary me-2"></i>Recovery Management</h1>
+        <div class="page-subtitle">Track delinquent account follow-ups, field visits, promises-to-pay &amp; recovery escalations</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Log Recovery Follow-up / Field Visit</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="CollectionsMvc" asp-action="LogRecovery" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Select Loan *</label>
+                        <select name="loanId" class="form-select form-select-sm" required>
+                            @foreach (var l in activeLoans) { <option value="@l.Id">@l.LoanCode &mdash; @l.Member?.FullName</option> }
+                        </select>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Recovery Stage</label>
+                            <select name="stage" class="form-select form-select-sm">
+                                <option value="0">Soft Reminder</option>
+                                <option value="1">Field Visit</option>
+                                <option value="2">Manager Escalation</option>
+                                <option value="3">Final Legal Notice</option>
+                                <option value="4">Recovered</option>
+                            </select>
+                        </div>
+                        <div class="col-6"><label class="form-label small fw-semibold">Promised Amt (৳)</label><input type="number" name="promisedAmount" class="form-control form-control-sm" value="0" /></div>
+                    </div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Promise-to-Pay Date</label><input type="date" name="promiseDate" class="form-control form-control-sm" /></div>
+                    <div class="mb-3"><label class="form-label small fw-semibold">Visit / Call Notes *</label><input name="notes" class="form-control form-control-sm" placeholder="Record borrower commitment or site observation..." required /></div>
+                    <button type="submit" class="btn btn-navy btn-sm w-100">Save Follow-up</button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Recovery Cases (@Model.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead><tr><th>CASE ID</th><th>LOAN</th><th>MEMBER</th><th>STAGE</th><th>PROMISED</th><th>NOTES</th></tr></thead>
+                    <tbody>
+                        @if (Model.Any())
+                        {
+                            foreach (var r in Model)
+                            {
+                                <tr>
+                                    <td><code>@r.CaseCode</code></td>
+                                    <td><code>@r.Loan?.LoanCode</code></td>
+                                    <td class="small fw-semibold">@r.Member?.FullName</td>
+                                    <td><span class="badge bg-warning-subtle text-warning">@r.Stage</span></td>
+                                    <td class="small">৳ @r.PromisedAmount.ToString("N2")</td>
+                                    <td class="small">@r.Notes</td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="6" class="text-center text-muted py-4">No recovery cases logged yet.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>

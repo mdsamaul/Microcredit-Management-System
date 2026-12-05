@@ -98,17 +98,21 @@
                         </div>
                     </div>
 
-                    <!-- Collection Management -->
+                    <!-- Collection Management (8 exact sub-items) -->
                     <div class="nav-group @(ctrl == "CollectionsMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
                             <i class="fa-solid fa-coins nav-icon"></i><span>Collection Management</span>
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">Daily &amp; Advance Collection</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="CollectionsMvc" asp-action="Index">Receipts &amp; Verify</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="CollectionsMvc" asp-action="Index">Recovery Follow-up</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="AdminMvc" asp-action="Reports">Overdue &amp; PAR</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Index" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">Daily Installment Collection</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Weekly" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Weekly">Weekly Collection</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Monthly" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Monthly">Monthly Collection</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Due" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Due">Due Collection</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Advance" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Advance">Advance Collection</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "OverduePar" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="OverduePar">Overdue, DPD &amp; PAR</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Recovery" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Recovery">Recovery Management</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Receipts" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Receipts">Collection Receipt</a>
                         </div>
                     </div>
 
