@@ -341,7 +341,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> UpdateNominee(Guid id, string fullName, string relation, string nidNumber, string phone, decimal sharePercent)
+    public async Task<IActionResult> UpdateNominee(Guid id, string fullName, string relation, string nidNumber, string phone, decimal sharePercent, string? address)
     {
         var m = await _db.Members.Include(x => x.Nominee).FirstOrDefaultAsync(x => x.Id == id);
         if (m is not null)
@@ -356,6 +356,7 @@ public class MembersMvcController : Controller
             m.Nominee.NidNumber = nidNumber.Trim();
             m.Nominee.Phone = phone.Trim();
             m.Nominee.SharePercent = sharePercent <= 0 ? 100m : sharePercent;
+            m.Nominee.Address = address?.Trim();
             await _db.SaveChangesAsync();
             TempData["Success"] = $"Nominee updated for {m.MemberCode}.";
         }
