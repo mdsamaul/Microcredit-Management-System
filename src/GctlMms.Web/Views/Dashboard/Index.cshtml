@@ -1,114 +1,229 @@
-@model List<Loan>
+@using GctlMms.Web.Controllers
 @{
-    var audits = ViewBag.RecentAudits as List<AuditLog> ?? new();
+    ViewData["Title"] = "Dashboard";
+    var recentTx = ViewBag.RecentTransactions as List<DashboardTxRow> ?? new List<DashboardTxRow>();
+    var tasks = ViewBag.PendingTasks as List<DashboardTaskRow> ?? new List<DashboardTaskRow>();
+    var totalOverdue = (decimal)(ViewBag.TotalOverdue ?? 0m);
+    var userRole = User.Claims.FirstOrDefault(c => c.Type == System.Security.Claims.ClaimTypes.Role)?.Value ?? "Admin";
 }
 
-<div class="dashboard-hero mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 position-relative" style="z-index:1;">
-        <div>
-            <div class="hero-badge"><i class="fa-solid fa-database"></i> Live MS SQL Server (GctlMmsDb) &bull; ASP.NET Core 10 MVC</div>
-            <h1>GCTL Microcredit Management System</h1>
-            <div class="hero-sub">Real-time multi-tenant branches, member KYC, loan portfolio, savings liability &amp; double-entry accounting</div>
-        </div>
-        <div class="d-flex flex-wrap gap-2">
-            <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-light btn-sm fw-semibold"><i class="fa-solid fa-user-plus me-1"></i>Members</a>
-            <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-warning btn-sm fw-semibold text-dark"><i class="fa-solid fa-hand-holding-dollar me-1"></i>Loans</a>
-            <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-success btn-sm fw-semibold"><i class="fa-solid fa-coins me-1"></i>Collect</a>
-            <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-light btn-sm fw-semibold"><i class="fa-solid fa-calculator me-1"></i>Calculator</a>
-        </div>
+<div class="dashboard-hero">
+    <div class="position-relative" style="z-index:1;">
+        <div class="hero-badge"><i class="fa-solid fa-sparkles"></i> GCTL MMS &bull; Head Office (All Branches) &bull; @userRole</div>
+        <h1>GCTL Microcredit Management System</h1>
+        <div class="hero-sub">Real-time portfolio health, installment recovery, member savings liability &amp; double-entry cash position</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 position-relative" style="z-index:1;">
+        <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-user-plus me-1"></i>Member Registration</a>
+        <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-hero-light btn-sm"><i class="fa-solid fa-coins me-1 text-success"></i>Daily Installment Collection</a>
+        <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-plus me-1"></i>Loan Application</a>
+        <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-calculator me-1"></i>Calculator</a>
     </div>
 </div>
 
-<div class="kpi-grid mb-4">
+<!-- 12 KPI CARDS -->
+<div class="kpi-grid">
     <div class="kpi-card kpi-blue">
-        <div><div class="kpi-label">Active Branches</div><div class="kpi-value">@ViewBag.TotalBranches</div><div class="kpi-sub">Multi-branch network</div></div>
-        <div class="kpi-icon"><i class="fa-solid fa-code-branch"></i></div>
-    </div>
-    <div class="kpi-card kpi-green">
-        <div><div class="kpi-label">Total Members</div><div class="kpi-value">@ViewBag.TotalMembers</div><div class="kpi-sub">@ViewBag.ActiveMembers Active</div></div>
+        <div class="min-w-0">
+            <div class="kpi-label">Total Members</div>
+            <div class="kpi-value">@ViewBag.TotalMembers</div>
+            <div class="kpi-sub text-truncate">Head Office (All Branches)</div>
+        </div>
         <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
     </div>
-    <div class="kpi-card kpi-amber">
-        <div><div class="kpi-label">Active Loans</div><div class="kpi-value">@ViewBag.ActiveLoans</div><div class="kpi-sub">@ViewBag.PendingLoans Pending Review</div></div>
+    <div class="kpi-card kpi-green">
+        <div class="min-w-0">
+            <div class="kpi-label">Active Members</div>
+            <div class="kpi-value">@ViewBag.ActiveMembers</div>
+            <div class="kpi-sub text-truncate">@ViewBag.ActiveRatio% active ratio</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-user-check"></i></div>
+    </div>
+    <div class="kpi-card kpi-blue">
+        <div class="min-w-0">
+            <div class="kpi-label">Total Active Loans</div>
+            <div class="kpi-value">@ViewBag.ActiveLoansCount</div>
+            <div class="kpi-sub text-truncate">@ViewBag.AwaitingDisbCount awaiting disbursement</div>
+        </div>
         <div class="kpi-icon"><i class="fa-solid fa-hand-holding-dollar"></i></div>
     </div>
     <div class="kpi-card">
-        <div><div class="kpi-label">Total Disbursed</div><div class="kpi-value">৳ @(((decimal)ViewBag.TotalDisbursed).ToString("N2"))</div><div class="kpi-sub">Total Collected: ৳ @(((decimal)ViewBag.TotalCollected).ToString("N2"))</div></div>
+        <div class="min-w-0">
+            <div class="kpi-label">Total Loan Disbursement</div>
+            <div class="kpi-value">৳ @(((decimal)ViewBag.TotalDisbursed).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">Cumulative principal</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-money-bill-trend-up"></i></div>
+    </div>
+    <div class="kpi-card kpi-amber">
+        <div class="min-w-0">
+            <div class="kpi-label">Total Outstanding Loans</div>
+            <div class="kpi-value">৳ @(((decimal)ViewBag.TotalOutstanding).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">Principal receivable</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-file-invoice-dollar"></i></div>
+    </div>
+    <div class="kpi-card kpi-green">
+        <div class="min-w-0">
+            <div class="kpi-label">Today's Collection</div>
+            <div class="kpi-value">৳ @(((decimal)ViewBag.TodayCollection).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">@ViewBag.TodayColCount receipt(s) today</div>
+        </div>
         <div class="kpi-icon"><i class="fa-solid fa-coins"></i></div>
     </div>
     <div class="kpi-card kpi-green">
-        <div><div class="kpi-label">Total Savings (Liability)</div><div class="kpi-value">৳ @(((decimal)ViewBag.TotalSavings).ToString("N2"))</div><div class="kpi-sub">COA 2010 Member Savings</div></div>
+        <div class="min-w-0">
+            <div class="kpi-label">Today's Savings</div>
+            <div class="kpi-value">৳ @(((decimal)ViewBag.TodaySavings).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">Liability deposits today</div>
+        </div>
         <div class="kpi-icon"><i class="fa-solid fa-piggy-bank"></i></div>
     </div>
+    <div class="kpi-card kpi-blue">
+        <div class="min-w-0">
+            <div class="kpi-label">Total Savings Balance</div>
+            <div class="kpi-value">৳ @(((decimal)ViewBag.TotalSavings).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">Member liability (2010)</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-vault"></i></div>
+    </div>
+    <div class="kpi-card @(totalOverdue > 0m ? "kpi-red" : "kpi-green")">
+        <div class="min-w-0">
+            <div class="kpi-label">Total Overdue Amount</div>
+            <div class="kpi-value">৳ @totalOverdue.ToString("N2")</div>
+            <div class="kpi-sub text-truncate">@(totalOverdue > 0m ? "Action required" : "Zero overdue")</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+    </div>
+    <div class="kpi-card kpi-amber">
+        <div class="min-w-0">
+            <div class="kpi-label">Pending Loan Applications</div>
+            <div class="kpi-value">@ViewBag.PendingApps</div>
+            <div class="kpi-sub text-truncate">Loan queue</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-clock"></i></div>
+    </div>
+    <div class="kpi-card kpi-amber">
+        <div class="min-w-0">
+            <div class="kpi-label">Pending Approvals</div>
+            <div class="kpi-value">@ViewBag.PendingApprovals</div>
+            <div class="kpi-sub text-truncate">Loans, KYC &amp; Withdrawals</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-list-check"></i></div>
+    </div>
+    <div class="kpi-card kpi-green">
+        <div class="min-w-0">
+            <div class="kpi-label">Cash Balance</div>
+            <div class="kpi-value">৳ @(((decimal)ViewBag.CashBalance).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">Bank: ৳ @(((decimal)ViewBag.BankBalance).ToString("N2"))</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-wallet"></i></div>
+    </div>
 </div>
 
-<!-- Charts Row -->
-<div class="row g-3 mb-4">
+<!-- 4 CHARTS -->
+<div class="row g-3 mb-3">
     <div class="col-lg-6">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6><i class="fa-solid fa-chart-column text-success me-2"></i>Monthly Collection &amp; Disbursement</h6><span class="badge bg-light text-muted border">6 Months</span></div>
-            <div class="mms-card-body"><canvas id="chart-monthly-col" height="190"></canvas></div>
-        </div>
-    </div>
-    <div class="col-lg-6">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6><i class="fa-solid fa-building-columns text-primary me-2"></i>Branch Performance (Disbursed vs Savings)</h6><span class="badge bg-light text-muted border">Live SQL</span></div>
-            <div class="mms-card-body"><canvas id="chart-branch-perf" height="190"></canvas></div>
-        </div>
-    </div>
-</div>
-
-<div class="row g-3">
-    <div class="col-lg-8">
         <div class="mms-card">
             <div class="mms-card-header">
-                <h6><i class="fa-solid fa-hand-holding-dollar me-2 text-primary"></i>Recent Loans</h6>
-                <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">View All</a>
+                <h6><i class="fa-solid fa-chart-column text-success me-2"></i>Monthly Collection Trend</h6>
+                <span class="badge bg-light text-muted border">6 Months</span>
+            </div>
+            <div class="mms-card-body"><div class="chart-box"><canvas id="chart-monthly-col"></canvas></div></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-chart-line text-primary me-2"></i>Loan Disbursement Trend</h6>
+                <span class="badge bg-light text-muted border">6 Months</span>
+            </div>
+            <div class="mms-card-body"><div class="chart-box"><canvas id="chart-loan-disb"></canvas></div></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-piggy-bank text-info me-2"></i>Savings Deposits vs Withdrawals</h6>
+                <span class="badge bg-light text-muted border">Liability Flow</span>
+            </div>
+            <div class="mms-card-body"><div class="chart-box"><canvas id="chart-savings"></canvas></div></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-building-columns text-navy me-2"></i>Branch-wise Performance</h6>
+                <span class="badge bg-light text-muted border">Disbursed vs Savings</span>
+            </div>
+            <div class="mms-card-body"><div class="chart-box"><canvas id="chart-branch-perf"></canvas></div></div>
+        </div>
+    </div>
+</div>
+
+<!-- RECENT TRANSACTIONS & PENDING TASKS -->
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="mms-card h-100">
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-clock-rotate-left text-navy me-2"></i>Recent Transactions</h6>
+                <a asp-controller="AccountingMvc" asp-action="Vouchers" class="btn btn-sm btn-link text-decoration-none p-0">View Ledger &rarr;</a>
             </div>
             <div class="table-responsive">
-                <table class="table table-mms mb-0">
+                <table class="table table-mms">
                     <thead>
-                        <tr><th>Loan ID</th><th>Member</th><th>Product</th><th class="num-col">Amount</th><th>Status</th><th>Action</th></tr>
+                        <tr><th>Date</th><th>Ref</th><th>Type</th><th>Member</th><th>Branch</th><th class="num-col">Amount</th></tr>
                     </thead>
                     <tbody>
-                        @if (Model.Any())
+                        @if (recentTx.Any())
                         {
-                            foreach (var l in Model)
+                            foreach (var tx in recentTx)
                             {
                                 <tr>
-                                    <td><code>@l.LoanCode</code></td>
-                                    <td>@l.Member?.FullName <span class="xsmall text-muted">(@l.Member?.MemberCode)</span></td>
-                                    <td class="small">@l.LoanProduct?.NameEn</td>
-                                    <td class="num-col fw-semibold">৳ @((l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount).ToString("N2"))</td>
-                                    <td><span class="badge bg-primary-subtle text-primary">@l.Status</span></td>
-                                    <td>
-                                        @if (l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
-                                        {
-                                            <a asp-controller="LoansMvc" asp-action="Schedule" asp-route-id="@l.Id" class="btn btn-outline-navy btn-sm">Schedule</a>
-                                        }
-                                    </td>
+                                    <td>@tx.Date.ToString("yyyy-MM-dd")</td>
+                                    <td><code class="small">@tx.Ref</code></td>
+                                    <td><span class="badge @(tx.IsInflow ? "bg-success-subtle text-success" : "bg-primary-subtle text-primary")">@tx.Type</span></td>
+                                    <td class="fw-medium">@tx.MemberName</td>
+                                    <td class="small text-muted">@tx.BranchCode</td>
+                                    <td class="num-col fw-bold @(tx.IsInflow ? "text-success" : "text-navy")">@(tx.IsInflow ? "+" : "-")৳ @tx.Amount.ToString("N2")</td>
                                 </tr>
                             }
                         }
                         else
                         {
-                            <tr><td colspan="6" class="text-center text-muted py-3">No loan records yet.</td></tr>
+                            <tr><td colspan="6" class="text-center text-muted py-4">No transactions recorded yet.</td></tr>
                         }
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
-    <div class="col-lg-4">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6><i class="fa-solid fa-clock-rotate-left me-2"></i>Recent Audit Log</h6></div>
-            <div class="mms-card-body">
-                @foreach (var a in audits)
+    <div class="col-lg-5">
+        <div class="mms-card h-100">
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-list-check text-warning me-2"></i>Pending Tasks &amp; Approvals</h6>
+                <span class="badge bg-navy">@tasks.Count</span>
+            </div>
+            <div class="mms-card-body py-2">
+                @if (tasks.Any())
                 {
-                    <div class="border-bottom pb-2 mb-2 small">
-                        <div class="fw-semibold">@a.Action <span class="text-muted fw-normal">(@a.ActorName)</span></div>
-                        <div class="xsmall text-muted">@a.Module &bull; @a.RefId</div>
-                    </div>
+                    foreach (var tk in tasks)
+                    {
+                        <div class="task-item">
+                            <div class="d-flex gap-2 align-items-start min-w-0">
+                                <i class="fa-solid @tk.IconClass mt-1"></i>
+                                <div class="min-w-0">
+                                    <div class="small fw-semibold text-truncate">@tk.Title</div>
+                                    <div class="xsmall text-muted text-truncate">@tk.Meta</div>
+                                </div>
+                            </div>
+                            <a asp-controller="@tk.Controller" asp-action="@tk.Action" class="btn btn-xs btn-outline-navy py-1 px-2 small flex-shrink-0">@tk.ButtonText</a>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="text-center text-muted py-4 small">No pending tasks for this branch.</div>
                 }
             </div>
         </div>
@@ -118,26 +233,64 @@
 @section Scripts {
 <script>
 (function () {
+    if (typeof Chart === 'undefined') return;
+    const gridStyle = { color: '#eef2f9', drawBorder: false };
+
     const mLabels = @Html.Raw(ViewBag.MonthLabelsJson ?? "[]");
     const mCol = @Html.Raw(ViewBag.MonthColJson ?? "[]");
     const mDisb = @Html.Raw(ViewBag.MonthDisbJson ?? "[]");
-    const mSav = @Html.Raw(ViewBag.MonthSavJson ?? "[]");
+    const mSavDep = @Html.Raw(ViewBag.MonthSavDepJson ?? "[]");
+    const mSavWith = @Html.Raw(ViewBag.MonthSavWithJson ?? "[]");
 
     new Chart(document.getElementById('chart-monthly-col'), {
         type: 'bar',
         data: {
             labels: mLabels,
+            datasets: [{
+                label: 'Collected (৳)',
+                data: mCol,
+                backgroundColor: '#10b981',
+                hoverBackgroundColor: '#059669',
+                borderRadius: 8,
+                maxBarThickness: 36
+            }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { grid: gridStyle }, x: { grid: { display: false } } } }
+    });
+
+    new Chart(document.getElementById('chart-loan-disb'), {
+        type: 'line',
+        data: {
+            labels: mLabels,
+            datasets: [{
+                label: 'Disbursed (৳)',
+                data: mDisb,
+                borderColor: '#4f46e5',
+                backgroundColor: 'rgba(79, 70, 229, 0.12)',
+                pointBackgroundColor: '#4f46e5',
+                pointRadius: 4,
+                fill: true,
+                tension: 0.36
+            }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { grid: gridStyle }, x: { grid: { display: false } } } }
+    });
+
+    new Chart(document.getElementById('chart-savings'), {
+        type: 'bar',
+        data: {
+            labels: mLabels,
             datasets: [
-                { label: 'Collections (৳)', data: mCol, backgroundColor: '#10b981', borderRadius: 6 },
-                { label: 'Disbursed (৳)', data: mDisb, backgroundColor: '#4f46e5', borderRadius: 6 },
-                { label: 'Savings Deposit (৳)', data: mSav, backgroundColor: '#0ea5e9', borderRadius: 6 }
+                { label: 'Deposits (৳)', data: mSavDep, backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 24 },
+                { label: 'Withdrawals (৳)', data: mSavWith, backgroundColor: '#f59e0b', borderRadius: 6, maxBarThickness: 24 }
             ]
         },
-        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { grid: gridStyle }, x: { grid: { display: false } } } }
     });
 
     const bLabels = @Html.Raw(ViewBag.BranchLabelsJson ?? "[]");
     const bDisb = @Html.Raw(ViewBag.BranchDisbJson ?? "[]");
+    const bCol = @Html.Raw(ViewBag.BranchColJson ?? "[]");
     const bSav = @Html.Raw(ViewBag.BranchSavJson ?? "[]");
 
     new Chart(document.getElementById('chart-branch-perf'), {
@@ -145,11 +298,12 @@
         data: {
             labels: bLabels,
             datasets: [
-                { label: 'Loan Portfolio (৳)', data: bDisb, backgroundColor: '#6366f1', borderRadius: 6 },
-                { label: 'Savings Liability (৳)', data: bSav, backgroundColor: '#10b981', borderRadius: 6 }
+                { label: 'Loan Portfolio (৳)', data: bDisb, backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 24 },
+                { label: 'Collections (৳)', data: bCol, backgroundColor: '#10b981', borderRadius: 6, maxBarThickness: 24 },
+                { label: 'Savings Liability (৳)', data: bSav, backgroundColor: '#0ea5e9', borderRadius: 6, maxBarThickness: 24 }
             ]
         },
-        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { grid: gridStyle }, x: { grid: { display: false } } } }
     });
 })();
 </script>
