@@ -1,49 +1,151 @@
 @model List<Member>
 @{
-    var pending = Model.Where(m => m.VerificationStatus != KycVerificationStatus.Verified).ToList();
-    var verified = Model.Where(m => m.VerificationStatus == KycVerificationStatus.Verified).ToList();
+    var pendingCount = Model.Count(m => m.VerificationStatus == KycVerificationStatus.Pending || m.VerificationStatus == KycVerificationStatus.Returned);
+    var verifiedCount = Model.Count(m => m.VerificationStatus == KycVerificationStatus.Verified);
+    var rejectedCount = Model.Count(m => m.VerificationStatus == KycVerificationStatus.Rejected);
 }
 
 <div class="page-header mb-3">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-user-check text-primary me-2"></i>Member Verification (KYC)</h1>
-        <div class="page-subtitle">KYC verification workflow — inspect NID, address &amp; nominee before activating member</div>
+        <h1 class="page-title"><i class="fa-solid fa-user-check text-primary me-2"></i>Member Verification</h1>
+        <div class="page-subtitle">KYC verification workflow &mdash; inspect photo, NID, address, and nominee before activating member</div>
     </div>
 </div>
 
-<div class="kpi-grid mb-4">
-    <div class="kpi-card kpi-amber"><div><div class="kpi-label">Pending Verification</div><div class="kpi-value">@pending.Count</div></div></div>
-    <div class="kpi-card kpi-green"><div><div class="kpi-label">Verified Members</div><div class="kpi-value">@verified.Count</div></div></div>
+<!-- 3 Equal KPI Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="kpi-card kpi-amber h-100">
+            <div><div class="kpi-label">PENDING VERIFICATION</div><div class="kpi-value">@pendingCount</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-hourglass-half"></i></div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-green h-100">
+            <div><div class="kpi-label">VERIFIED MEMBERS</div><div class="kpi-value">@verifiedCount</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-check"></i></div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-red h-100">
+            <div><div class="kpi-label">REJECTED</div><div class="kpi-value">@rejectedCount</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-xmark"></i></div>
+        </div>
+    </div>
 </div>
 
 <div class="mms-card">
     <div class="mms-card-header"><h6>Verification Queue &amp; History</h6></div>
     <div class="table-responsive">
-        <table class="table table-mms mb-0">
-            <thead><tr><th>Member ID</th><th>Full Name</th><th>Branch</th><th>NID</th><th>KYC Status</th><th>Member Status</th><th>Actions</th></tr></thead>
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>MEMBER</th>
+                    <th>BRANCH</th>
+                    <th>NID NUMBER</th>
+                    <th>NOMINEE</th>
+                    <th>VERIFICATION</th>
+                    <th>REMARKS</th>
+                    <th class="text-end">ACTION</th>
+                </tr>
+            </thead>
             <tbody>
-                @foreach (var m in Model)
+                @if (Model.Any())
                 {
-                    <tr>
-                        <td><code>@m.MemberCode</code></td>
-                        <td class="fw-semibold">@m.FullName</td>
-                        <td class="small">@m.Branch?.NameEn</td>
-                        <td class="small">@m.NidNumber</td>
-                        <td><span class="badge @(m.VerificationStatus == KycVerificationStatus.Verified ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning")">@m.VerificationStatus</span></td>
-                        <td><span class="badge @(m.Status == MemberStatus.Active ? "bg-success-subtle text-success" : "bg-secondary")">@m.Status</span></td>
-                        <td class="d-flex gap-1">
-                            <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy btn-sm">Review KYC</a>
-                            @if (m.VerificationStatus != KycVerificationStatus.Verified)
-                            {
-                                <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
-                                    @Html.AntiForgeryToken()
-                                    <button type="submit" class="btn btn-success btn-sm">Verify &amp; Activate</button>
-                                </form>
-                            }
-                        </td>
-                    </tr>
+                    foreach (var m in Model)
+                    {
+                        var isPending = m.VerificationStatus == KycVerificationStatus.Pending || m.VerificationStatus == KycVerificationStatus.Returned;
+                        var badgeCls = m.VerificationStatus == KycVerificationStatus.Verified ? "badge-verified" : (m.VerificationStatus == KycVerificationStatus.Rejected ? "badge-rejected" : "badge-pending");
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">@m.FullName</div>
+                                <div class="xsmall text-muted"><code>@m.MemberCode</code> &bull; @m.RegistrationDate.ToString("yyyy-MM-dd")</div>
+                            </td>
+                            <td class="small">@m.Branch?.NameEn</td>
+                            <td><code>@m.NidNumber</code></td>
+                            <td class="small">@(m.Nominee is not null ? $"{m.Nominee.FullName} ({m.Nominee.Relation})" : "-")</td>
+                            <td><span class="status-badge @badgeCls">&bull; @m.VerificationStatus</span></td>
+                            <td class="small text-muted">@m.VerificationRemarks</td>
+                            <td class="text-end">
+                                <button type="button" class="btn @(isPending ? "btn-navy" : "btn-outline-navy") btn-sm review-kyc-btn"
+                                        data-id="@m.Id"
+                                        data-code="@m.MemberCode"
+                                        data-name="@m.FullName"
+                                        data-nid="@m.NidNumber"
+                                        data-address="@m.PresentAddress"
+                                        data-nominee="@(m.Nominee is not null ? $"{m.Nominee.FullName} ({m.Nominee.Relation})" : "-")"
+                                        data-remarks="@m.VerificationRemarks">
+                                    <i class="fa-solid fa-clipboard-check me-1"></i>Review KYC
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="text-center text-muted py-4">No members in verification queue.</td></tr>
                 }
             </tbody>
         </table>
     </div>
 </div>
+
+<!-- Review KYC Modal -->
+<div class="modal fade" id="kycModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title">Review KYC &mdash; <span id="kyc-code"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form asp-controller="MembersMvc" asp-action="VerifyKyc" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="kyc-id" />
+                <div class="modal-body">
+                    <div class="row g-2 small mb-3 p-2 rounded bg-light border">
+                        <div class="col-md-6"><strong>Member:</strong> <span id="kyc-name"></span></div>
+                        <div class="col-md-6"><strong>NID Number:</strong> <code id="kyc-nid"></code></div>
+                        <div class="col-md-6"><strong>Present Address:</strong> <span id="kyc-addr"></span></div>
+                        <div class="col-md-6"><strong>Nominee:</strong> <span id="kyc-nom"></span></div>
+                    </div>
+
+                    <div class="fw-semibold small text-navy mb-2">Mandatory Field &amp; Manager Verification Checklist</div>
+                    <div class="d-flex flex-column gap-1 small mb-3">
+                        <label class="form-check"><input type="checkbox" class="form-check-input" checked /> Member photo matches original applicant</label>
+                        <label class="form-check"><input type="checkbox" class="form-check-input" checked /> NID number &amp; document scan verified</label>
+                        <label class="form-check"><input type="checkbox" class="form-check-input" checked /> Present &amp; permanent residence physically confirmed</label>
+                        <label class="form-check"><input type="checkbox" class="form-check-input" checked /> Nominee identity &amp; consent verified</label>
+                    </div>
+
+                    <label class="form-label small fw-semibold">Verification Remarks</label>
+                    <input name="remarks" id="kyc-remarks" class="form-control form-control-sm" placeholder="Enter verification remarks..." />
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <div class="d-flex gap-2">
+                        <button type="submit" name="decision" value="3" class="btn btn-outline-danger btn-sm">Reject</button>
+                        <button type="submit" name="decision" value="2" class="btn btn-outline-warning btn-sm">Return</button>
+                        <button type="submit" name="decision" value="1" class="btn btn-success btn-sm fw-semibold"><i class="fa-solid fa-check me-1"></i>Verify &amp; Activate</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+document.querySelectorAll('.review-kyc-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.getElementById('kyc-id').value = btn.dataset.id;
+        document.getElementById('kyc-code').textContent = btn.dataset.code;
+        document.getElementById('kyc-name').textContent = btn.dataset.name;
+        document.getElementById('kyc-nid').textContent = btn.dataset.nid;
+        document.getElementById('kyc-addr').textContent = btn.dataset.address;
+        document.getElementById('kyc-nom').textContent = btn.dataset.nominee;
+        document.getElementById('kyc-remarks').value = btn.dataset.remarks || '';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('kycModal')).show();
+    });
+});
+</script>
+}
