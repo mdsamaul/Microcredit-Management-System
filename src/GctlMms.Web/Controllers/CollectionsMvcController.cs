@@ -60,10 +60,23 @@ public class CollectionsMvcController : Controller
     {
         ViewData["Title"] = "Weekly Collection";
         var loans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Include(l => l.Member).Include(l => l.Branch).Include(l => l.ScheduleItems)
             .Where(l => l.Status == LoanStatus.Active && l.Frequency == InstallmentFrequency.Weekly)
             .OrderBy(l => l.LoanCode).ToListAsync();
+
+        var loanIds = loans.Select(l => l.Id).ToList();
+        var cols = await _db.LoanCollections.AsNoTracking()
+            .Where(c => c.Status == CollectionStatus.Posted && loanIds.Contains(c.LoanId))
+            .ToListAsync();
+
         ViewBag.ModeLabel = "Weekly Field Collection Sheet";
+        ViewBag.Subtitle = "Weekly installment recovery schedule, branch-wise progress & printable field collection sheet";
+        ViewBag.PrintBtnText = "Print Weekly Sheet";
+        ViewBag.Kpi1Label = "ACTIVE WEEKLY LOANS";
+        ViewBag.Kpi2Label = "TOTAL WEEKLY COLLECTIONS";
+        ViewBag.Kpi3Label = "WEEKLY RECEIPTS ISSUED";
+        ViewBag.TotalCollected = cols.Sum(c => c.TotalPaid);
+        ViewBag.ReceiptCount = cols.Count;
         return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
     }
 
@@ -71,10 +84,23 @@ public class CollectionsMvcController : Controller
     {
         ViewData["Title"] = "Monthly Collection";
         var loans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Include(l => l.Member).Include(l => l.Branch).Include(l => l.ScheduleItems)
             .Where(l => l.Status == LoanStatus.Active && l.Frequency == InstallmentFrequency.Monthly)
             .OrderBy(l => l.LoanCode).ToListAsync();
+
+        var loanIds = loans.Select(l => l.Id).ToList();
+        var cols = await _db.LoanCollections.AsNoTracking()
+            .Where(c => c.Status == CollectionStatus.Posted && loanIds.Contains(c.LoanId))
+            .ToListAsync();
+
         ViewBag.ModeLabel = "Monthly Loan Portfolio Collection Summary";
+        ViewBag.Subtitle = "Monthly installment portfolio & consolidated principal/interest/penalty recovery report";
+        ViewBag.PrintBtnText = "Print Monthly Report";
+        ViewBag.Kpi1Label = "MONTHLY LOANS";
+        ViewBag.Kpi2Label = "TOTAL COLLECTED";
+        ViewBag.Kpi3Label = "RECEIPTS ISSUED";
+        ViewBag.TotalCollected = cols.Sum(c => c.TotalPaid);
+        ViewBag.ReceiptCount = cols.Count;
         return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
     }
 
@@ -82,10 +108,22 @@ public class CollectionsMvcController : Controller
     {
         ViewData["Title"] = "Due Collection";
         var loans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Include(l => l.Member).Include(l => l.Branch).Include(l => l.ScheduleItems)
             .Where(l => l.Status == LoanStatus.Active)
             .OrderBy(l => l.LoanCode).ToListAsync();
+
+        var cols = await _db.LoanCollections.AsNoTracking()
+            .Where(c => c.Status == CollectionStatus.Posted)
+            .ToListAsync();
+
         ViewBag.ModeLabel = "Upcoming Due Installments (Next 30 Days)";
+        ViewBag.Subtitle = "Monitor overdue installments with red risk indicators & upcoming 30-day due schedule";
+        ViewBag.PrintBtnText = "Print Due Sheet";
+        ViewBag.Kpi1Label = "ALL ACTIVE LOANS";
+        ViewBag.Kpi2Label = "TOTAL COLLECTED";
+        ViewBag.Kpi3Label = "RECEIPTS ISSUED";
+        ViewBag.TotalCollected = cols.Sum(c => c.TotalPaid);
+        ViewBag.ReceiptCount = cols.Count;
         return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
     }
 
