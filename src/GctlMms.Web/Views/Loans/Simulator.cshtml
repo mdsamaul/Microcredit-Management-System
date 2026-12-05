@@ -1,66 +1,156 @@
 @model GctlMms.Domain.Services.ScheduleSummaryResult
+@{
+    var allLoans = ViewBag.AllLoans as List<Loan> ?? new();
+    var freq = (InstallmentFrequency)ViewBag.Frequency;
+    var im = (InterestMethod)ViewBag.InterestMethod;
+    var rm = (RepaymentMethod)ViewBag.RepaymentMethod;
+    var hr = (HolidayAdjustmentRule)ViewBag.HolidayRule;
+    var ppy = freq == InstallmentFrequency.Weekly ? 52 : (freq == InstallmentFrequency.Daily ? 365 : 12);
+    var perRate = Math.Round(((decimal)ViewBag.Rate) / ppy, 2);
+}
 
-<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-calculator text-primary me-2"></i>Interest Calculator &amp; Schedule Simulator</h1>
-        <div class="page-subtitle">Flat, Declining, EMI, Equal Principal, Weekly &amp; Monthly Repayment Engine</div>
+        <h1 class="page-title"><i class="fa-solid fa-table-list text-primary me-2"></i>Loan Schedule &amp; Interest Engine</h1>
+        <div class="page-subtitle">Inspect live loan repayment schedules OR run the interactive Flat / Declining / EMI / Equal Principal simulator</div>
     </div>
-    <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">Back to Loans</a>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+        <i class="fa-solid fa-print me-1"></i>Print Schedule
+    </button>
 </div>
 
-<div class="mms-card mb-4">
-    <div class="mms-card-header"><h6>Simulation Parameters</h6></div>
+<!-- Mode / Select Existing Loan -->
+<div class="mms-card mb-3">
+    <div class="mms-card-body d-flex flex-wrap justify-content-between align-items-end gap-3">
+        <div style="min-width:300px;flex:1;max-width:520px;">
+            <label class="form-label small fw-semibold mb-1">Mode / Select Existing Loan</label>
+            <select id="sim-mode-select" class="form-select form-select-sm">
+                <option value="@Url.Action("Simulator", "LoansMvc")" selected>Interactive Interest Calculator &amp; Schedule Simulator</option>
+                @foreach (var l in allLoans)
+                {
+                    <option value="@Url.Action("Schedule", "LoansMvc", new { id = l.Id })">
+                        @l.LoanCode &mdash; @l.Member?.FullName (৳ @l.ApprovedAmount.ToString("N2"), @l.Status)
+                    </option>
+                }
+            </select>
+        </div>
+        <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-navy btn-sm">
+            <i class="fa-solid fa-calculator me-1"></i>Open Blank Calculator Simulator
+        </a>
+    </div>
+</div>
+
+<!-- Parameters Card -->
+<div class="mms-card mb-3">
+    <div class="mms-card-header">
+        <h6><i class="fa-solid fa-sliders me-2 text-primary"></i>Interest Calculation Engine &amp; Schedule Generator Parameters</h6>
+        <span class="badge bg-info text-dark">Live Auto-Recalculation</span>
+    </div>
     <div class="mms-card-body">
-        <form method="get" asp-controller="LoansMvc" asp-action="Simulator">
-            <div class="row g-2 align-items-end">
-                <div class="col-md-2"><label class="form-label small fw-semibold">Principal (৳)</label><input type="number" name="principal" class="form-control form-control-sm" value="@ViewBag.Principal" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Annual Rate (%)</label><input type="number" step="0.1" name="rate" class="form-control form-control-sm" value="@ViewBag.Rate" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Installments</label><input type="number" name="installments" class="form-control form-control-sm" value="@ViewBag.Installments" required /></div>
-                <div class="col-md-2">
-                    <label class="form-label small fw-semibold">Interest Method</label>
-                    <select name="interestMethod" class="form-select form-select-sm">
-                        <option value="1" selected="@((InterestMethod)ViewBag.InterestMethod == InterestMethod.Declining)">Declining Balance</option>
-                        <option value="0" selected="@((InterestMethod)ViewBag.InterestMethod == InterestMethod.Flat)">Flat Interest</option>
+        <form method="get" asp-controller="LoansMvc" asp-action="Simulator" id="sim-form">
+            <div class="row g-2">
+                <div class="col-md-2"><label class="form-label small fw-semibold">Principal (৳)</label><input type="number" name="principal" class="form-control form-control-sm sim-input" value="@ViewBag.Principal" min="100" required /></div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">Annual Rate (%)</label><input type="number" step="0.1" name="rate" class="form-control form-control-sm sim-input" value="@ViewBag.Rate" min="0" required /></div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">Installments (n)</label><input type="number" name="installments" class="form-control form-control-sm sim-input" value="@ViewBag.Installments" min="1" required /></div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Interest Method (Separate)</label>
+                    <select name="interestMethod" class="form-select form-select-sm sim-input">
+                        <option value="1" selected="@(im == InterestMethod.Declining)">Declining Balance</option>
+                        <option value="0" selected="@(im == InterestMethod.Flat)">Flat Interest</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Repayment Method (Separate)</label>
+                    <select name="repaymentMethod" class="form-select form-select-sm sim-input">
+                        <option value="0" selected="@(rm == RepaymentMethod.Emi)">EMI (Equal Installment)</option>
+                        <option value="1" selected="@(rm == RepaymentMethod.EqualPrincipal)">Equal Principal</option>
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <label class="form-label small fw-semibold">Repayment</label>
-                    <select name="repaymentMethod" class="form-select form-select-sm">
-                        <option value="0" selected="@((RepaymentMethod)ViewBag.RepaymentMethod == RepaymentMethod.Emi)">EMI</option>
-                        <option value="1" selected="@((RepaymentMethod)ViewBag.RepaymentMethod == RepaymentMethod.EqualPrincipal)">Equal Principal</option>
+                    <label class="form-label small fw-semibold">Frequency</label>
+                    <select name="frequency" class="form-select form-select-sm sim-input">
+                        <option value="1" selected="@(freq == InstallmentFrequency.Monthly)">Monthly</option>
+                        <option value="0" selected="@(freq == InstallmentFrequency.Weekly)">Weekly</option>
+                        <option value="2" selected="@(freq == InstallmentFrequency.Daily)">Daily</option>
                     </select>
                 </div>
-                <div class="col-md-2"><button type="submit" class="btn btn-navy btn-sm w-100">Calculate Schedule</button></div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">First Installment Date</label><input type="date" name="firstInstallmentDate" class="form-control form-control-sm sim-input" value="@ViewBag.FirstInstallmentDate" /></div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">Grace Period (Days)</label><input type="number" class="form-control form-control-sm" value="0" min="0" /></div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Holiday Adjustment Rule</label>
+                    <select name="holidayRule" class="form-select form-select-sm sim-input">
+                        <option value="1" selected="@(hr == HolidayAdjustmentRule.NextBusinessDay)">Next Business Day (Skip Fri/Sat &amp; Holidays)</option>
+                        <option value="0" selected="@(hr == HolidayAdjustmentRule.None)">No Adjustment</option>
+                        <option value="2" selected="@(hr == HolidayAdjustmentRule.PreviousBusinessDay)">Previous Business Day</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Month-End Rule</label>
+                    <select class="form-select form-select-sm"><option>Clamp to Month End</option><option>Actual Day</option></select>
+                </div>
             </div>
         </form>
     </div>
 </div>
 
-<div class="kpi-grid mb-4">
-    <div class="kpi-card kpi-blue"><div><div class="kpi-label">Principal</div><div class="kpi-value">৳ @Model.Principal.ToString("N2")</div></div></div>
-    <div class="kpi-card kpi-amber"><div><div class="kpi-label">Total Interest</div><div class="kpi-value">৳ @Model.TotalInterest.ToString("N2")</div></div></div>
-    <div class="kpi-card kpi-green"><div><div class="kpi-label">Total Payable</div><div class="kpi-value">৳ @Model.TotalPayable.ToString("N2")</div></div></div>
-    <div class="kpi-card"><div><div class="kpi-label">1st Installment</div><div class="kpi-value">৳ @Model.FirstInstallment.ToString("N2")</div></div></div>
+<!-- 6 Summary Metric Cards -->
+<div class="row g-2 mb-3">
+    <div class="col-6 col-md-2"><div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">PRINCIPAL</div><div class="kpi-value" style="font-size:1.05rem;">৳ @Model.Principal.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL INTEREST</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @Model.TotalInterest.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAYABLE</div><div class="kpi-value text-navy" style="font-size:1.05rem;">৳ @Model.TotalPayable.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">1ST INSTALLMENT</div><div class="kpi-value text-success" style="font-size:1.05rem;">৳ @Model.FirstInstallment.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAID</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ 0.00</div></div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL OUTSTANDING</div><div class="kpi-value" style="font-size:1.05rem;">৳ @Model.TotalPayable.ToString("N2")</div></div></div></div>
 </div>
 
+<!-- Simulated Schedule Table -->
 <div class="mms-card">
+    <div class="mms-card-header">
+        <h6>Simulated Repayment Schedule (@Model.Rows.Count @freq.ToString().ToLowerInvariant() installments)</h6>
+        <span class="small text-muted">@(im == InterestMethod.Flat ? "Flat Interest" : "Declining Balance") &bull; @rm &bull; @ViewBag.Rate% p.a. (@perRate%/period)</span>
+    </div>
     <div class="table-responsive">
-        <table class="table table-mms mb-0">
-            <thead><tr><th>No.</th><th>Due Date</th><th class="num-col">Opening</th><th class="num-col">Principal</th><th class="num-col">Interest</th><th class="num-col">Total Due</th><th class="num-col">Closing</th></tr></thead>
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>NO.</th>
+                    <th>DUE DATE</th>
+                    <th class="num-col">OPENING BALANCE</th>
+                    <th class="num-col">PRINCIPAL</th>
+                    <th class="num-col">INTEREST</th>
+                    <th class="num-col">TOTAL DUE</th>
+                    <th class="num-col">PAID</th>
+                    <th class="num-col">OUTSTANDING</th>
+                    <th>STATUS</th>
+                </tr>
+            </thead>
             <tbody>
                 @foreach (var r in Model.Rows)
                 {
                     <tr>
-                        <td>#@r.InstallmentNo</td>
-                        <td>@r.DueDate.ToString("yyyy-MM-dd")</td>
+                        <td class="fw-semibold">@r.InstallmentNo</td>
+                        <td class="small">@r.DueDate.ToString("yyyy-MM-dd")</td>
                         <td class="num-col">৳ @r.OpeningBalance.ToString("N2")</td>
                         <td class="num-col">৳ @r.PrincipalDue.ToString("N2")</td>
                         <td class="num-col">৳ @r.InterestDue.ToString("N2")</td>
                         <td class="num-col fw-semibold">৳ @r.TotalDue.ToString("N2")</td>
-                        <td class="num-col">৳ @r.ClosingBalance.ToString("N2")</td>
+                        <td class="num-col text-success">৳ 0.00</td>
+                        <td class="num-col fw-semibold">৳ @r.TotalDue.ToString("N2")</td>
+                        <td><span class="status-badge badge-pending">&bull; Pending</span></td>
                     </tr>
                 }
             </tbody>
         </table>
     </div>
 </div>
+
+@section Scripts {
+<script>
+document.getElementById('sim-mode-select')?.addEventListener('change', (ev) => {
+    if (ev.target.value) window.location.href = ev.target.value;
+});
+document.querySelectorAll('.sim-input').forEach(el => {
+    el.addEventListener('change', () => document.getElementById('sim-form')?.submit());
+});
+</script>
+}
