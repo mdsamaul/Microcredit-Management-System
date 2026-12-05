@@ -177,25 +177,47 @@ public class LoansMvcController : Controller
         return RedirectToAction(nameof(Approval));
     }
 
+    [HttpGet]
+    public async Task<IActionResult> Disbursement()
+    {
+        ViewData["Title"] = "Loan Disbursement";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .OrderByDescending(l => l.CreatedAtUtc)
+            .ToListAsync();
+        return View("~/Views/Loans/Disbursement.cshtml", loans);
+    }
+
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
-    public async Task<IActionResult> Disburse(Guid id)
+    public async Task<IActionResult> Disburse(Guid id, string disbursementMethod = "Cash", decimal processingFee = 0m, decimal otherDeductions = 0m, DateOnly? disbursedDate = null)
     {
         var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
         if (loan is null || loan.Status != LoanStatus.Approved)
         {
             TempData["Error"] = "Only Approved loans can be disbursed.";
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(nameof(Disbursement));
+        }
+
+        var net = loan.ApprovedAmount - processingFee - otherDeductions;
+        if (net <= 0m)
+        {
+            TempData["Error"] = "Net disbursement must be positive.";
+            return RedirectToAction(nameof(Disbursement));
         }
 
         var sched = LoanScheduleCalculator.Generate(
             loan.ApprovedAmount, loan.AnnualInterestRate, loan.InstallmentCount,
             loan.InterestMethod, loan.RepaymentMethod, loan.Frequency, loan.FirstInstallmentDate, loan.HolidayRule);
 
-        loan.DisbursementMethod = "Cash";
-        loan.NetDisbursedAmount = loan.ApprovedAmount;
-        loan.DisbursedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        loan.DisbursementMethod = string.IsNullOrWhiteSpace(disbursementMethod) ? "Cash" : disbursementMethod.Trim();
+        loan.ProcessingFee = Math.Round(Math.Max(0m, processingFee), 2, MidpointRounding.AwayFromZero);
+        loan.OtherDeductions = Math.Round(Math.Max(0m, otherDeductions), 2, MidpointRounding.AwayFromZero);
+        loan.NetDisbursedAmount = Math.Round(net, 2, MidpointRounding.AwayFromZero);
+        loan.DisbursedDate = disbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
         loan.Status = LoanStatus.Active;
 
         foreach (var r in sched.Rows)
@@ -215,9 +237,20 @@ public class LoansMvcController : Controller
             });
         }
 
+        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
+        {
+            TenantId = _tenant.TenantId,
+            LoanId = loan.Id,
+            Stage = "Disbursed",
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
+            Amount = loan.NetDisbursedAmount,
+            Remarks = $"Disbursed via {loan.DisbursementMethod}; Fee={loan.ProcessingFee:N2}; {sched.Rows.Count} installments."
+        });
+
         await _db.SaveChangesAsync();
-        TempData["Success"] = $"Loan {loan.LoanCode} Disbursed with {sched.Rows.Count} installments.";
-        return RedirectToAction(nameof(Schedule), new { id = loan.Id });
+        TempData["Success"] = $"Loan {loan.LoanCode} Disbursed (Net: ৳ {loan.NetDisbursedAmount:N2}) with {sched.Rows.Count} installments.";
+        return RedirectToAction(nameof(Disbursement));
     }
 
     [HttpPost]
