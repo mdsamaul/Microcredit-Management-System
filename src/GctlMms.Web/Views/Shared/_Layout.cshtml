@@ -5,6 +5,7 @@
     var initials = string.Concat(userName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
     if (string.IsNullOrEmpty(initials)) initials = "GM";
     var ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+    var act = ViewContext.RouteData.Values["action"]?.ToString() ?? "";
     var isMember = userRole == AppRoles.Member;
 }
 <!DOCTYPE html>
@@ -62,33 +63,88 @@
                     </a>
 
                     <div class="nav-section-label">Core Modules</div>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "MembersMvc" ? "active" : "")" asp-controller="MembersMvc" asp-action="Index">
-                        <i class="fa-solid fa-users"></i><span>Member Management</span>
-                    </a>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "LoansMvc" ? "active" : "")" asp-controller="LoansMvc" asp-action="Index">
-                        <i class="fa-solid fa-hand-holding-dollar"></i><span>Loan Management</span>
-                    </a>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "CollectionsMvc" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">
-                        <i class="fa-solid fa-coins"></i><span>Collection Management</span>
-                    </a>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "SavingsMvc" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index">
-                        <i class="fa-solid fa-piggy-bank"></i><span>Savings Management</span>
-                    </a>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "AccountingMvc" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index">
-                        <i class="fa-solid fa-scale-balanced"></i><span>Accounting &amp; Finance</span>
-                    </a>
+
+                    <!-- Member Management -->
+                    <div class="nav-group @(ctrl == "MembersMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-users nav-icon"></i><span>Member Management</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">Member List &amp; Register</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">KYC &amp; Verification</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">NID &amp; Nominee</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="MembersMvc" asp-action="Index">Member Profile &amp; Status</a>
+                        </div>
+                    </div>
+
+                    <!-- Loan Management -->
+                    <div class="nav-group @(ctrl == "LoansMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-hand-holding-dollar nav-icon"></i><span>Loan Management</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Index" ? "active" : "")" asp-controller="LoansMvc" asp-action="Index">Loans &amp; Applications</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="LoansMvc" asp-action="Index">Verification &amp; Approval</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="LoansMvc" asp-action="Index">Disbursement &amp; Closing</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Simulator" ? "active" : "")" asp-controller="LoansMvc" asp-action="Simulator">Interest Calculator</a>
+                        </div>
+                    </div>
+
+                    <!-- Collection Management -->
+                    <div class="nav-group @(ctrl == "CollectionsMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-coins nav-icon"></i><span>Collection Management</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">Daily &amp; Advance Collection</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="CollectionsMvc" asp-action="Index">Receipts &amp; Verify</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="CollectionsMvc" asp-action="Index">Recovery Follow-up</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="AdminMvc" asp-action="Reports">Overdue &amp; PAR</a>
+                        </div>
+                    </div>
+
+                    <!-- Savings Management -->
+                    <div class="nav-group @(ctrl == "SavingsMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-piggy-bank nav-icon"></i><span>Savings Management</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && act == "Index" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index">Savings Accounts &amp; Deposit</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="SavingsMvc" asp-action="Index">2-Step Withdrawals</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="SavingsMvc" asp-action="Index">Batch Interest Credit</a>
+                            <a class="nav-sub-btn text-decoration-none" asp-controller="SavingsMvc" asp-action="Index">Passbook Statement</a>
+                        </div>
+                    </div>
+
+                    <!-- Accounts & Finance -->
+                    <div class="nav-group @(ctrl == "AccountingMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-scale-balanced nav-icon"></i><span>Accounts &amp; Finance</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Index" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index">Chart of Accounts &amp; Vouchers</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Statements" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Statements">Cash Book (1010)</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Statements" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Statements">Trial Balance</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Statements" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Statements">Balance Sheet</a>
+                        </div>
+                    </div>
 
                     <div class="nav-section-label">Reports &amp; Admin</div>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Reports" ? "active" : "")" asp-controller="AdminMvc" asp-action="Reports">
-                        <i class="fa-solid fa-chart-pie"></i><span>MIS Reports &amp; PAR</span>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Reports" ? "active" : "")" asp-controller="AdminMvc" asp-action="Reports">
+                        <i class="fa-solid fa-chart-pie"></i><span>Reports</span>
                     </a>
                     @if (userRole == AppRoles.Admin)
                     {
-                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Users" ? "active" : "")" asp-controller="AdminMvc" asp-action="Users">
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Users" ? "active" : "")" asp-controller="AdminMvc" asp-action="Users">
                             <i class="fa-solid fa-user-shield"></i><span>User Management</span>
                         </a>
-                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Settings" ? "active" : "")" asp-controller="AdminMvc" asp-action="Settings">
-                            <i class="fa-solid fa-sliders"></i><span>Organization Settings</span>
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Settings" ? "active" : "")" asp-controller="AdminMvc" asp-action="Settings">
+                            <i class="fa-solid fa-sliders"></i><span>System Settings</span>
                         </a>
                     }
 
@@ -221,6 +277,12 @@
             };
             document.getElementById('sidebar-close-btn')?.addEventListener('click', closeMob);
             document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMob);
+
+            document.querySelectorAll('.nav-group-toggle').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.closest('.nav-group')?.classList.toggle('open');
+                });
+            });
         })();
     </script>
     @await RenderSectionAsync("Scripts", required: false)
