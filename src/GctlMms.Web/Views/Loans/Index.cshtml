@@ -6,12 +6,17 @@
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-hand-holding-dollar text-primary me-2"></i>Loan Management</h1>
+        <h1 class="page-title"><i class="fa-solid fa-hand-holding-dollar text-primary me-2"></i>@ViewData["Title"]</h1>
         <div class="page-subtitle">Apply, Verify, Approve, Disburse, Schedule &amp; Closing (MS SQL Server)</div>
     </div>
-    <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-navy btn-sm">
-        <i class="fa-solid fa-calculator me-1"></i>Interest Calculator Simulator
-    </a>
+    <div class="d-flex gap-2">
+        <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-navy btn-sm">
+            <i class="fa-solid fa-calculator me-1"></i>Interest Calculator Simulator
+        </a>
+        <a asp-controller="LoansMvc" asp-action="Application" class="btn btn-navy btn-sm fw-semibold">
+            <i class="fa-solid fa-plus me-1"></i>Loan Application
+        </a>
+    </div>
 </div>
 
 <div class="mms-card mb-4">

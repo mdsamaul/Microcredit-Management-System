@@ -1,0 +1,242 @@
+@{
+    var members = ViewBag.Members as List<Member> ?? new();
+    var products = ViewBag.Products as List<LoanProduct> ?? new();
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-file-circle-plus text-primary me-2"></i>Loan Application</h1>
+        <div class="page-subtitle">Submit a new loan application with independent Interest Method &amp; Repayment Method selection</div>
+    </div>
+    <a asp-controller="LoansMvc" asp-action="Index" asp-route-status="1" class="btn btn-outline-navy btn-sm">
+        <i class="fa-solid fa-stamp me-1"></i>Loan Approval
+    </a>
+</div>
+
+<div class="row g-3">
+    <!-- Left Column: Loan Application Details -->
+    <div class="col-lg-8">
+        <form asp-controller="LoansMvc" asp-action="Apply" method="post" class="mms-card">
+            @Html.AntiForgeryToken()
+            <div class="mms-card-header">
+                <h6>Loan Application Details</h6>
+                <span class="badge bg-navy">@ViewBag.NextLoanCode</span>
+            </div>
+            <div class="mms-card-body">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Select Verified Active Member *</label>
+                        <select name="memberId" class="form-select form-select-sm" required>
+                            @foreach (var m in members)
+                            {
+                                <option value="@m.Id">@m.MemberCode &mdash; @m.FullName (@m.Branch?.BranchCode)</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Loan Product *</label>
+                        <select name="loanProductId" id="la-product" class="form-select form-select-sm" required>
+                            @foreach (var p in products)
+                            {
+                                <option value="@p.Id"
+                                        data-rate="@p.DefaultInterestRate"
+                                        data-im="@((int)p.DefaultInterestMethod)"
+                                        data-rm="@((int)p.DefaultRepaymentMethod)"
+                                        data-freq="@((int)p.DefaultFrequency)"
+                                        data-inst="@p.DefaultInstallments">
+                                    @p.NameEn (Max ৳ @p.MaxAmount.ToString("N2"))
+                                </option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Requested Loan Amount (৳) *</label>
+                        <input type="number" name="requestedAmount" id="la-amount" class="form-control form-control-sm" value="60000" min="100" required />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Annual Interest Rate (%) *</label>
+                        <input type="number" step="0.1" name="annualInterestRate" id="la-rate" class="form-control form-control-sm" value="24" min="0" required />
+                        <div class="xsmall text-muted mt-1">Enter 0 for zero-interest loans</div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Number of Installments *</label>
+                        <input type="number" name="installmentCount" id="la-inst" class="form-control form-control-sm" value="12" min="1" required />
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Interest Method (Separate) *</label>
+                        <select name="interestMethod" id="la-im" class="form-select form-select-sm">
+                            <option value="1" selected>Declining Balance</option>
+                            <option value="0">Flat Interest (P &times; R &times; T)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Repayment Method (Separate) *</label>
+                        <select name="repaymentMethod" id="la-rm" class="form-select form-select-sm">
+                            <option value="0" selected>EMI (Equal Installment)</option>
+                            <option value="1">Equal Principal (P &divide; n)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Installment Frequency *</label>
+                        <select name="frequency" id="la-freq" class="form-select form-select-sm">
+                            <option value="1" selected>Monthly</option>
+                            <option value="0">Weekly</option>
+                            <option value="2">Daily</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">First Installment Date *</label>
+                        <input type="date" name="firstInstallmentDate" class="form-control form-control-sm" value="@DateTime.UtcNow.AddMonths(1).ToString("yyyy-MM-dd")" required />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Grace Period (Days)</label>
+                        <input type="number" name="gracePeriodDays" class="form-control form-control-sm" value="0" min="0" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Holiday Adjustment Rule</label>
+                        <select name="holidayRule" class="form-select form-select-sm">
+                            <option value="1" selected>Move to Next Business Day</option>
+                            <option value="0">No Adjustment</option>
+                            <option value="2">Move to Previous Business Day</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-8">
+                        <label class="form-label small fw-semibold">Loan Purpose *</label>
+                        <input name="purpose" class="form-control form-control-sm" placeholder="e.g., Expand tailoring workshop & purchase sewing machine" required />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Guarantor Contact</label>
+                        <input name="guarantorContact" class="form-control form-control-sm" placeholder="017XX-XXXXXX" />
+                    </div>
+                </div>
+
+                <div class="mt-4 pt-3 border-top text-end">
+                    <button type="submit" class="btn btn-navy btn-sm fw-semibold">
+                        <i class="fa-solid fa-paper-plane me-1"></i>Submit Loan Application
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <!-- Right Column: Live Repayment Estimate -->
+    <div class="col-lg-4">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6><i class="fa-solid fa-calculator me-2 text-primary"></i>Live Repayment Estimate</h6></div>
+            <div class="mms-card-body">
+                <div class="d-flex justify-content-between py-2 border-bottom small">
+                    <span class="text-muted">Principal</span>
+                    <strong id="est-prin">৳ 60,000.00</strong>
+                </div>
+                <div class="d-flex justify-content-between py-2 border-bottom small">
+                    <span class="text-muted">Total Interest</span>
+                    <strong class="text-primary" id="est-int">৳ 0.00</strong>
+                </div>
+                <div class="d-flex justify-content-between py-2 border-bottom">
+                    <span class="text-muted small">Total Payable</span>
+                    <strong class="fs-5 text-navy" id="est-tot">৳ 0.00</strong>
+                </div>
+                <div class="d-flex justify-content-between py-2 border-bottom small">
+                    <span class="text-muted">1st Installment</span>
+                    <strong class="text-success" id="est-first">৳ 0.00</strong>
+                </div>
+                <div class="d-flex justify-content-between py-2 border-bottom small">
+                    <span class="text-muted">Final Installment</span>
+                    <strong id="est-last">৳ 0.00</strong>
+                </div>
+                <div class="d-flex justify-content-between py-2 small">
+                    <span class="text-muted">Periodic Rate</span>
+                    <strong id="est-prate">2% / mo</strong>
+                </div>
+
+                <div class="mt-3 p-3 rounded bg-light border small">
+                    <div class="fw-semibold text-navy mb-1">Method: <span id="est-method">Declining Balance &bull; EMI</span></div>
+                    <div class="text-muted xsmall">Full amortization schedule is auto-generated upon disbursement.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(function () {
+    const r2 = v => Math.round(v * 100) / 100;
+    const fmt = v => '৳ ' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    function calc() {
+        const P = Math.max(0, Number(document.getElementById('la-amount').value) || 0);
+        const rate = Math.max(0, Number(document.getElementById('la-rate').value) || 0);
+        const n = Math.max(1, parseInt(document.getElementById('la-inst').value) || 1);
+        const im = document.getElementById('la-im').value; // '0' Flat, '1' Declining
+        const rm = document.getElementById('la-rm').value; // '0' EMI, '1' EqualPrincipal
+        const freq = document.getElementById('la-freq').value; // '0' Weekly, '1' Monthly, '2' Daily
+
+        const ppy = freq === '0' ? 52 : (freq === '2' ? 365 : 12);
+        const pr = (rate / 100) / ppy;
+        const years = n / ppy;
+
+        let totInt = 0, first = 0, last = 0, bal = r2(P);
+        if (im === '0') {
+            totInt = r2(P * (rate / 100) * years);
+            const bp = r2(P / n), bi = r2(totInt / n);
+            let remI = totInt;
+            for (let i = 1; i <= n; i++) {
+                const pDue = i === n ? bal : Math.min(bal, bp);
+                const iDue = i === n ? remI : bi;
+                remI = Math.max(0, r2(remI - iDue));
+                bal = r2(bal - pDue);
+                const tot = r2(pDue + iDue);
+                if (i === 1) first = tot;
+                if (i === n) last = tot;
+            }
+        } else {
+            let emi = 0;
+            if (rm === '0') {
+                emi = pr === 0 ? r2(P / n) : r2(P * (pr * Math.pow(1 + pr, n)) / (Math.pow(1 + pr, n) - 1));
+            }
+            const ep = r2(P / n);
+            for (let i = 1; i <= n; i++) {
+                const iDue = r2(bal * pr);
+                const pDue = rm === '0' ? (i === n ? bal : Math.min(bal, Math.max(0, r2(emi - iDue)))) : (i === n ? bal : Math.min(bal, ep));
+                totInt = r2(totInt + iDue);
+                bal = r2(bal - pDue);
+                const tot = r2(pDue + iDue);
+                if (i === 1) first = tot;
+                if (i === n) last = tot;
+            }
+        }
+
+        document.getElementById('est-prin').textContent = fmt(P);
+        document.getElementById('est-int').textContent = fmt(totInt);
+        document.getElementById('est-tot').textContent = fmt(r2(P + totInt));
+        document.getElementById('est-first').textContent = fmt(first);
+        document.getElementById('est-last').textContent = fmt(last);
+        const unit = freq === '0' ? 'wk' : (freq === '2' ? 'day' : 'mo');
+        document.getElementById('est-prate').textContent = `${r2(pr * 100)}% / ${unit}`;
+        document.getElementById('est-method').textContent = `${im === '0' ? 'Flat Interest' : 'Declining Balance'} • ${rm === '0' ? 'EMI' : 'Equal Principal'}`;
+    }
+
+    document.getElementById('la-product')?.addEventListener('change', (ev) => {
+        const opt = ev.target.selectedOptions[0];
+        if (!opt) return;
+        document.getElementById('la-rate').value = opt.dataset.rate;
+        document.getElementById('la-im').value = opt.dataset.im;
+        document.getElementById('la-rm').value = opt.dataset.rm;
+        document.getElementById('la-freq').value = opt.dataset.freq;
+        document.getElementById('la-inst').value = opt.dataset.inst;
+        calc();
+    });
+
+    ['la-amount', 'la-rate', 'la-inst', 'la-im', 'la-rm', 'la-freq'].forEach(id => {
+        document.getElementById(id)?.addEventListener('input', calc);
+        document.getElementById(id)?.addEventListener('change', calc);
+    });
+    calc();
+})();
+</script>
+}
