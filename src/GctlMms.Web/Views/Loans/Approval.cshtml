@@ -1,0 +1,155 @@
+@model List<Loan>
+@{
+    var pendingCount = Model.Count(l => l.Status == LoanStatus.Pending || l.Status == LoanStatus.Verified || l.Status == LoanStatus.Returned);
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-stamp text-primary me-2"></i>Loan Approval</h1>
+        <div class="page-subtitle">Review requested &amp; recommended amounts, approve, return, or reject applications with full approval history</div>
+    </div>
+    <span class="badge bg-warning text-dark fs-6 px-3 py-2">@pendingCount Pending Review</span>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Loan Approval Register</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>LOAN ID</th>
+                    <th>MEMBER</th>
+                    <th>PRODUCT &amp; TERMS</th>
+                    <th class="num-col">REQUESTED</th>
+                    <th class="num-col">RECOMMENDED</th>
+                    <th class="num-col">APPROVED</th>
+                    <th>STATUS</th>
+                    <th class="text-end">ACTION</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var l in Model)
+                    {
+                        var canEval = l.Status == LoanStatus.Pending || l.Status == LoanStatus.Verified || l.Status == LoanStatus.Returned;
+                        var badgeCls = l.Status == LoanStatus.Active || l.Status == LoanStatus.Approved ? "badge-active"
+                            : (l.Status == LoanStatus.Rejected ? "badge-rejected" : "badge-pending");
+                        var histJson = System.Text.Json.JsonSerializer.Serialize(
+                            l.ApprovalHistory.OrderByDescending(h => h.TimestampUtc).Select(h => new
+                            {
+                                h.Stage, h.ActorName, h.ActorRole, h.Remarks,
+                                Time = h.TimestampUtc.ToString("yyyy-MM-dd HH:mm")
+                            }));
+                        <tr>
+                            <td>
+                                <div><code>@l.LoanCode</code></div>
+                                <div class="xsmall text-muted">@l.ApplicationDate.ToString("yyyy-MM-dd")</div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold">@l.Member?.FullName</div>
+                                <div class="xsmall text-muted">@l.Branch?.NameEn</div>
+                            </td>
+                            <td>
+                                <div class="small fw-semibold">@l.LoanProduct?.NameEn</div>
+                                <div class="xsmall text-muted">@l.AnnualInterestRate% @l.InterestMethod / @l.RepaymentMethod &bull; @l.InstallmentCount @l.Frequency</div>
+                            </td>
+                            <td class="num-col fw-semibold">৳ @l.RequestedAmount.ToString("N2")</td>
+                            <td class="num-col fw-semibold">@(l.RecommendedAmount.HasValue ? $"৳ {l.RecommendedAmount.Value:N2}" : "-")</td>
+                            <td class="num-col fw-semibold text-success">@(l.ApprovedAmount > 0 ? $"৳ {l.ApprovedAmount:N2}" : "-")</td>
+                            <td><span class="status-badge @badgeCls">&bull; @l.Status</span></td>
+                            <td class="text-end">
+                                <button type="button" class="btn @(canEval ? "btn-navy" : "btn-outline-navy") btn-sm eval-loan-btn"
+                                        data-id="@l.Id"
+                                        data-code="@l.LoanCode"
+                                        data-member="@l.Member?.FullName (@l.Member?.MemberCode)"
+                                        data-req="@l.RequestedAmount"
+                                        data-rec="@(l.RecommendedAmount ?? l.RequestedAmount)"
+                                        data-caneval="@canEval.ToString().ToLower()"
+                                        data-hist="@histJson">
+                                    <i class="fa-solid fa-gavel me-1"></i>@(canEval ? "Evaluate" : "History")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="8" class="text-center text-muted py-4">No loan applications yet.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Evaluate / Approval History Modal -->
+<div class="modal fade" id="laModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title">Loan Approval &mdash; <span id="la-code"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form asp-controller="LoansMvc" asp-action="Approve" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="la-id" />
+                <div class="modal-body">
+                    <div class="row g-2 small mb-3 p-2 rounded bg-light border">
+                        <div class="col-md-6"><strong>Applicant:</strong> <span id="la-member"></span></div>
+                        <div class="col-md-3"><strong>Requested:</strong> <strong id="la-req"></strong></div>
+                        <div class="col-md-3"><strong>Recommended:</strong> <strong id="la-rec"></strong></div>
+                    </div>
+
+                    <div id="la-form-fields" class="row g-2 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Approved Amount (৳) *</label>
+                            <input type="number" step="0.01" name="approvedAmount" id="la-amt" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label small fw-semibold">Approval / Evaluation Remarks *</label>
+                            <input name="remarks" id="la-rem" class="form-control form-control-sm" placeholder="Enter approval or evaluation remarks..." required />
+                        </div>
+                    </div>
+
+                    <div class="fw-semibold small text-navy mb-2">Approval History Timeline</div>
+                    <div id="la-timeline" class="small border rounded p-2 bg-light"></div>
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                    <div id="la-actions" class="d-flex gap-2">
+                        <button type="submit" name="decision" value="Rejected" class="btn btn-outline-danger btn-sm">Reject</button>
+                        <button type="submit" name="decision" value="Returned" class="btn btn-outline-warning btn-sm">Return</button>
+                        <button type="submit" name="decision" value="Approved" class="btn btn-success btn-sm fw-semibold"><i class="fa-solid fa-check me-1"></i>Approve Loan</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+document.querySelectorAll('.eval-loan-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.getElementById('la-id').value = btn.dataset.id;
+        document.getElementById('la-code').textContent = btn.dataset.code;
+        document.getElementById('la-member').textContent = btn.dataset.member;
+        document.getElementById('la-req').textContent = '৳ ' + Number(btn.dataset.req).toLocaleString('en-US', { minimumFractionDigits: 2 });
+        document.getElementById('la-rec').textContent = '৳ ' + Number(btn.dataset.rec).toLocaleString('en-US', { minimumFractionDigits: 2 });
+        document.getElementById('la-amt').value = btn.dataset.rec;
+        document.getElementById('la-rem').value = 'Approved per field verification.';
+
+        const canEval = btn.dataset.caneval === 'true';
+        document.getElementById('la-form-fields').classList.toggle('d-none', !canEval);
+        document.getElementById('la-actions').classList.toggle('d-none', !canEval);
+
+        const hist = JSON.parse(btn.dataset.hist || '[]');
+        document.getElementById('la-timeline').innerHTML = hist.length
+            ? hist.map(h => `<div class="border-bottom pb-1 mb-1"><strong>${h.Stage}</strong> by ${h.ActorName} (${h.ActorRole}) <span class="text-muted">${h.Time}</span><div class="text-muted">${h.Remarks || ''}</div></div>`).join('')
+            : '<div class="text-muted">No approval history recorded yet.</div>';
+
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('laModal')).show();
+    });
+});
+</script>
+}
