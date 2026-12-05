@@ -24,7 +24,30 @@ public class BranchesMvcController : Controller
     {
         ViewData["Title"] = "Branch Management";
         var branches = await _db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
-        return View("~/Views/Branches/Index.cshtml", branches);
+        var members = await _db.Members.AsNoTracking().ToListAsync();
+        var loans = await _db.Loans.AsNoTracking().Include(l => l.ScheduleItems).ToListAsync();
+        var savings = await _db.SavingsAccounts.AsNoTracking().ToListAsync();
+
+        var rows = branches.Select(b =>
+        {
+            var bActiveLoans = loans.Where(l => l.BranchId == b.Id && l.Status == LoanStatus.Active).ToList();
+            var outstanding = bActiveLoans.Sum(l => l.ScheduleItems.Sum(s => s.PrincipalDue - s.PrincipalPaid));
+            var savTotal = savings.Where(s => s.BranchId == b.Id).Sum(s => s.Balance);
+            return new BranchDirectoryRow(
+                b,
+                members.Count(m => m.BranchId == b.Id),
+                bActiveLoans.Count,
+                outstanding,
+                savTotal
+            );
+        }).ToList();
+
+        ViewBag.TotalBranches = branches.Count;
+        ViewBag.ActiveBranches = branches.Count(b => b.IsActive);
+        ViewBag.TotalMembers = members.Count;
+        ViewBag.GrossPortfolio = rows.Sum(r => r.Outstanding);
+
+        return View("~/Views/Branches/Index.cshtml", rows);
     }
 
     [HttpPost]
@@ -61,4 +84,26 @@ public class BranchesMvcController : Controller
         TempData["Success"] = $"Branch {code} created successfully.";
         return RedirectToAction(nameof(Index));
     }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> Edit(Guid id, string nameEn, string nameBn, string address, string phone, string managerName, bool isActive)
+    {
+        var b = await _db.Branches.FirstOrDefaultAsync(x => x.Id == id);
+        if (b is null) return NotFound();
+
+        b.NameEn = nameEn.Trim();
+        b.NameBn = string.IsNullOrWhiteSpace(nameBn) ? nameEn.Trim() : nameBn.Trim();
+        b.Address = (address ?? "").Trim();
+        b.Phone = (phone ?? "").Trim();
+        b.ManagerName = (managerName ?? "").Trim();
+        b.IsActive = isActive;
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = $"Branch {b.BranchCode} updated.";
+        return RedirectToAction(nameof(Index));
+    }
 }
+
+public record BranchDirectoryRow(Branch Branch, int MemberCount, int ActiveLoanCount, decimal Outstanding, decimal Savings);
