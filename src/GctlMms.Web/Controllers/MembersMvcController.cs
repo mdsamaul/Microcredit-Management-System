@@ -317,15 +317,16 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> UpdateNid(Guid id, string nidNumber, bool nidVerified)
+    public async Task<IActionResult> UpdateNid(Guid id, string nidNumber, string? nidDocName, bool nidVerified)
     {
         var m = await _db.Members.FirstOrDefaultAsync(x => x.Id == id);
         if (m is not null && !string.IsNullOrWhiteSpace(nidNumber))
         {
             m.NidNumber = nidNumber.Trim();
+            if (!string.IsNullOrWhiteSpace(nidDocName)) m.NidDocName = nidDocName.Trim();
             m.NidVerified = nidVerified;
             await _db.SaveChangesAsync();
-            TempData["Success"] = $"NID updated for {m.MemberCode}.";
+            TempData["Success"] = $"NID information updated for {m.MemberCode}.";
         }
         return RedirectToAction(nameof(Nid));
     }
