@@ -1,35 +1,118 @@
 @model Loan
+@{
+    var allLoans = ViewBag.AllLoans as List<Loan> ?? new();
+    var rows = Model.ScheduleItems.OrderBy(x => x.InstallmentNo).ToList();
+    var totalInterest = rows.Sum(r => r.InterestDue);
+    var totalPayable = rows.Sum(r => r.TotalDue);
+    var firstInst = rows.FirstOrDefault()?.TotalDue ?? 0m;
+    var totalPaid = rows.Sum(r => r.TotalPaid);
+    var totalOut = Math.Max(0m, totalPayable - totalPaid);
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+}
 
-<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-table-list text-primary me-2"></i>Repayment Schedule — @Model.LoanCode</h1>
-        <div class="page-subtitle">@Model.Member?.FullName (@Model.Member?.MemberCode) &bull; @Model.LoanProduct?.NameEn &bull; ৳ @Model.ApprovedAmount.ToString("N2")</div>
+        <h1 class="page-title"><i class="fa-solid fa-table-list text-primary me-2"></i>Loan Schedule &amp; Interest Engine</h1>
+        <div class="page-subtitle">Inspect live loan repayment schedules OR run the interactive Flat / Declining / EMI / Equal Principal simulator</div>
     </div>
-    <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">Back to Loans</a>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+        <i class="fa-solid fa-print me-1"></i>Print Schedule
+    </button>
 </div>
 
+<!-- Mode / Select Existing Loan -->
+<div class="mms-card mb-3">
+    <div class="mms-card-body d-flex flex-wrap justify-content-between align-items-end gap-3">
+        <div style="min-width:300px;flex:1;max-width:520px;">
+            <label class="form-label small fw-semibold mb-1">Mode / Select Existing Loan</label>
+            <select id="ls-loan-select" class="form-select form-select-sm">
+                @foreach (var l in allLoans)
+                {
+                    <option value="@Url.Action("Schedule", "LoansMvc", new { id = l.Id })" selected="@(l.Id == Model.Id)">
+                        @l.LoanCode &mdash; @l.Member?.FullName (৳ @l.ApprovedAmount.ToString("N2"), @l.Status)
+                    </option>
+                }
+            </select>
+        </div>
+        <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-navy btn-sm">
+            <i class="fa-solid fa-calculator me-1"></i>Open Blank Calculator Simulator
+        </a>
+    </div>
+</div>
+
+<!-- 6 Summary Metric Cards -->
+<div class="row g-2 mb-3">
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">PRINCIPAL</div><div class="kpi-value" style="font-size:1.05rem;">৳ @Model.ApprovedAmount.ToString("N2")</div></div></div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL INTEREST</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @totalInterest.ToString("N2")</div></div></div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAYABLE</div><div class="kpi-value text-navy" style="font-size:1.05rem;">৳ @totalPayable.ToString("N2")</div></div></div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">1ST INSTALLMENT</div><div class="kpi-value text-success" style="font-size:1.05rem;">৳ @firstInst.ToString("N2")</div></div></div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAID</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @totalPaid.ToString("N2")</div></div></div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL OUTSTANDING</div><div class="kpi-value" style="font-size:1.05rem;">৳ @totalOut.ToString("N2")</div></div></div>
+    </div>
+</div>
+
+<!-- Schedule Table -->
 <div class="mms-card">
+    <div class="mms-card-header">
+        <h6>Loan Schedule: @Model.LoanCode &mdash; @Model.Member?.FullName (@Model.LoanProduct?.NameEn)</h6>
+        <span class="small text-muted">@Model.AnnualInterestRate% @Model.InterestMethod &bull; @Model.RepaymentMethod &bull; @Model.Frequency</span>
+    </div>
     <div class="table-responsive">
-        <table class="table table-mms mb-0">
+        <table class="table table-mms mb-0 align-middle">
             <thead>
-                <tr><th>No.</th><th>Due Date</th><th class="num-col">Opening</th><th class="num-col">Principal</th><th class="num-col">Interest</th><th class="num-col">Total Due</th><th class="num-col">Paid</th><th class="num-col">Closing</th><th>Status</th></tr>
+                <tr>
+                    <th>NO.</th>
+                    <th>DUE DATE</th>
+                    <th class="num-col">OPENING BALANCE</th>
+                    <th class="num-col">PRINCIPAL</th>
+                    <th class="num-col">INTEREST</th>
+                    <th class="num-col">TOTAL DUE</th>
+                    <th class="num-col">PAID</th>
+                    <th class="num-col">OUTSTANDING</th>
+                    <th>STATUS</th>
+                </tr>
             </thead>
             <tbody>
-                @foreach (var r in Model.ScheduleItems.OrderBy(x => x.InstallmentNo))
+                @foreach (var r in rows)
                 {
-                    <tr>
-                        <td>#@r.InstallmentNo</td>
-                        <td>@r.DueDate.ToString("yyyy-MM-dd")</td>
+                    var outRow = Math.Max(0m, r.TotalDue - r.TotalPaid);
+                    var isPaid = r.Status == ScheduleItemStatus.Paid || r.Status == ScheduleItemStatus.Advance;
+                    var isOverdue = !isPaid && r.DueDate < today;
+                    var rowBg = isPaid ? "table-success" : (isOverdue ? "table-danger" : "");
+                    var badgeCls = isPaid ? "badge-active" : (isOverdue ? "badge-rejected" : "badge-pending");
+                    var stText = isPaid ? "Paid" : (isOverdue ? "Overdue" : "Pending");
+                    <tr class="@rowBg">
+                        <td class="fw-semibold">@r.InstallmentNo</td>
+                        <td class="small">@r.DueDate.ToString("yyyy-MM-dd")</td>
                         <td class="num-col">৳ @r.OpeningBalance.ToString("N2")</td>
                         <td class="num-col">৳ @r.PrincipalDue.ToString("N2")</td>
                         <td class="num-col">৳ @r.InterestDue.ToString("N2")</td>
                         <td class="num-col fw-semibold">৳ @r.TotalDue.ToString("N2")</td>
-                        <td class="num-col text-success">৳ @r.TotalPaid.ToString("N2")</td>
-                        <td class="num-col">৳ @r.ClosingBalance.ToString("N2")</td>
-                        <td><span class="badge bg-info-subtle text-info">@r.Status</span></td>
+                        <td class="num-col text-success fw-semibold">৳ @r.TotalPaid.ToString("N2")</td>
+                        <td class="num-col fw-semibold">৳ @outRow.ToString("N2")</td>
+                        <td><span class="status-badge @badgeCls">&bull; @stText</span></td>
                     </tr>
                 }
             </tbody>
         </table>
     </div>
 </div>
+
+@section Scripts {
+<script>
+document.getElementById('ls-loan-select')?.addEventListener('change', (ev) => {
+    if (ev.target.value) window.location.href = ev.target.value;
+});
+</script>
+}
