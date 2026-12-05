@@ -27,18 +27,28 @@ public class BranchesMvcController : Controller
         var members = await _db.Members.AsNoTracking().ToListAsync();
         var loans = await _db.Loans.AsNoTracking().Include(l => l.ScheduleItems).ToListAsync();
         var savings = await _db.SavingsAccounts.AsNoTracking().ToListAsync();
+        var cashAcc = await _db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(c => c.AccountCode == "1010");
+        var cashByBranch = cashAcc is null
+            ? new Dictionary<Guid, decimal>()
+            : await _db.VoucherLines.AsNoTracking()
+                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
+                .GroupBy(l => l.Voucher!.BranchId)
+                .Select(g => new { BranchId = g.Key, Bal = g.Sum(x => x.Debit - x.Credit) })
+                .ToDictionaryAsync(x => x.BranchId, x => x.Bal);
 
         var rows = branches.Select(b =>
         {
             var bActiveLoans = loans.Where(l => l.BranchId == b.Id && l.Status == LoanStatus.Active).ToList();
             var outstanding = bActiveLoans.Sum(l => l.ScheduleItems.Sum(s => s.PrincipalDue - s.PrincipalPaid));
             var savTotal = savings.Where(s => s.BranchId == b.Id).Sum(s => s.Balance);
+            var cashBal = cashByBranch.GetValueOrDefault(b.Id, 0m);
             return new BranchDirectoryRow(
                 b,
                 members.Count(m => m.BranchId == b.Id),
                 bActiveLoans.Count,
                 outstanding,
-                savTotal
+                savTotal,
+                cashBal
             );
         }).ToList();
 
@@ -106,4 +116,4 @@ public class BranchesMvcController : Controller
     }
 }
 
-public record BranchDirectoryRow(Branch Branch, int MemberCount, int ActiveLoanCount, decimal Outstanding, decimal Savings);
+public record BranchDirectoryRow(Branch Branch, int MemberCount, int ActiveLoanCount, decimal Outstanding, decimal Savings, decimal CashBalance);
