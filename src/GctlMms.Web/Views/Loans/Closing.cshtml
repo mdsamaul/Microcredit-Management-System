@@ -1,60 +1,163 @@
-@model Loan
+@model List<Loan>
 @{
-    var unpaid = Model.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
-    var remPrin = unpaid.Sum(s => s.PrincipalDue - s.PrincipalPaid);
-    var remInt = unpaid.Sum(s => s.InterestDue - s.InterestPaid);
+    var closedLoans = ViewBag.ClosedLoans as List<Loan> ?? new();
+    var selId = ViewBag.SelectedLoanId as Guid?;
 }
 
-<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+<div class="page-header mb-3">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-circle-check text-success me-2"></i>Loan Closing &amp; Clearance — @Model.LoanCode</h1>
-        <div class="page-subtitle">@Model.Member?.FullName (@Model.Member?.MemberCode) &bull; Status: <strong>@Model.Status</strong></div>
-    </div>
-    <div class="d-flex gap-2">
-        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Certificate</button>
-        <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-outline-secondary btn-sm">Back</a>
+        <h1 class="page-title"><i class="fa-solid fa-circle-check text-success me-2"></i>Loan Settlement &amp; Closure</h1>
+        <div class="page-subtitle">Calculate final settlement amount, close fully settled loans, and issue clearance certificates</div>
     </div>
 </div>
 
-@if (Model.Status == LoanStatus.Closed)
-{
-    <div class="mms-card p-4 border-success">
-        <div class="text-center mb-3">
-            <h4 class="fw-bold text-navy mb-1">LOAN CLEARANCE CERTIFICATE</h4>
-            <div class="small text-muted">GCTL Microcredit Management System</div>
-        </div>
-        <p class="mb-2">
-            This is to certify that <strong>@Model.Member?.FullName</strong> (Member ID: <code>@Model.Member?.MemberCode</code>)
-            has fully settled Loan <code>@Model.LoanCode</code> (Approved Amount: <strong>৳ @Model.ApprovedAmount.ToString("N2")</strong>)
-            on <strong>@(Model.ClosedDate?.ToString("yyyy-MM-dd") ?? "-")</strong>.
-        </p>
-        <div class="small text-muted">Early Settlement Interest Rebate: ৳ @Model.EarlyClosureRebate.ToString("N2")</div>
-    </div>
-}
-else
-{
-    <div class="mms-card">
-        <div class="mms-card-header"><h6>Final Settlement Calculator</h6></div>
-        <div class="mms-card-body">
-            <div class="row g-3 mb-3">
-                <div class="col-md-4"><div class="p-3 rounded bg-light border"><div class="xsmall text-muted">Outstanding Principal</div><div class="fs-5 fw-bold text-navy">৳ @remPrin.ToString("N2")</div></div></div>
-                <div class="col-md-4"><div class="p-3 rounded bg-light border"><div class="xsmall text-muted">Outstanding Interest</div><div class="fs-5 fw-bold text-warning">৳ @remInt.ToString("N2")</div></div></div>
-                <div class="col-md-4"><div class="p-3 rounded bg-light border"><div class="xsmall text-muted">Standard Payoff</div><div class="fs-5 fw-bold text-success">৳ @((remPrin + remInt).ToString("N2"))</div></div></div>
-            </div>
-            <form asp-controller="LoansMvc" asp-action="CloseLoan" asp-route-id="@Model.Id" method="post">
-                @Html.AntiForgeryToken()
-                <div class="row g-2 align-items-end">
-                    <div class="col-md-3">
-                        <div class="form-check mb-2">
-                            <input class="form-check-input" type="checkbox" name="isEarlyClosure" value="true" id="chk-early" />
-                            <label class="form-check-label small fw-semibold" for="chk-early">Early Closure Rebate</label>
+<div class="row g-3">
+    <!-- Left: Loan Final Settlement Calculator -->
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Loan Final Settlement Calculator</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="LoansMvc" asp-action="CloseLoan" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Select Active Loan to Close *</label>
+                        <select name="id" id="lc-loan" class="form-select form-select-sm" required>
+                            @if (Model.Any())
+                            {
+                                foreach (var l in Model)
+                                {
+                                    var unpaid = l.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
+                                    var p = unpaid.Sum(s => s.PrincipalDue - s.PrincipalPaid);
+                                    var i = unpaid.Sum(s => s.InterestDue - s.InterestPaid);
+                                    <option value="@l.Id" selected="@(selId == l.Id)" data-prin="@p" data-int="@i">
+                                        @l.LoanCode &mdash; @l.Member?.FullName (@l.LoanProduct?.NameEn)
+                                    </option>
+                                }
+                            }
+                            else
+                            {
+                                <option value="">No active loans available</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Settlement Mode</label>
+                            <select name="isEarlyClosure" id="lc-mode" class="form-select form-select-sm">
+                                <option value="false" selected>Standard Final Settlement</option>
+                                <option value="true">Early Closure (With Unearned Interest Rebate)</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Early Closure Rebate (% of Future Interest)</label>
+                            <input type="number" name="rebatePercent" id="lc-rebate-pct" class="form-control form-control-sm" value="0" min="0" max="100" readonly />
                         </div>
                     </div>
-                    <div class="col-md-3"><label class="form-label small fw-semibold">Rebate (% of Future Interest)</label><input type="number" name="rebatePercent" class="form-control form-control-sm" value="50" min="0" max="100" /></div>
-                    <div class="col-md-3"><label class="form-label small fw-semibold">Other Charges (৳)</label><input type="number" name="otherCharges" class="form-control form-control-sm" value="0" min="0" /></div>
-                    <div class="col-md-3"><button type="submit" class="btn btn-success btn-sm w-100">Confirm Loan Settlement &amp; Closure</button></div>
-                </div>
-            </form>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Outstanding Principal</label>
+                            <input id="lc-prin" class="form-control form-control-sm bg-light fw-semibold" readonly />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Remaining Interest (Future: <span id="lc-int-lbl">৳ 0.00</span>)</label>
+                            <input id="lc-int" class="form-control form-control-sm bg-light fw-semibold" readonly />
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-4"><label class="form-label small fw-semibold">Other Charges / Penalty (৳)</label><input type="number" step="0.01" name="otherCharges" id="lc-charges" class="form-control form-control-sm" value="0" min="0" /></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Closing Date</label><input type="date" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" /></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Payment Method</label><select class="form-select form-select-sm"><option>Cash</option><option>Bank</option></select></div>
+                    </div>
+
+                    <div class="p-3 rounded bg-light border mb-3">
+                        <div class="d-flex justify-content-between small mb-1">
+                            <span>Early Settlement Interest Rebate (-):</span>
+                            <strong class="text-success" id="lc-rebate-amt">৳ 0.00</strong>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center border-top pt-2">
+                            <span class="fw-semibold">Net Final Settlement Amount:</span>
+                            <strong class="fs-5 text-navy" id="lc-net">৳ 0.00</strong>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold" disabled="@(!Model.Any())">
+                        <i class="fa-solid fa-lock me-1"></i>Confirm Closing &amp; Post Settlement
+                    </button>
+                </form>
+            </div>
         </div>
     </div>
+
+    <!-- Right: Closed Loans & Clearance Certificates -->
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Closed Loans &amp; Clearance Certificates (@closedLoans.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr><th>LOAN ID</th><th>MEMBER</th><th class="num-col">PRINCIPAL</th><th>CLOSED DATE</th><th class="text-end">CERTIFICATE</th></tr>
+                    </thead>
+                    <tbody>
+                        @if (closedLoans.Any())
+                        {
+                            foreach (var cl in closedLoans)
+                            {
+                                <tr>
+                                    <td><code>@cl.LoanCode</code></td>
+                                    <td class="small fw-semibold">@cl.Member?.FullName</td>
+                                    <td class="num-col">৳ @cl.ApprovedAmount.ToString("N2")</td>
+                                    <td class="small">@(cl.ClosedDate?.ToString("yyyy-MM-dd") ?? "-")</td>
+                                    <td class="text-end">
+                                        <a asp-controller="LoansMvc" asp-action="Certificate" asp-route-id="@cl.Id" class="btn btn-outline-navy btn-sm">
+                                            <i class="fa-solid fa-print me-1"></i>Certificate
+                                        </a>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="5" class="text-center text-muted py-4">No closed loans yet.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const fmt = v => '৳ ' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function updateClosing() {
+    const opt = document.getElementById('lc-loan')?.selectedOptions[0];
+    if (!opt || !opt.value) return;
+    const p = Number(opt.dataset.prin || 0);
+    const i = Number(opt.dataset.int || 0);
+    const isEarly = document.getElementById('lc-mode').value === 'true';
+    const pctEl = document.getElementById('lc-rebate-pct');
+    pctEl.readOnly = !isEarly;
+    if (!isEarly) pctEl.value = 0;
+    else if (Number(pctEl.value) === 0) pctEl.value = 50;
+
+    const pct = isEarly ? Math.min(100, Math.max(0, Number(pctEl.value) || 0)) : 0;
+    const rebate = Math.round(i * pct) / 100;
+    const chg = Math.max(0, Number(document.getElementById('lc-charges').value) || 0);
+    const net = Math.max(0, p + i - rebate + chg);
+
+    document.getElementById('lc-prin').value = fmt(p);
+    document.getElementById('lc-int').value = fmt(i);
+    document.getElementById('lc-int-lbl').textContent = fmt(i);
+    document.getElementById('lc-rebate-amt').textContent = fmt(rebate);
+    document.getElementById('lc-net').textContent = fmt(net);
+}
+['lc-loan', 'lc-mode', 'lc-rebate-pct', 'lc-charges'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', updateClosing);
+    document.getElementById(id)?.addEventListener('change', updateClosing);
+});
+updateClosing();
+</script>
 }
