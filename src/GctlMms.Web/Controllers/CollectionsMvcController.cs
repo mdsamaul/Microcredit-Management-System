@@ -114,11 +114,17 @@ public class CollectionsMvcController : Controller
     public async Task<IActionResult> Advance()
     {
         ViewData["Title"] = "Advance Collection";
+        ViewBag.ActiveLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active)
+            .OrderBy(l => l.LoanCode).ToListAsync();
+
         var cols = await _db.LoanCollections.AsNoTracking()
-            .Include(c => c.Loan).Include(c => c.Member)
-            .Where(c => c.PaymentType == CollectionPaymentType.Advance)
+            .Include(c => c.Loan).ThenInclude(l => l!.ScheduleItems)
+            .Include(c => c.Member)
+            .Where(c => c.PaymentType == CollectionPaymentType.Advance && c.Status == CollectionStatus.Posted)
             .OrderByDescending(c => c.CreatedAtUtc).ToListAsync();
-        return View("~/Views/Collections/Receipts.cshtml", cols);
+        return View("~/Views/Collections/Advance.cshtml", cols);
     }
 
     public async Task<IActionResult> OverduePar()
@@ -154,13 +160,13 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
-    public async Task<IActionResult> Collect(Guid loanId, decimal amount, decimal penalty, string paymentMethod, bool isAdvance, DateOnly? collectionDate, string? remarks)
+    public async Task<IActionResult> Collect(Guid loanId, decimal amount, decimal penalty, string paymentMethod, bool isAdvance, DateOnly? collectionDate, string? remarks, bool onlyFuture = false)
     {
         var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == loanId && l.Status == LoanStatus.Active);
         if (loan is null || amount <= 0)
         {
             TempData["Error"] = "Select an active loan and enter a valid amount.";
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(onlyFuture ? nameof(Advance) : nameof(Index));
         }
 
         var payDate = collectionDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
@@ -168,7 +174,12 @@ public class CollectionsMvcController : Controller
         decimal pen = Math.Round(Math.Max(0m, penalty), 2, MidpointRounding.AwayFromZero);
         decimal pAlloc = 0m, iAlloc = 0m;
 
-        foreach (var row in loan.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).OrderBy(s => s.InstallmentNo))
+        var eligibleRows = loan.ScheduleItems
+            .Where(s => s.Status != ScheduleItemStatus.Paid && s.Status != ScheduleItemStatus.Advance)
+            .Where(s => !onlyFuture || s.DueDate > payDate)
+            .OrderBy(s => s.InstallmentNo);
+
+        foreach (var row in eligibleRows)
         {
             if (rem <= 0m) break;
             var iPay = Math.Min(rem, Math.Max(0m, row.InterestDue - row.InterestPaid));
@@ -216,9 +227,17 @@ public class CollectionsMvcController : Controller
             Remarks = remarks?.Trim()
         });
 
+        if (pAlloc + iAlloc <= 0m)
+        {
+            TempData["Error"] = onlyFuture
+                ? "Could not allocate advance payment to future installments."
+                : "No unpaid installments found to allocate payment.";
+            return RedirectToAction(onlyFuture ? nameof(Advance) : nameof(Index));
+        }
+
         await _db.SaveChangesAsync();
         TempData["Success"] = $"Receipt {receiptNo} posted (৳ {(pAlloc + iAlloc + pen):N2}).";
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(onlyFuture ? nameof(Advance) : nameof(Index));
     }
 
     [HttpPost]

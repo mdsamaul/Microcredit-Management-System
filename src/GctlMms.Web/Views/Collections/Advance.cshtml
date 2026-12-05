@@ -1,0 +1,180 @@
+@model List<LoanCollection>
+@{
+    ViewData["Title"] = "Advance Collection";
+    var activeLoans = ViewBag.ActiveLoans as List<Loan> ?? new List<Loan>();
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    var canCollect = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.LoanOfficer) || User.IsInRole(AppRoles.Cashier);
+}
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-forward text-primary"></i> Advance Collection</h1>
+        <div class="page-subtitle">Accept advance installment payments ahead of due date and mark future schedule rows as Advance</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <form asp-action="Collect" method="post" class="mms-card">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="isAdvance" value="true" />
+            <input type="hidden" name="onlyFuture" value="true" />
+            <input type="hidden" name="penalty" value="0" />
+            <div class="mms-card-header bg-light">
+                <h6>Record Advance Payment</h6>
+            </div>
+            <div class="mms-card-body">
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold" for="ac-loan">Select Active Loan *</label>
+                    <select id="ac-loan" name="loanId" class="form-select form-select-sm" required>
+                        @if (!activeLoans.Any())
+                        {
+                            <option value="">No active loans available</option>
+                        }
+                        else
+                        {
+                            foreach (var loan in activeLoans)
+                            {
+                                var future = loan.ScheduleItems
+                                    .Where(s => s.DueDate > today && s.Status != ScheduleItemStatus.Paid && s.Status != ScheduleItemStatus.Advance && (s.TotalDue - s.TotalPaid) > 0.01m)
+                                    .OrderBy(s => s.InstallmentNo)
+                                    .ToList();
+                                var first = future.FirstOrDefault();
+                                var firstAmt = first is not null ? Math.Round(Math.Max(0m, first.TotalDue - first.TotalPaid), 2) : 0m;
+                                <option value="@loan.Id"
+                                        data-future-count="@future.Count"
+                                        data-future-no="@(first?.InstallmentNo ?? 0)"
+                                        data-future-date="@(first?.DueDate.ToString("yyyy-MM-dd") ?? "")"
+                                        data-future-amt="@firstAmt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)">
+                                    @loan.LoanCode — @(loan.Member?.FullName ?? "-")
+                                </option>
+                            }
+                        }
+                    </select>
+                </div>
+
+                <div id="ac-future-info" class="p-2 bg-light rounded border small mb-3"></div>
+
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold" for="ac-amt">Advance Amount (৳) *</label>
+                        <input type="number" id="ac-amt" name="amount" class="form-control form-control-sm fw-bold" min="1" step="0.01" required />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold" for="ac-method">Payment Method</label>
+                        <select id="ac-method" name="paymentMethod" class="form-select form-select-sm">
+                            <option value="Cash">Cash</option>
+                            <option value="Bank">Bank</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold" for="ac-rem">Remarks</label>
+                        <input type="text" id="ac-rem" name="remarks" class="form-control form-control-sm" value="Advance installment payment" />
+                    </div>
+                </div>
+
+                <button type="submit" id="ac-submit" class="btn btn-navy btn-sm w-100 mt-3" @(!activeLoans.Any() || !canCollect ? "disabled" : "")>
+                    <i class="fa-solid fa-forward me-1"></i>Post Advance Collection
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="mms-card">
+            <div class="mms-card-header">
+                <h6>Advance Collection History (@Model.Count)</h6>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms">
+                    <thead>
+                        <tr>
+                            <th>Receipt</th>
+                            <th>Date</th>
+                            <th>Member / Loan</th>
+                            <th>Installments</th>
+                            <th class="num-col">Amount</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (!Model.Any())
+                        {
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">No advance payments recorded yet.</td>
+                            </tr>
+                        }
+                        else
+                        {
+                            foreach (var c in Model)
+                            {
+                                var instNos = c.Loan?.ScheduleItems?
+                                    .Where(s => s.Status == ScheduleItemStatus.Advance && s.PaidDate == c.CollectionDate)
+                                    .OrderBy(s => s.InstallmentNo)
+                                    .Select(s => "#" + s.InstallmentNo)
+                                    .ToList() ?? new List<string>();
+                                if (!instNos.Any() && c.Loan?.ScheduleItems is not null)
+                                {
+                                    instNos = c.Loan.ScheduleItems
+                                        .Where(s => s.Status == ScheduleItemStatus.Advance)
+                                        .OrderBy(s => s.InstallmentNo)
+                                        .Select(s => "#" + s.InstallmentNo)
+                                        .ToList();
+                                }
+                                <tr>
+                                    <td><code>@c.ReceiptNo</code></td>
+                                    <td>@c.CollectionDate.ToString("yyyy-MM-dd")</td>
+                                    <td class="small"><strong>@(c.Member?.FullName ?? "-")</strong> (@(c.Loan?.LoanCode ?? "-"))</td>
+                                    <td class="small">@(instNos.Any() ? string.Join(", ", instNos) : "—")</td>
+                                    <td class="num-col fw-bold text-primary">৳ @c.TotalPaid.ToString("N2")</td>
+                                    <td><span class="status-badge bg-primary-subtle text-primary">&bull; Advance</span></td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+    (function () {
+        const loanSel = document.getElementById('ac-loan');
+        const infoBox = document.getElementById('ac-future-info');
+        const amtInput = document.getElementById('ac-amt');
+        const submitBtn = document.getElementById('ac-submit');
+
+        function fmtMoney(n) {
+            return '৳ ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function drawFuture() {
+            if (!loanSel || !infoBox || !amtInput) return;
+            const opt = loanSel.options[loanSel.selectedIndex];
+            const count = Number(opt?.dataset.futureCount || 0);
+            const no = opt?.dataset.futureNo || '';
+            const due = opt?.dataset.futureDate || '';
+            const amt = Number(opt?.dataset.futureAmt || 0);
+
+            if (!opt || !opt.value || count <= 0) {
+                infoBox.textContent = 'No remaining future unpaid installments on this loan.';
+                amtInput.value = 0;
+                if (submitBtn) submitBtn.disabled = true;
+                return;
+            }
+
+            infoBox.innerHTML = `<strong>Upcoming Future Installment:</strong> #${no} due on ${due} (${fmtMoney(amt)}) &bull; ${count} future installment(s) available.`;
+            amtInput.value = amt.toFixed(2);
+            @if (canCollect)
+            {
+                <text>if (submitBtn) submitBtn.disabled = false;</text>
+            }
+        }
+
+        loanSel?.addEventListener('change', drawFuture);
+        drawFuture();
+    })();
+</script>
+}
