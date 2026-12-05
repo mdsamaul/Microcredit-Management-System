@@ -29,6 +29,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<LoanApprovalHistory> LoanApprovalHistories => Set<LoanApprovalHistory>();
     public DbSet<LoanCollection> LoanCollections => Set<LoanCollection>();
     public DbSet<RecoveryCase> RecoveryCases => Set<RecoveryCase>();
+    public DbSet<SavingsAccount> SavingsAccounts => Set<SavingsAccount>();
+    public DbSet<SavingsTransaction> SavingsTransactions => Set<SavingsTransaction>();
+    public DbSet<SavingsWithdrawalRequest> SavingsWithdrawalRequests => Set<SavingsWithdrawalRequest>();
+    public DbSet<SavingsInterestRun> SavingsInterestRuns => Set<SavingsInterestRun>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -265,6 +269,74 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SavingsAccount Configuration (Liability COA 2010, RowVersion Concurrency)
+        builder.Entity<SavingsAccount>(e =>
+        {
+            e.ToTable("SavingsAccounts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.AccountNo).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Balance).HasPrecision(18, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.AccountNo }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.MemberId });
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SavingsTransaction Configuration
+        builder.Entity<SavingsTransaction>(e =>
+        {
+            e.ToTable("SavingsTransactions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RefNo).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.BalanceAfter).HasPrecision(18, 2);
+            e.Property(x => x.PaymentMethod).HasMaxLength(30).IsRequired();
+            e.Property(x => x.PerformedBy).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.RefNo }).IsUnique();
+            e.HasIndex(x => new { x.SavingsAccountId, x.TransactionDate });
+
+            e.HasOne(x => x.SavingsAccount).WithMany(a => a.Transactions).HasForeignKey(x => x.SavingsAccountId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SavingsWithdrawalRequest Configuration (2-Step Approval)
+        builder.Entity<SavingsWithdrawalRequest>(e =>
+        {
+            e.ToTable("SavingsWithdrawalRequests");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RequestCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+            e.Property(x => x.RequestedBy).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ApprovedBy).HasMaxLength(120);
+            e.Property(x => x.DisbursedBy).HasMaxLength(120);
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.RequestCode }).IsUnique();
+            e.HasOne(x => x.SavingsAccount).WithMany().HasForeignKey(x => x.SavingsAccountId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SavingsInterestRun Configuration
+        builder.Entity<SavingsInterestRun>(e =>
+        {
+            e.ToTable("SavingsInterestRuns");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RunCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.AnnualRatePercent).HasPrecision(6, 2);
+            e.Property(x => x.TotalInterestPosted).HasPrecision(18, 2);
+            e.Property(x => x.PostedBy).HasMaxLength(120).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.RunCode }).IsUnique();
         });
 
         // ApplicationUser Multi-Tenant Index

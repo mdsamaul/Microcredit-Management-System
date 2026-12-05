@@ -150,4 +150,27 @@ public class MemberPortalController : ControllerBase
 
         return Ok(receipts);
     }
+
+    [HttpGet("savings")]
+    public async Task<IActionResult> GetMySavings()
+    {
+        var memberIdClaim = User.FindFirstValue("member_id");
+        if (!Guid.TryParse(memberIdClaim, out var memberId))
+            return Unauthorized();
+
+        var accounts = await _db.SavingsAccounts.AsNoTracking()
+            .Include(a => a.Transactions)
+            .Where(a => a.MemberId == memberId)
+            .Select(a => new
+            {
+                a.Id, a.AccountNo, accountType = a.AccountType.ToString(), a.Balance, a.OpenedDate,
+                recentTransactions = a.Transactions.OrderByDescending(t => t.CreatedAtUtc).Take(10).Select(t => new
+                {
+                    t.RefNo, t.TransactionDate, type = t.Type.ToString(), t.Amount, t.BalanceAfter
+                })
+            })
+            .ToListAsync();
+
+        return Ok(new { totalBalance = accounts.Sum(x => x.Balance), accounts });
+    }
 }
