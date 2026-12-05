@@ -1,90 +1,127 @@
 @model List<Member>
 @{
-    var branches = ViewBag.Branches as List<Branch> ?? new();
+    var loanCounts = ViewBag.LoanCounts as Dictionary<Guid, int> ?? new();
+    var savTotals = ViewBag.SavingsTotals as Dictionary<Guid, decimal> ?? new();
+    var stFilter = ViewBag.StatusFilter as MemberStatus?;
+    var vfFilter = ViewBag.VerifyFilter as KycVerificationStatus?;
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-users text-primary me-2"></i>Member Management</h1>
-        <div class="page-subtitle">Live MS SQL Members, KYC Verification &amp; Auto Member Portal Accounts</div>
+        <h1 class="page-title"><i class="fa-solid fa-users text-primary me-2"></i>Member List</h1>
+        <div class="page-subtitle">Search, filter, and manage registered members across branches</div>
     </div>
-    <form method="get" class="d-flex gap-2">
-        <input name="search" value="@ViewBag.Search" class="form-control form-control-sm" placeholder="Search ID, name, NID, phone..." />
-        <button class="btn btn-outline-navy btn-sm" type="submit">Search</button>
-    </form>
+    <div class="d-flex gap-2">
+        <a asp-controller="MembersMvc" asp-action="ExportCsv" class="btn btn-outline-secondary btn-sm">
+            <i class="fa-solid fa-file-csv me-1"></i>Export CSV
+        </a>
+        <a asp-controller="MembersMvc" asp-action="Register" class="btn btn-navy btn-sm fw-semibold">
+            <i class="fa-solid fa-user-plus me-1"></i>Member Registration
+        </a>
+    </div>
 </div>
 
-<div class="mms-card mb-4">
-    <div class="mms-card-header"><h6>Registered Members (@Model.Count)</h6></div>
+<div class="mms-card">
+    <div class="mms-card-header">
+        <form method="get" asp-controller="MembersMvc" asp-action="Index" class="d-flex flex-wrap gap-2 w-100">
+            <input type="text" name="search" value="@ViewBag.Search" class="form-control form-control-sm" style="max-width:260px" placeholder="Search ID, name, NID, phone..." />
+            <select name="status" class="form-select form-select-sm" style="max-width:155px">
+                <option value="">All Statuses</option>
+                <option value="1" selected="@(stFilter == MemberStatus.Active)">Active</option>
+                <option value="0" selected="@(stFilter == MemberStatus.Inactive)">Inactive</option>
+                <option value="2" selected="@(stFilter == MemberStatus.Suspended)">Suspended</option>
+                <option value="3" selected="@(stFilter == MemberStatus.Closed)">Closed</option>
+            </select>
+            <select name="verificationStatus" class="form-select form-select-sm" style="max-width:170px">
+                <option value="">All Verification</option>
+                <option value="1" selected="@(vfFilter == KycVerificationStatus.Verified)">Verified</option>
+                <option value="0" selected="@(vfFilter == KycVerificationStatus.Pending)">Pending</option>
+                <option value="2" selected="@(vfFilter == KycVerificationStatus.Returned)">Returned</option>
+                <option value="3" selected="@(vfFilter == KycVerificationStatus.Rejected)">Rejected</option>
+            </select>
+            <button class="btn btn-outline-navy btn-sm" type="submit"><i class="fa-solid fa-filter me-1"></i>Filter</button>
+        </form>
+    </div>
     <div class="table-responsive">
-        <table class="table table-mms mb-0">
+        <table class="table table-mms mb-0 align-middle">
             <thead>
-                <tr><th>Member ID</th><th>Full Name</th><th>Branch</th><th>Phone &amp; NID</th><th>Portal Login</th><th>KYC</th><th>Status</th><th>Action</th></tr>
+                <tr>
+                    <th>MEMBER</th>
+                    <th>BRANCH</th>
+                    <th>MOBILE &amp; NID</th>
+                    <th>VERIFICATION</th>
+                    <th>STATUS</th>
+                    <th class="num-col">ACTIVE LOANS</th>
+                    <th class="num-col">SAVINGS BAL</th>
+                    <th class="text-end">ACTIONS</th>
+                </tr>
             </thead>
             <tbody>
-                @foreach (var m in Model)
+                @if (Model.Any())
                 {
-                    <tr>
-                        <td><code>@m.MemberCode</code></td>
-                        <td><div class="fw-semibold">@m.FullName</div><div class="xsmall text-muted">@m.FullNameBn</div></td>
-                        <td class="small">@m.Branch?.NameEn</td>
-                        <td class="small"><div>@m.Phone</div><div class="xsmall text-muted">NID: @m.NidNumber</div></td>
-                        <td><code>@m.PortalUsername</code></td>
-                        <td><span class="badge @(m.VerificationStatus == KycVerificationStatus.Verified ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning")">@m.VerificationStatus</span></td>
-                        <td><span class="badge @(m.Status == MemberStatus.Active ? "bg-success-subtle text-success" : "bg-secondary-subtle text-secondary")">@m.Status</span></td>
-                        <td class="d-flex gap-1">
-                            <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy btn-sm" title="Profile &amp; Edit">
-                                <i class="fa-solid fa-pen-to-square me-1"></i>Profile / Edit
-                            </a>
-                            @if (m.VerificationStatus != KycVerificationStatus.Verified)
-                            {
-                                <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
-                                    @Html.AntiForgeryToken()
-                                    <button type="submit" class="btn btn-success btn-sm">Verify &amp; Activate</button>
-                                </form>
-                            }
-                        </td>
-                    </tr>
+                    foreach (var m in Model)
+                    {
+                        var initials = string.Concat(m.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
+                        var actLn = loanCounts.GetValueOrDefault(m.Id, 0);
+                        var savBal = savTotals.GetValueOrDefault(m.Id, 0m);
+                        <tr>
+                            <td>
+                                <div class="d-flex align-items-center gap-2">
+                                    @if (!string.IsNullOrEmpty(m.PhotoBase64))
+                                    {
+                                        <img src="@m.PhotoBase64" class="member-avatar-sm" alt="" />
+                                    }
+                                    else
+                                    {
+                                        <div class="member-avatar-sm">@initials</div>
+                                    }
+                                    <div>
+                                        <div class="fw-semibold">@m.FullName @if (!string.IsNullOrEmpty(m.FullNameBn)) { <span class="text-muted small">(@m.FullNameBn)</span> }</div>
+                                        <div class="xsmall text-muted"><code>@m.MemberCode</code> &bull; Joined @m.RegistrationDate.ToString("yyyy-MM-dd")</div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="small">@m.Branch?.NameEn</td>
+                            <td class="small"><div>@m.Phone</div><div class="xsmall text-muted">NID: @m.NidNumber</div></td>
+                            <td>
+                                <span class="status-badge @(m.VerificationStatus == KycVerificationStatus.Verified ? "badge-verified" : "badge-pending")">
+                                    @m.VerificationStatus
+                                </span>
+                            </td>
+                            <td>
+                                <span class="status-badge @(m.Status == MemberStatus.Active ? "badge-active" : "badge-inactive")">
+                                    &bull; @m.Status
+                                </span>
+                            </td>
+                            <td class="num-col fw-semibold">@actLn</td>
+                            <td class="num-col fw-semibold text-success">৳ @savBal.ToString("N2")</td>
+                            <td class="text-end">
+                                <div class="btn-group btn-group-sm">
+                                    <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy" title="Profile &amp; Edit">
+                                        <i class="fa-solid fa-eye"></i>
+                                    </a>
+                                    @if (m.VerificationStatus != KycVerificationStatus.Verified)
+                                    {
+                                        <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <button type="submit" class="btn btn-outline-success" title="Verify &amp; Activate">
+                                                <i class="fa-solid fa-check"></i>
+                                            </button>
+                                        </form>
+                                    }
+                                    <a asp-controller="MembersMvc" asp-action="Status" class="btn btn-outline-secondary" title="Status">
+                                        <i class="fa-solid fa-toggle-on"></i>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="8" class="text-center text-muted py-4">No records found.</td></tr>
                 }
             </tbody>
         </table>
-    </div>
-</div>
-
-<div class="mms-card" id="register-member">
-    <div class="mms-card-header"><h6><i class="fa-solid fa-user-plus me-2"></i>Register New Member (Auto Creates Portal Account)</h6></div>
-    <div class="mms-card-body">
-        <form asp-controller="MembersMvc" asp-action="Register" method="post">
-            @Html.AntiForgeryToken()
-            <div class="row g-2">
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Branch *</label>
-                    <select name="branchId" class="form-select form-select-sm" required>
-                        @foreach (var b in branches)
-                        {
-                            <option value="@b.Id">@b.NameEn (@b.BranchCode)</option>
-                        }
-                    </select>
-                </div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Full Name (English) *</label><input name="fullName" class="form-control form-control-sm" required /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Full Name (Bangla)</label><input name="fullNameBn" class="form-control form-control-sm" /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Father / Spouse *</label><input name="fatherOrSpouseName" class="form-control form-control-sm" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Date of Birth *</label><input type="date" name="dateOfBirth" class="form-control form-control-sm" value="1992-05-15" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Gender</label><select name="gender" class="form-select form-select-sm"><option>Female</option><option>Male</option></select></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Occupation *</label><input name="occupation" class="form-control form-control-sm" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Monthly Income (৳)</label><input type="number" name="monthlyIncome" class="form-control form-control-sm" value="20000" /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Mobile *</label><input name="phone" class="form-control form-control-sm" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">NID Number *</label><input name="nidNumber" class="form-control form-control-sm" required /></div>
-                <div class="col-md-6"><label class="form-label small fw-semibold">Present Address *</label><input name="presentAddress" class="form-control form-control-sm" required /></div>
-                <div class="col-md-6"><label class="form-label small fw-semibold">Permanent Address *</label><input name="permanentAddress" class="form-control form-control-sm" required /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Nominee Name *</label><input name="nomineeName" class="form-control form-control-sm" required /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Relationship *</label><input name="nomineeRelation" class="form-control form-control-sm" value="Spouse" required /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Nominee NID *</label><input name="nomineeNid" class="form-control form-control-sm" required /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">Nominee Phone *</label><input name="nomineePhone" class="form-control form-control-sm" required /></div>
-            </div>
-            <div class="mt-3 text-end">
-                <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-check me-1"></i>Register Member &amp; Queue Verification</button>
-            </div>
-        </form>
     </div>
 </div>

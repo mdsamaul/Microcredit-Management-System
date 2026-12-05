@@ -1,0 +1,107 @@
+@{
+    var branches = ViewBag.Branches as List<Branch> ?? new();
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-user-plus text-primary me-2"></i>Member Registration</h1>
+        <div class="page-subtitle">Onboard a new microfinance member with unique ID, KYC NID, photo, and nominee information</div>
+    </div>
+    <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">
+        <i class="fa-solid fa-list me-1"></i>Member List
+    </a>
+</div>
+
+<form asp-controller="MembersMvc" asp-action="Register" method="post" class="mms-card">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="photoBase64" id="reg-photo-b64" />
+    <div class="mms-card-header">
+        <h6>New Member Enrollment Form</h6>
+        <span class="badge bg-navy">Auto Member ID &amp; Portal Account</span>
+    </div>
+    <div class="mms-card-body">
+        <div class="row g-3">
+            <!-- Photo & Core Assignment -->
+            <div class="col-md-3 d-flex flex-column align-items-center border-end">
+                <div class="member-photo-box mb-2" id="reg-photo-preview">
+                    <i class="fa-solid fa-camera fs-3 mb-1"></i>
+                    <span>Member Photo</span>
+                </div>
+                <label class="btn btn-sm btn-outline-primary mb-3">
+                    <i class="fa-solid fa-upload me-1"></i>Upload Photo
+                    <input type="file" id="reg-photo-input" accept="image/*" class="d-none" />
+                </label>
+                <div class="w-100">
+                    <label class="form-label small fw-semibold">Branch Assignment *</label>
+                    <select name="branchId" class="form-select form-select-sm mb-2" required>
+                        @foreach (var b in branches)
+                        {
+                            <option value="@b.Id">@b.NameEn (@b.BranchCode)</option>
+                        }
+                    </select>
+                    <label class="form-label small fw-semibold">Registration Date *</label>
+                    <input type="date" name="registrationDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" required />
+                </div>
+            </div>
+
+            <!-- Personal, Contact, Address, NID, Nominee -->
+            <div class="col-md-9">
+                <h6 class="text-navy fw-bold border-bottom pb-1 mb-3"><i class="fa-solid fa-id-badge me-2"></i>Personal &amp; Contact Information</h6>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Full Name (English) *</label><input name="fullName" class="form-control form-control-sm" placeholder="e.g., Amena Khatun" required /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Full Name (Bangla)</label><input name="fullNameBn" class="form-control form-control-sm" placeholder="যেমন: আমেনা খাতুন" /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Father / Spouse Name *</label><input name="fatherOrSpouseName" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Date of Birth *</label><input type="date" name="dateOfBirth" class="form-control form-control-sm" value="1992-05-15" required /></div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Gender</label><select name="gender" class="form-select form-select-sm"><option>Female</option><option>Male</option><option>Other</option></select></div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Occupation *</label><input name="occupation" class="form-control form-control-sm" placeholder="e.g., Tailoring" required /></div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Monthly Income (৳)</label><input type="number" name="monthlyIncome" class="form-control form-control-sm" value="20000" min="0" /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Mobile Number *</label><input name="phone" class="form-control form-control-sm" placeholder="017XX-XXXXXX" required /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Email (Optional)</label><input type="email" name="email" class="form-control form-control-sm" /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Initial Status</label><input class="form-control form-control-sm bg-light" value="Inactive (Pending Verification)" readonly /></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Present Address *</label><input name="presentAddress" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Permanent Address *</label><input name="permanentAddress" class="form-control form-control-sm" required /></div>
+                </div>
+
+                <h6 class="text-navy fw-bold border-bottom pb-1 mb-3"><i class="fa-solid fa-address-card me-2"></i>NID Information &amp; Document Upload</h6>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6"><label class="form-label small fw-semibold">National ID (NID) Number *</label><input name="nidNumber" class="form-control form-control-sm" placeholder="10, 13, or 17 digit NID" required /></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">NID Document Scan Reference</label><input name="nidDocName" class="form-control form-control-sm" placeholder="e.g., nid_scan.jpg" /></div>
+                </div>
+
+                <h6 class="text-navy fw-bold border-bottom pb-1 mb-3"><i class="fa-solid fa-user-group me-2"></i>Nominee Information</h6>
+                <div class="row g-2">
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Name *</label><input name="nomineeName" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Relationship *</label>
+                        <select name="nomineeRelation" class="form-select form-select-sm">
+                            <option>Spouse</option><option>Father</option><option>Mother</option><option>Son</option><option>Daughter</option><option>Sibling</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Nominee NID *</label><input name="nomineeNid" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-2"><label class="form-label small fw-semibold">Share %</label><input type="number" name="nomineeSharePercent" class="form-control form-control-sm" value="100" min="1" max="100" /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Mobile *</label><input name="nomineePhone" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-8"><label class="form-label small fw-semibold">Nominee Address</label><input name="nomineeAddress" class="form-control form-control-sm" /></div>
+                </div>
+            </div>
+        </div>
+        <div class="mt-4 pt-3 border-top d-flex justify-content-end gap-2">
+            <button type="reset" class="btn btn-outline-secondary btn-sm">Reset Form</button>
+            <button type="submit" class="btn btn-navy btn-sm fw-semibold"><i class="fa-solid fa-check me-1"></i>Register Member &amp; Queue Verification</button>
+        </div>
+    </div>
+</form>
+
+@section Scripts {
+<script>
+document.getElementById('reg-photo-input')?.addEventListener('change', (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        document.getElementById('reg-photo-b64').value = reader.result;
+        document.getElementById('reg-photo-preview').innerHTML = `<img src="${reader.result}" alt="Member photo" />`;
+    };
+    reader.readAsDataURL(f);
+});
+</script>
+}
