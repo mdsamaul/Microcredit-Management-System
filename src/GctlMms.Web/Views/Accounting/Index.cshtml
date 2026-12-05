@@ -5,11 +5,14 @@
     var balances = ViewBag.AccountBalances as dynamic;
 }
 
-<div class="page-header mb-3">
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
         <h1 class="page-title"><i class="fa-solid fa-scale-balanced text-primary me-2"></i>Double-Entry Accounting &amp; Vouchers</h1>
         <div class="page-subtitle">Chart of Accounts (COA), Trial Balance &amp; Immutable Vouchers (MS SQL Server)</div>
     </div>
+    <a asp-controller="AccountingMvc" asp-action="Statements" class="btn btn-outline-navy btn-sm">
+        <i class="fa-solid fa-file-invoice me-1"></i>Trial Balance, Balance Sheet &amp; Cash Book
+    </a>
 </div>
 
 <div class="mms-card mb-4">
