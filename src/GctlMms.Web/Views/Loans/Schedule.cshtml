@@ -1,0 +1,35 @@
+@model Loan
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-table-list text-primary me-2"></i>Repayment Schedule — @Model.LoanCode</h1>
+        <div class="page-subtitle">@Model.Member?.FullName (@Model.Member?.MemberCode) &bull; @Model.LoanProduct?.NameEn &bull; ৳ @Model.ApprovedAmount.ToString("N2")</div>
+    </div>
+    <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">Back to Loans</a>
+</div>
+
+<div class="mms-card">
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead>
+                <tr><th>No.</th><th>Due Date</th><th class="num-col">Opening</th><th class="num-col">Principal</th><th class="num-col">Interest</th><th class="num-col">Total Due</th><th class="num-col">Paid</th><th class="num-col">Closing</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var r in Model.ScheduleItems.OrderBy(x => x.InstallmentNo))
+                {
+                    <tr>
+                        <td>#@r.InstallmentNo</td>
+                        <td>@r.DueDate.ToString("yyyy-MM-dd")</td>
+                        <td class="num-col">৳ @r.OpeningBalance.ToString("N2")</td>
+                        <td class="num-col">৳ @r.PrincipalDue.ToString("N2")</td>
+                        <td class="num-col">৳ @r.InterestDue.ToString("N2")</td>
+                        <td class="num-col fw-semibold">৳ @r.TotalDue.ToString("N2")</td>
+                        <td class="num-col text-success">৳ @r.TotalPaid.ToString("N2")</td>
+                        <td class="num-col">৳ @r.ClosingBalance.ToString("N2")</td>
+                        <td><span class="badge bg-info-subtle text-info">@r.Status</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
