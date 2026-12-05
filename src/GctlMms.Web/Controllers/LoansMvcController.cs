@@ -119,7 +119,21 @@ public class LoansMvcController : Controller
 
         await _db.SaveChangesAsync();
         TempData["Success"] = $"Loan {loanCode} submitted successfully.";
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Verification));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Verification()
+    {
+        ViewData["Title"] = "Loan Verification";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .OrderBy(l => l.Status)
+            .ThenByDescending(l => l.CreatedAtUtc)
+            .ToListAsync();
+        return View("~/Views/Loans/Verification.cshtml", loans);
     }
 
     [HttpPost]
@@ -134,7 +148,21 @@ public class LoansMvcController : Controller
         loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
         await _db.SaveChangesAsync();
         TempData["Success"] = $"Loan {loan.LoanCode} Approved.";
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Verification));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Verification()
+    {
+        ViewData["Title"] = "Loan Verification";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .OrderBy(l => l.Status)
+            .ThenByDescending(l => l.CreatedAtUtc)
+            .ToListAsync();
+        return View("~/Views/Loans/Verification.cshtml", loans);
     }
 
     [HttpPost]
@@ -195,7 +223,21 @@ public class LoansMvcController : Controller
         await _db.SaveChangesAsync();
 
         TempData["Success"] = $"Loan {loan.LoanCode} verified & forwarded for Manager approval.";
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Verification));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Verification()
+    {
+        ViewData["Title"] = "Loan Verification";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .OrderBy(l => l.Status)
+            .ThenByDescending(l => l.CreatedAtUtc)
+            .ToListAsync();
+        return View("~/Views/Loans/Verification.cshtml", loans);
     }
 
     [HttpGet]
