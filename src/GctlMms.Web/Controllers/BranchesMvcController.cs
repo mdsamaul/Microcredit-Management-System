@@ -63,35 +63,37 @@ public class BranchesMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> Create(string branchCode, string shortCode, string nameEn, string nameBn, string address, string phone, string managerName)
+    public async Task<IActionResult> Create(string shortCode, string nameEn, string? nameBn, string address, string? phone, string managerName, bool isActive = true)
     {
-        if (string.IsNullOrWhiteSpace(branchCode) || string.IsNullOrWhiteSpace(nameEn))
+        if (string.IsNullOrWhiteSpace(shortCode) || string.IsNullOrWhiteSpace(nameEn))
         {
             TempData["Error"] = "Branch Code and Name are required.";
             return RedirectToAction(nameof(Index));
         }
 
-        var code = branchCode.Trim().ToUpperInvariant();
-        if (await _db.Branches.AnyAsync(b => b.BranchCode == code))
+        var sc = shortCode.Trim().ToUpperInvariant();
+        var seq = await _db.Branches.CountAsync() + 1;
+        var code = $"BR-{seq:D2}";
+        while (await _db.Branches.AnyAsync(b => b.BranchCode == code))
         {
-            TempData["Error"] = $"Branch code {code} already exists.";
-            return RedirectToAction(nameof(Index));
+            seq++;
+            code = $"BR-{seq:D2}";
         }
 
         _db.Branches.Add(new Branch
         {
             TenantId = _tenant.TenantId,
             BranchCode = code,
-            ShortCode = (shortCode ?? code).Trim().ToUpperInvariant(),
+            ShortCode = sc,
             NameEn = nameEn.Trim(),
             NameBn = string.IsNullOrWhiteSpace(nameBn) ? nameEn.Trim() : nameBn.Trim(),
             Address = (address ?? "").Trim(),
             Phone = (phone ?? "").Trim(),
             ManagerName = (managerName ?? "").Trim(),
-            IsActive = true
+            IsActive = isActive
         });
         await _db.SaveChangesAsync();
-        TempData["Success"] = $"Branch {code} created successfully.";
+        TempData["Success"] = $"Branch {code} ({sc}) created successfully.";
         return RedirectToAction(nameof(Index));
     }
 

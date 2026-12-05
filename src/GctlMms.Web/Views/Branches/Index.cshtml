@@ -106,30 +106,54 @@
     </div>
 </div>
 
-<!-- Add New Branch Modal -->
+<!-- Register New Branch Modal -->
 <div class="modal fade" id="addBranchModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header bg-navy text-white">
-                <h5 class="modal-title">Add New Branch</h5>
+                <h5 class="modal-title">Register New Branch</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <form asp-controller="BranchesMvc" asp-action="Create" method="post">
                 @Html.AntiForgeryToken()
                 <div class="modal-body">
-                    <div class="row g-2">
-                        <div class="col-6"><label class="form-label small fw-semibold">Branch Code *</label><input name="branchCode" class="form-control form-control-sm" placeholder="e.g., BR-04" required /></div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Short Code *</label><input name="shortCode" class="form-control form-control-sm" placeholder="e.g., RJ" required /></div>
-                        <div class="col-12"><label class="form-label small fw-semibold">Branch Name (English) *</label><input name="nameEn" class="form-control form-control-sm" required /></div>
-                        <div class="col-12"><label class="form-label small fw-semibold">Branch Name (Bangla)</label><input name="nameBn" class="form-control form-control-sm" /></div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Branch Manager *</label><input name="managerName" class="form-control form-control-sm" required /></div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Phone *</label><input name="phone" class="form-control form-control-sm" required /></div>
-                        <div class="col-12"><label class="form-label small fw-semibold">Address *</label><input name="address" class="form-control form-control-sm" required /></div>
+                    <div class="row g-3">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold">Branch Code (2-3 letters) *</label>
+                            <input name="shortCode" class="form-control form-control-sm" placeholder="e.g., RJ" maxlength="4" required />
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label small fw-semibold">Branch Name (English) *</label>
+                            <input name="nameEn" class="form-control form-control-sm" placeholder="e.g., Rajshahi Branch" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Branch Name (Bangla)</label>
+                            <input name="nameBn" class="form-control form-control-sm" placeholder="যেমন: রাজশাহী শাখা" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Branch Manager *</label>
+                            <input name="managerName" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Contact Phone</label>
+                            <input name="phone" class="form-control form-control-sm" placeholder="017XX-XXXXXX" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Status</label>
+                            <select name="isActive" class="form-select form-select-sm">
+                                <option value="true" selected>Active</option>
+                                <option value="false">Inactive</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Office Address *</label>
+                            <input name="address" class="form-control form-control-sm" required />
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-navy btn-sm">Add New Branch</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm">Create Branch</button>
                 </div>
             </form>
         </div>
