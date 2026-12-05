@@ -78,6 +78,20 @@
                         <i class="fa-solid fa-scale-balanced"></i><span>Accounting &amp; Finance</span>
                     </a>
 
+                    <div class="nav-section-label">Reports &amp; Admin</div>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Reports" ? "active" : "")" asp-controller="AdminMvc" asp-action="Reports">
+                        <i class="fa-solid fa-chart-pie"></i><span>MIS Reports &amp; PAR</span>
+                    </a>
+                    @if (userRole == AppRoles.Admin)
+                    {
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Users" ? "active" : "")" asp-controller="AdminMvc" asp-action="Users">
+                            <i class="fa-solid fa-user-shield"></i><span>User Management</span>
+                        </a>
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Settings" ? "active" : "")" asp-controller="AdminMvc" asp-action="Settings">
+                            <i class="fa-solid fa-sliders"></i><span>Organization Settings</span>
+                        </a>
+                    }
+
                     <div class="nav-section-label">Developer</div>
                     <a class="nav-item-btn text-decoration-none" href="/scalar/v1" target="_blank">
                         <i class="fa-solid fa-code"></i><span>API Docs (Scalar)</span>

@@ -1,0 +1,76 @@
+@model List<GctlMms.Web.Controllers.StaffUserRow>
+@{
+    var branches = ViewBag.Branches as List<Branch> ?? new();
+}
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-user-shield text-primary me-2"></i>User Management (RBAC)</h1>
+        <div class="page-subtitle">Manage System Staff Users, Branch Assignments &amp; Active Status (MS SQL Identity)</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Staff Users (@Model.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+                    <tbody>
+                        @foreach (var u in Model)
+                        {
+                            <tr>
+                                <td><code>@u.Username</code></td>
+                                <td class="fw-semibold">@u.FullName <div class="xsmall text-muted">@u.Email</div></td>
+                                <td><span class="badge bg-info-subtle text-info">@u.Role</span></td>
+                                <td><span class="badge @(u.IsActive ? "bg-success-subtle text-success" : "bg-secondary")">@(u.IsActive ? "Active" : "Inactive")</span></td>
+                                <td>
+                                    @if (u.Username != "admin")
+                                    {
+                                        <form asp-controller="AdminMvc" asp-action="ToggleUser" asp-route-id="@u.Id" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <button type="submit" class="btn btn-outline-secondary btn-sm">Toggle Status</button>
+                                        </form>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Create New System User</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="AdminMvc" asp-action="CreateUser" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-2"><label class="form-label small fw-semibold">Full Name *</label><input name="fullName" class="form-control form-control-sm" required /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Username *</label><input name="username" class="form-control form-control-sm" required /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Password *</label><input type="password" name="password" class="form-control form-control-sm" value="Mms@1234" required /></div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Role *</label>
+                        <select name="role" class="form-select form-select-sm">
+                            <option value="Manager">Manager</option>
+                            <option value="Accountant">Accountant</option>
+                            <option value="LoanOfficer">LoanOfficer</option>
+                            <option value="Cashier">Cashier</option>
+                            <option value="Admin">Admin</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Branch Assignment</label>
+                        <select name="branchId" class="form-select form-select-sm">
+                            <option value="">Head Office (All)</option>
+                            @foreach (var b in branches) { <option value="@b.Id">@b.NameEn (@b.BranchCode)</option> }
+                        </select>
+                    </div>
+                    <div class="mb-3"><label class="form-label small fw-semibold">Email</label><input type="email" name="email" class="form-control form-control-sm" /></div>
+                    <button type="submit" class="btn btn-navy btn-sm w-100">Create User</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
