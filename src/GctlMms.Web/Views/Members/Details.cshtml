@@ -1,30 +1,222 @@
 @model Member
 @{
+    var allMembers = ViewBag.AllMembers as List<Member> ?? new();
     var branches = ViewBag.Branches as List<Branch> ?? new();
     var loans = ViewBag.Loans as List<Loan> ?? new();
     var savings = ViewBag.Savings as List<SavingsAccount> ?? new();
+    var savTx = ViewBag.SavingsTransactions as List<SavingsTransaction> ?? new();
     var audits = ViewBag.Audits as List<AuditLog> ?? new();
+
     var totalSav = savings.Sum(s => s.Balance);
+    var totalLoanOut = loans.Where(l => l.Status == LoanStatus.Active)
+        .Sum(l => l.ScheduleItems.Sum(s => s.PrincipalDue - s.PrincipalPaid));
+    var initials = string.Concat(Model.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
 }
 
-<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+<div class="page-header mb-3 d-flex justify-content-between align-items-start flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-id-card text-primary me-2"></i>@Model.FullName (@Model.MemberCode)</h1>
-        <div class="page-subtitle">@Model.Branch?.NameEn &bull; Portal Login: <code>@Model.PortalUsername</code> (Default Password: <code>Member@123</code>)</div>
+        <h1 class="page-title"><i class="fa-solid fa-id-card text-primary me-2"></i>Member Profile</h1>
+        <div class="page-subtitle">Complete KYC profile, loan portfolio, savings ledger &amp; audit trail</div>
     </div>
-    <div class="d-flex gap-2">
-        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print</button>
-        <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-outline-secondary btn-sm">Back to Members</a>
+    <div class="d-flex flex-column align-items-end gap-2">
+        <select id="mp-selector" class="form-select form-select-sm" style="min-width:260px;">
+            @foreach (var m in allMembers)
+            {
+                <option value="@Url.Action("Details", "MembersMvc", new { id = m.Id })" selected="@(m.Id == Model.Id)">@m.MemberCode — @m.FullName</option>
+            }
+        </select>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+                <i class="fa-solid fa-print me-1"></i>Print
+            </button>
+            <button type="button" class="btn btn-navy btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#editMemberModal">
+                <i class="fa-solid fa-pen-to-square me-1"></i>Edit Profile
+            </button>
+        </div>
     </div>
 </div>
 
 <div class="row g-3">
+    <!-- Left Profile Summary Card + Nominee Card -->
+    <div class="col-lg-4">
+        <div class="mms-card mb-3">
+            <div class="mms-card-body text-center">
+                <div class="member-photo-box mx-auto mb-3">
+                    @if (!string.IsNullOrEmpty(Model.PhotoBase64))
+                    {
+                        <img src="@Model.PhotoBase64" alt="@Model.FullName" />
+                    }
+                    else
+                    {
+                        <div class="fs-2 fw-bold text-navy">@initials</div>
+                    }
+                </div>
+                <h5 class="fw-bold mb-0 text-navy">@Model.FullName</h5>
+                @if (!string.IsNullOrEmpty(Model.FullNameBn))
+                {
+                    <div class="text-muted small mb-1">@Model.FullNameBn</div>
+                }
+                <div class="mb-2 small"><code>@Model.MemberCode</code> &bull; @Model.Branch?.NameEn</div>
+                <div class="d-flex justify-content-center gap-2 mb-3">
+                    <span class="status-badge @(Model.Status == MemberStatus.Active ? "badge-active" : "badge-inactive")">&bull; @Model.Status</span>
+                    <span class="status-badge @(Model.VerificationStatus == KycVerificationStatus.Verified ? "badge-verified" : "badge-pending")">&bull; @Model.VerificationStatus</span>
+                </div>
+
+                <div class="row g-2 text-start border-top pt-3 small">
+                    <div class="col-6">
+                        <span class="text-muted d-block xsmall">Outstanding Principal</span>
+                        <strong class="text-navy">৳ @totalLoanOut.ToString("N2")</strong>
+                    </div>
+                    <div class="col-6">
+                        <span class="text-muted d-block xsmall">Total Savings (Liability)</span>
+                        <strong class="text-success">৳ @totalSav.ToString("N2")</strong>
+                    </div>
+                </div>
+
+                <div class="mt-3 p-2 rounded bg-light border text-start xsmall">
+                    <div class="fw-semibold text-navy mb-1"><i class="fa-solid fa-key me-1"></i>Member Portal Account</div>
+                    <div>Username: <code>@(Model.PortalUsername ?? Model.MemberCode.ToLowerInvariant())</code> / <code>@Model.Phone</code></div>
+                    <div>Default Password: <code>Member@123</code></div>
+                </div>
+
+                <hr />
+                <div class="text-start small d-flex flex-column gap-2">
+                    <div><i class="fa-solid fa-phone text-muted me-2"></i>@Model.Phone</div>
+                    <div><i class="fa-solid fa-id-card text-muted me-2"></i>NID: <strong>@Model.NidNumber</strong></div>
+                    <div><i class="fa-solid fa-briefcase text-muted me-2"></i>@Model.Occupation (৳ @Model.MonthlyIncome.ToString("N2")/mo)</div>
+                    <div><i class="fa-solid fa-location-dot text-muted me-2"></i>@Model.PresentAddress</div>
+                    <div><i class="fa-solid fa-calendar text-muted me-2"></i>Registered: @Model.RegistrationDate.ToString("yyyy-MM-dd")</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mms-card">
+            <div class="mms-card-header"><h6><i class="fa-solid fa-user-group me-2"></i>Nominee</h6></div>
+            <div class="mms-card-body small">
+                @if (Model.Nominee is not null)
+                {
+                    <div class="fw-semibold">@Model.Nominee.FullName <span class="text-muted fw-normal">(@Model.Nominee.Relation &bull; @Model.Nominee.SharePercent%)</span></div>
+                    <div class="text-muted mt-1">NID: @Model.Nominee.NidNumber</div>
+                    <div class="text-muted">Phone: @Model.Nominee.Phone</div>
+                }
+                else
+                {
+                    <div class="text-muted">No nominee recorded.</div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Right Column: Loan History, Savings Transactions, Audit History -->
     <div class="col-lg-8">
         <div class="mms-card mb-3">
-            <div class="mms-card-header"><h6><i class="fa-solid fa-pen-to-square me-2"></i>Edit Member Profile, NID &amp; Nominee</h6></div>
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-hand-holding-dollar me-2 text-primary"></i>Loan History (@loans.Count)</h6>
+                <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-outline-primary btn-sm">+ Apply Loan</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr><th>LOAN ID</th><th>PRODUCT</th><th>METHOD</th><th class="num-col">AMOUNT</th><th class="num-col">OUTSTANDING</th><th>STATUS</th><th class="text-end">ACTION</th></tr>
+                    </thead>
+                    <tbody>
+                        @if (loans.Any())
+                        {
+                            foreach (var l in loans)
+                            {
+                                var outAmt = l.Status == LoanStatus.Active ? l.ScheduleItems.Sum(s => s.PrincipalDue - s.PrincipalPaid) : 0m;
+                                <tr>
+                                    <td><code>@l.LoanCode</code></td>
+                                    <td class="small">@l.LoanProduct?.NameEn</td>
+                                    <td class="xsmall text-uppercase">@l.InterestMethod / @l.RepaymentMethod (@l.Frequency)</td>
+                                    <td class="num-col fw-semibold">৳ @((l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount).ToString("N2"))</td>
+                                    <td class="num-col fw-semibold">৳ @outAmt.ToString("N2")</td>
+                                    <td><span class="status-badge @(l.Status == LoanStatus.Active ? "badge-active" : "badge-pending")">&bull; @l.Status</span></td>
+                                    <td class="text-end">
+                                        @if (l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
+                                        {
+                                            <a asp-controller="LoansMvc" asp-action="Schedule" asp-route-id="@l.Id" class="btn btn-outline-navy btn-sm">Schedule</a>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="7" class="text-center text-muted py-3">No loan records for this member.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="mms-card mb-3">
+            <div class="mms-card-header">
+                <h6><i class="fa-solid fa-piggy-bank me-2 text-success"></i>Savings Accounts &amp; Recent Transactions</h6>
+                <a asp-controller="SavingsMvc" asp-action="Index" class="btn btn-outline-success btn-sm">+ Deposit</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr><th>DATE</th><th>ACCOUNT</th><th>RECEIPT</th><th>TYPE</th><th class="num-col">AMOUNT</th><th class="num-col">BALANCE</th></tr>
+                    </thead>
+                    <tbody>
+                        @if (savTx.Any())
+                        {
+                            foreach (var tx in savTx)
+                            {
+                                <tr>
+                                    <td class="small">@tx.TransactionDate.ToString("yyyy-MM-dd")</td>
+                                    <td><code>@tx.SavingsAccount?.AccountNo</code></td>
+                                    <td><code>@tx.RefNo</code></td>
+                                    <td><span class="badge @(tx.Type == SavingsTransactionType.Withdrawal ? "bg-warning-subtle text-warning" : "bg-success-subtle text-success")">@tx.Type</span></td>
+                                    <td class="num-col fw-semibold">৳ @tx.Amount.ToString("N2")</td>
+                                    <td class="num-col fw-semibold">৳ @tx.BalanceAfter.ToString("N2")</td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="6" class="text-center text-muted py-3">No savings transactions recorded.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="mms-card">
+            <div class="mms-card-header"><h6><i class="fa-solid fa-clock-rotate-left me-2"></i>Member Audit History</h6></div>
             <div class="mms-card-body">
-                <form asp-controller="MembersMvc" asp-action="UpdateProfile" asp-route-id="@Model.Id" method="post">
-                    @Html.AntiForgeryToken()
+                @if (audits.Any())
+                {
+                    foreach (var a in audits)
+                    {
+                        <div class="border-bottom pb-2 mb-2 small">
+                            <div class="fw-semibold">@a.Action <span class="text-muted fw-normal">by @a.ActorName</span></div>
+                            <div class="xsmall text-muted">@a.TimestampUtc.ToString("yyyy-MM-dd HH:mm") &bull; @a.Details</div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="small text-muted">Member enrolled on @Model.RegistrationDate.ToString("yyyy-MM-dd"). Verification: @Model.VerificationRemarks</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Member Profile Modal -->
+<div class="modal fade" id="editMemberModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title">Edit Member Profile — @Model.MemberCode</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form asp-controller="MembersMvc" asp-action="UpdateProfile" asp-route-id="@Model.Id" method="post">
+                @Html.AntiForgeryToken()
+                <div class="modal-body">
                     <div class="row g-2">
                         <div class="col-md-4">
                             <label class="form-label small fw-semibold">Branch *</label>
@@ -38,8 +230,8 @@
                         <div class="col-md-4"><label class="form-label small fw-semibold">Full Name (English) *</label><input name="fullName" class="form-control form-control-sm" value="@Model.FullName" required /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Full Name (Bangla)</label><input name="fullNameBn" class="form-control form-control-sm" value="@Model.FullNameBn" /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Father / Spouse *</label><input name="fatherOrSpouseName" class="form-control form-control-sm" value="@Model.FatherOrSpouseName" required /></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Date of Birth *</label><input type="date" name="dateOfBirth" class="form-control form-control-sm" value="@Model.DateOfBirth.ToString("yyyy-MM-dd")" required /></div>
-                        <div class="col-md-2">
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Date of Birth *</label><input type="date" name="dateOfBirth" class="form-control form-control-sm" value="@Model.DateOfBirth.ToString("yyyy-MM-dd")" required /></div>
+                        <div class="col-md-4">
                             <label class="form-label small fw-semibold">Gender</label>
                             <select name="gender" class="form-select form-select-sm">
                                 <option value="Female" selected="@(Model.Gender == "Female")">Female</option>
@@ -47,85 +239,37 @@
                                 <option value="Other" selected="@(Model.Gender == "Other")">Other</option>
                             </select>
                         </div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Occupation *</label><input name="occupation" class="form-control form-control-sm" value="@Model.Occupation" required /></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Monthly Income (৳)</label><input type="number" name="monthlyIncome" class="form-control form-control-sm" value="@Model.MonthlyIncome" /></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Mobile *</label><input name="phone" class="form-control form-control-sm" value="@Model.Phone" required /></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Email</label><input name="email" class="form-control form-control-sm" value="@Model.Email" /></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">NID Number</label><input name="nidNumber" class="form-control form-control-sm" value="@Model.NidNumber" /></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Occupation *</label><input name="occupation" class="form-control form-control-sm" value="@Model.Occupation" required /></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Monthly Income (৳)</label><input type="number" name="monthlyIncome" class="form-control form-control-sm" value="@Model.MonthlyIncome" /></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Mobile *</label><input name="phone" class="form-control form-control-sm" value="@Model.Phone" required /></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Email</label><input name="email" class="form-control form-control-sm" value="@Model.Email" /></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">NID Number</label><input name="nidNumber" class="form-control form-control-sm" value="@Model.NidNumber" /></div>
+                        <div class="col-md-4 d-flex align-items-end">
+                            <div class="form-check mb-1">
+                                <input class="form-check-input" type="checkbox" name="nidVerified" value="true" checked="@Model.NidVerified" id="em-nid-chk" />
+                                <label class="form-check-label small" for="em-nid-chk">NID Verified</label>
+                            </div>
+                        </div>
                         <div class="col-md-6"><label class="form-label small fw-semibold">Present Address *</label><input name="presentAddress" class="form-control form-control-sm" value="@Model.PresentAddress" required /></div>
                         <div class="col-md-6"><label class="form-label small fw-semibold">Permanent Address *</label><input name="permanentAddress" class="form-control form-control-sm" value="@Model.PermanentAddress" required /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Name</label><input name="nomineeName" class="form-control form-control-sm" value="@Model.Nominee?.FullName" /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Relationship</label><input name="nomineeRelation" class="form-control form-control-sm" value="@Model.Nominee?.Relation" /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Phone</label><input name="nomineePhone" class="form-control form-control-sm" value="@Model.Nominee?.Phone" /></div>
-                        <div class="col-12">
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="nidVerified" value="true" checked="@Model.NidVerified" id="chk-nid" />
-                                <label class="form-check-label small" for="chk-nid">Mark NID as Verified against EC / Smart Card</label>
-                            </div>
-                        </div>
                     </div>
-                    <div class="mt-3 text-end">
-                        <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-check me-1"></i>Save Profile Changes</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Member Loans (@loans.Count) &amp; Savings (৳ @totalSav.ToString("N2"))</h6></div>
-            <div class="table-responsive">
-                <table class="table table-mms mb-0">
-                    <thead><tr><th>Loan ID</th><th>Product</th><th class="num-col">Amount</th><th>Status</th><th>Action</th></tr></thead>
-                    <tbody>
-                        @foreach (var l in loans)
-                        {
-                            <tr>
-                                <td><code>@l.LoanCode</code></td>
-                                <td class="small">@l.LoanProduct?.NameEn</td>
-                                <td class="num-col fw-semibold">৳ @((l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount).ToString("N2"))</td>
-                                <td><span class="badge bg-primary-subtle text-primary">@l.Status</span></td>
-                                <td><a asp-controller="LoansMvc" asp-action="Schedule" asp-route-id="@l.Id" class="btn btn-outline-navy btn-sm">Schedule</a></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-4">
-        <div class="mms-card mb-3">
-            <div class="mms-card-header"><h6>Member Status Control</h6></div>
-            <div class="mms-card-body">
-                <div class="mb-2">Current: <span class="badge bg-info-subtle text-info">@Model.Status</span> <span class="badge bg-success-subtle text-success">@Model.VerificationStatus</span></div>
-                <form asp-controller="MembersMvc" asp-action="ChangeStatus" asp-route-id="@Model.Id" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold">New Status</label>
-                        <select name="newStatus" class="form-select form-select-sm">
-                            <option value="1">Active</option>
-                            <option value="0">Inactive</option>
-                            <option value="2">Suspended</option>
-                            <option value="3">Closed</option>
-                        </select>
-                    </div>
-                    <div class="mb-2"><label class="form-label small fw-semibold">Reason *</label><input name="reason" class="form-control form-control-sm" required /></div>
-                    <button type="submit" class="btn btn-outline-navy btn-sm w-100">Update Status</button>
-                </form>
-            </div>
-        </div>
-
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Member Audit History</h6></div>
-            <div class="mms-card-body small">
-                @foreach (var a in audits)
-                {
-                    <div class="border-bottom pb-2 mb-2">
-                        <div class="fw-semibold">@a.Action</div>
-                        <div class="xsmall text-muted">@a.Details &bull; @a.ActorName</div>
-                    </div>
-                }
-            </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-check me-1"></i>Save Profile Changes</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
+
+@section Scripts {
+<script>
+document.getElementById('mp-selector')?.addEventListener('change', (ev) => {
+    if (ev.target.value) window.location.href = ev.target.value;
+});
+</script>
+}
