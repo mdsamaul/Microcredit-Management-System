@@ -21,6 +21,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<Branch> Branches => Set<Branch>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<Member> Members => Set<Member>();
+    public DbSet<MemberNominee> MemberNominees => Set<MemberNominee>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -76,6 +78,58 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.Details).HasMaxLength(1000);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.TimestampUtc });
+        });
+
+        // Member Configuration
+        builder.Entity<Member>(e =>
+        {
+            e.ToTable("Members");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.MemberCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.FullName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.FullNameBn).HasMaxLength(160);
+            e.Property(x => x.FatherOrSpouseName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Gender).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Occupation).HasMaxLength(120).IsRequired();
+            e.Property(x => x.MonthlyIncome).HasPrecision(18, 2);
+            e.Property(x => x.Phone).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Email).HasMaxLength(160);
+            e.Property(x => x.PresentAddress).HasMaxLength(350).IsRequired();
+            e.Property(x => x.PermanentAddress).HasMaxLength(350).IsRequired();
+            e.Property(x => x.NidNumber).HasMaxLength(32).IsRequired();
+            e.Property(x => x.NidDocName).HasMaxLength(200);
+            e.Property(x => x.VerificationRemarks).HasMaxLength(500);
+            e.Property(x => x.PortalUsername).HasMaxLength(64);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.MemberCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.NidNumber });
+
+            e.HasOne(x => x.Branch)
+                .WithMany()
+                .HasForeignKey(x => x.BranchId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // MemberNominee Configuration (1-to-1 with Member)
+        builder.Entity<MemberNominee>(e =>
+        {
+            e.ToTable("MemberNominees");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.FullName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Relation).HasMaxLength(60).IsRequired();
+            e.Property(x => x.NidNumber).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Phone).HasMaxLength(32).IsRequired();
+            e.Property(x => x.SharePercent).HasPrecision(5, 2);
+            e.Property(x => x.Address).HasMaxLength(350);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.MemberId }).IsUnique();
+            e.HasOne(x => x.Member)
+                .WithOne(m => m.Nominee)
+                .HasForeignKey<MemberNominee>(x => x.MemberId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // ApplicationUser Multi-Tenant Index
