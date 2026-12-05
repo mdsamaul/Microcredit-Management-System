@@ -134,7 +134,7 @@ public class DashboardController : Controller
         // Recent Transactions (merged)
         var recentTx = new List<DashboardTxRow>();
         recentTx.AddRange(collections.Select(c => new DashboardTxRow(c.CollectionDate, c.ReceiptNo, "Loan Collection", c.Member?.FullName ?? "-", c.Branch?.BranchCode ?? "-", c.TotalPaid, true)));
-        recentTx.AddRange(savingsTx.Select(t => new DashboardTxRow(t.TransactionDate, t.ReceiptNo, $"Savings {t.Type}", t.Member?.FullName ?? "-", branchCodeById.GetValueOrDefault(t.BranchId, "-"), t.Amount, t.Type == SavingsTransactionType.Deposit)));
+        recentTx.AddRange(savingsTx.Select(t => new DashboardTxRow(t.TransactionDate, t.RefNo, $"Savings {t.Type}", t.Member?.FullName ?? "-", branchCodeById.GetValueOrDefault(t.BranchId, "-"), t.Amount, t.Type == SavingsTransactionType.Deposit)));
         recentTx.AddRange(loans.Where(l => l.DisbursedDate != null).Select(l => new DashboardTxRow(l.DisbursedDate!.Value, l.LoanCode, "Loan Disbursement", l.Member?.FullName ?? "-", l.Branch?.BranchCode ?? "-", l.NetDisbursedAmount, false)));
         ViewBag.RecentTransactions = recentTx.OrderByDescending(x => x.Date).ThenByDescending(x => x.Ref).Take(8).ToList();
 
