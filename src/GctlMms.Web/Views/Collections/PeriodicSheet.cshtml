@@ -1,0 +1,44 @@
+@model List<Loan>
+@{
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-calendar-week text-primary me-2"></i>@ViewData["Title"]</h1>
+        <div class="page-subtitle">@ViewBag.ModeLabel</div>
+    </div>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Sheet</button>
+</div>
+
+<div class="mms-card">
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead><tr><th>LOAN ID</th><th>MEMBER</th><th>FREQUENCY</th><th>NEXT DUE DATE</th><th class="num-col">DUE AMOUNT</th><th>STATUS</th><th class="text-end">ACTION</th></tr></thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var l in Model)
+                    {
+                        var next = l.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).OrderBy(s => s.InstallmentNo).FirstOrDefault();
+                        var dueAmt = next is null ? 0m : (next.TotalDue - next.TotalPaid);
+                        var isOver = next is not null && next.DueDate < today;
+                        <tr>
+                            <td><code>@l.LoanCode</code></td>
+                            <td class="fw-semibold">@l.Member?.FullName <div class="xsmall text-muted">@l.Member?.Phone</div></td>
+                            <td>@l.Frequency</td>
+                            <td class="small">@(next?.DueDate.ToString("yyyy-MM-dd") ?? "-")</td>
+                            <td class="num-col fw-semibold">৳ @dueAmt.ToString("N2")</td>
+                            <td><span class="status-badge @(isOver ? "badge-rejected" : "badge-pending")">&bull; @(isOver ? "Overdue" : "Due")</span></td>
+                            <td class="text-end"><a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-navy btn-sm">Collect</a></td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="text-center text-muted py-4">No active loans found.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

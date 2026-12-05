@@ -22,7 +22,9 @@ public class CollectionsMvcController : Controller
 
     public async Task<IActionResult> Index()
     {
-        ViewData["Title"] = "Collection Management";
+        ViewData["Title"] = "Daily Installment Collection";
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
         ViewBag.ActiveLoans = await _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.ScheduleItems)
@@ -30,27 +32,107 @@ public class CollectionsMvcController : Controller
             .OrderBy(l => l.LoanCode)
             .ToListAsync();
 
-        var receipts = await _db.LoanCollections.AsNoTracking()
+        var allPosted = await _db.LoanCollections.AsNoTracking()
             .Include(c => c.Loan)
             .Include(c => c.Member)
+            .Where(c => c.Status == CollectionStatus.Posted)
             .OrderByDescending(c => c.CreatedAtUtc)
-            .Take(50)
             .ToListAsync();
 
-        ViewBag.RecoveryCases = await _db.RecoveryCases.AsNoTracking()
-            .Include(r => r.Loan)
-            .Include(r => r.Member)
-            .OrderByDescending(r => r.CreatedAtUtc)
-            .Take(20)
-            .ToListAsync();
+        var todayCols = allPosted.Where(c => c.CollectionDate == today).ToList();
+        ViewBag.TodayTotal = todayCols.Sum(c => c.TotalPaid);
+        ViewBag.TodayPrincipal = todayCols.Sum(c => c.PrincipalPaid);
+        ViewBag.TodayInterest = todayCols.Sum(c => c.InterestPaid);
+        ViewBag.TodayCount = todayCols.Count;
+        ViewBag.TodayStr = today.ToString("yyyy-MM-dd");
 
-        return View("~/Views/Collections/Index.cshtml", receipts);
+        ViewBag.CollectorReport = allPosted
+            .GroupBy(c => c.CollectorName)
+            .Select(g => new CollectorSummaryRow(
+                g.Key, g.Count(), g.Sum(x => x.PrincipalPaid), g.Sum(x => x.InterestPaid), g.Sum(x => x.TotalPaid)))
+            .OrderByDescending(x => x.TotalCollected)
+            .ToList();
+
+        return View("~/Views/Collections/Index.cshtml", todayCols);
+    }
+
+    public async Task<IActionResult> Weekly()
+    {
+        ViewData["Title"] = "Weekly Collection";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active && l.Frequency == InstallmentFrequency.Weekly)
+            .OrderBy(l => l.LoanCode).ToListAsync();
+        ViewBag.ModeLabel = "Weekly Field Collection Sheet";
+        return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
+    }
+
+    public async Task<IActionResult> Monthly()
+    {
+        ViewData["Title"] = "Monthly Collection";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active && l.Frequency == InstallmentFrequency.Monthly)
+            .OrderBy(l => l.LoanCode).ToListAsync();
+        ViewBag.ModeLabel = "Monthly Loan Portfolio Collection Summary";
+        return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
+    }
+
+    public async Task<IActionResult> Due()
+    {
+        ViewData["Title"] = "Due Collection";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member).Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active)
+            .OrderBy(l => l.LoanCode).ToListAsync();
+        ViewBag.ModeLabel = "Upcoming Due Installments (Next 30 Days)";
+        return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
+    }
+
+    public async Task<IActionResult> Advance()
+    {
+        ViewData["Title"] = "Advance Collection";
+        var cols = await _db.LoanCollections.AsNoTracking()
+            .Include(c => c.Loan).Include(c => c.Member)
+            .Where(c => c.PaymentType == CollectionPaymentType.Advance)
+            .OrderByDescending(c => c.CreatedAtUtc).ToListAsync();
+        return View("~/Views/Collections/Receipts.cshtml", cols);
+    }
+
+    public async Task<IActionResult> OverduePar()
+    {
+        ViewData["Title"] = "Overdue, DPD & PAR";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member).Include(l => l.Branch).Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active)
+            .OrderBy(l => l.LoanCode).ToListAsync();
+        return View("~/Views/Collections/OverduePar.cshtml", loans);
+    }
+
+    public async Task<IActionResult> Recovery()
+    {
+        ViewData["Title"] = "Recovery Management";
+        ViewBag.ActiveLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member).Where(l => l.Status == LoanStatus.Active).OrderBy(l => l.LoanCode).ToListAsync();
+        var cases = await _db.RecoveryCases.AsNoTracking()
+            .Include(r => r.Loan).Include(r => r.Member)
+            .OrderByDescending(r => r.CreatedAtUtc).ToListAsync();
+        return View("~/Views/Collections/Recovery.cshtml", cases);
+    }
+
+    public async Task<IActionResult> Receipts()
+    {
+        ViewData["Title"] = "Collection Receipt";
+        var receipts = await _db.LoanCollections.AsNoTracking()
+            .Include(c => c.Loan).Include(c => c.Member)
+            .OrderByDescending(c => c.CreatedAtUtc).Take(100).ToListAsync();
+        return View("~/Views/Collections/Receipts.cshtml", receipts);
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
-    public async Task<IActionResult> Collect(Guid loanId, decimal amount, decimal penalty, string paymentMethod, bool isAdvance, string? remarks)
+    public async Task<IActionResult> Collect(Guid loanId, decimal amount, decimal penalty, string paymentMethod, bool isAdvance, DateOnly? collectionDate, string? remarks)
     {
         var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == loanId && l.Status == LoanStatus.Active);
         if (loan is null || amount <= 0)
@@ -59,7 +141,7 @@ public class CollectionsMvcController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var payDate = collectionDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
         decimal rem = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
         decimal pen = Math.Round(Math.Max(0m, penalty), 2, MidpointRounding.AwayFromZero);
         decimal pAlloc = 0m, iAlloc = 0m;
@@ -74,9 +156,9 @@ public class CollectionsMvcController : Controller
             row.PrincipalPaid += pPay; rem -= pPay; pAlloc += pPay;
 
             row.TotalPaid = row.PrincipalPaid + row.InterestPaid;
-            row.PaidDate = today;
+            row.PaidDate = payDate;
             row.Status = (row.PrincipalPaid >= row.PrincipalDue && row.InterestPaid >= row.InterestDue)
-                ? (isAdvance && row.DueDate > today ? ScheduleItemStatus.Advance : ScheduleItemStatus.Paid)
+                ? (isAdvance && row.DueDate > payDate ? ScheduleItemStatus.Advance : ScheduleItemStatus.Paid)
                 : ScheduleItemStatus.Partial;
         }
 
@@ -89,7 +171,7 @@ public class CollectionsMvcController : Controller
         }
 
         var allPaid = loan.ScheduleItems.All(s => s.Status == ScheduleItemStatus.Paid || s.Status == ScheduleItemStatus.Advance);
-        if (allPaid) { loan.Status = LoanStatus.Closed; loan.ClosedDate = today; }
+        if (allPaid) { loan.Status = LoanStatus.Closed; loan.ClosedDate = payDate; }
 
         _db.LoanCollections.Add(new LoanCollection
         {
@@ -98,7 +180,7 @@ public class CollectionsMvcController : Controller
             LoanId = loan.Id,
             MemberId = loan.MemberId,
             ReceiptNo = receiptNo,
-            CollectionDate = today,
+            CollectionDate = payDate,
             PrincipalPaid = pAlloc,
             InterestPaid = iAlloc,
             PenaltyPaid = pen,
@@ -131,7 +213,7 @@ public class CollectionsMvcController : Controller
             await _db.SaveChangesAsync();
             TempData["Success"] = $"Receipt {c.ReceiptNo} verified by cashier.";
         }
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Receipts));
     }
 
     [HttpPost]
@@ -142,11 +224,11 @@ public class CollectionsMvcController : Controller
         if (string.IsNullOrWhiteSpace(reason))
         {
             TempData["Error"] = "Reversal reason is required.";
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(nameof(Receipts));
         }
 
         var c = await _db.LoanCollections.FirstOrDefaultAsync(x => x.Id == id);
-        if (c is null || c.Status == CollectionStatus.Reversed) return RedirectToAction(nameof(Index));
+        if (c is null || c.Status == CollectionStatus.Reversed) return RedirectToAction(nameof(Receipts));
 
         var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == c.LoanId);
         if (loan is not null)
@@ -170,7 +252,7 @@ public class CollectionsMvcController : Controller
         await _db.SaveChangesAsync();
 
         TempData["Success"] = $"Receipt {c.ReceiptNo} reversed (audit-safe).";
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Receipts));
     }
 
     [HttpPost]
@@ -182,7 +264,7 @@ public class CollectionsMvcController : Controller
         if (loan is null || string.IsNullOrWhiteSpace(notes))
         {
             TempData["Error"] = "Select loan and enter follow-up notes.";
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(nameof(Recovery));
         }
 
         var seq = await _db.RecoveryCases.CountAsync() + 1;
@@ -203,6 +285,8 @@ public class CollectionsMvcController : Controller
         await _db.SaveChangesAsync();
 
         TempData["Success"] = "Recovery follow-up logged.";
-        return RedirectToAction(nameof(Index));
+        return RedirectToAction(nameof(Recovery));
     }
 }
+
+public record CollectorSummaryRow(string CollectorName, int Receipts, decimal Principal, decimal Interest, decimal TotalCollected);

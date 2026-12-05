@@ -1,0 +1,58 @@
+@model List<LoanCollection>
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-receipt text-primary me-2"></i>@ViewData["Title"]</h1>
+        <div class="page-subtitle">Dual-copy collection receipts, Cashier verification &amp; audit-safe Reversal</div>
+    </div>
+    <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-navy btn-sm">+ Daily Collection</a>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Collection Receipts (@Model.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr><th>RECEIPT NO</th><th>DATE</th><th>LOAN &amp; MEMBER</th><th class="num-col">PRINCIPAL</th><th class="num-col">INTEREST</th><th class="num-col">TOTAL PAID</th><th>STATUS</th><th class="text-end">ACTIONS</th></tr>
+            </thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var c in Model)
+                    {
+                        <tr>
+                            <td><code>@c.ReceiptNo</code></td>
+                            <td class="small">@c.CollectionDate.ToString("yyyy-MM-dd")</td>
+                            <td><code>@c.Loan?.LoanCode</code> &bull; @c.Member?.FullName</td>
+                            <td class="num-col">৳ @c.PrincipalPaid.ToString("N2")</td>
+                            <td class="num-col">৳ @c.InterestPaid.ToString("N2")</td>
+                            <td class="num-col fw-semibold text-success">৳ @c.TotalPaid.ToString("N2")</td>
+                            <td><span class="status-badge @(c.Status == CollectionStatus.Posted ? "badge-active" : "badge-rejected")">&bull; @c.Status</span></td>
+                            <td class="text-end d-flex justify-content-end gap-1">
+                                @if (!c.CashierVerified && c.Status == CollectionStatus.Posted)
+                                {
+                                    <form asp-controller="CollectionsMvc" asp-action="VerifyCash" asp-route-id="@c.Id" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-outline-success btn-sm">Verify Cash</button>
+                                    </form>
+                                }
+                                @if (c.Status == CollectionStatus.Posted)
+                                {
+                                    <form asp-controller="CollectionsMvc" asp-action="Reverse" asp-route-id="@c.Id" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="reason" value="Audit-safe correction reversal" />
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">Reverse</button>
+                                    </form>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="8" class="text-center text-muted py-4">No collection receipts recorded yet.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
