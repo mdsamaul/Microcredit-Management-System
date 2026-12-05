@@ -1,0 +1,97 @@
+@model List<Loan>
+@{
+    var paidByLoan = ViewBag.PaidByLoan as Dictionary<Guid, decimal> ?? new();
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-calendar-days text-primary me-2"></i>Monthly Collection</h1>
+        <div class="page-subtitle">Monthly installment portfolio &amp; consolidated principal/interest/penalty recovery report</div>
+    </div>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+        <i class="fa-solid fa-print me-1"></i>Print Monthly Report
+    </button>
+</div>
+
+<!-- 4 Equal KPI Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div><div class="kpi-label">MONTHLY LOANS</div><div class="kpi-value">@Model.Count</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-calendar-days"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-green h-100">
+            <div><div class="kpi-label">PRINCIPAL COLLECTED</div><div class="kpi-value">৳ @(((decimal)ViewBag.PrincipalCollected).ToString("N2"))</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-money-bill-wave"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div><div class="kpi-label">INTEREST COLLECTED</div><div class="kpi-value">৳ @(((decimal)ViewBag.InterestCollected).ToString("N2"))</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-percent"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-amber h-100">
+            <div><div class="kpi-label">PENALTY COLLECTED</div><div class="kpi-value">৳ @(((decimal)ViewBag.PenaltyCollected).ToString("N2"))</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-gavel"></i></div>
+        </div>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Monthly Loan Portfolio Collection Summary</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>LOAN ID</th>
+                    <th>MEMBER</th>
+                    <th>PRODUCT</th>
+                    <th class="num-col">DISBURSED</th>
+                    <th class="num-col">TOTAL PAID</th>
+                    <th class="num-col">OUTSTANDING</th>
+                    <th>NEXT DUE</th>
+                    <th class="text-end">ACTION</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var l in Model)
+                    {
+                        var paid = paidByLoan.GetValueOrDefault(l.Id, 0m);
+                        var outAmt = l.Status == LoanStatus.Active ? l.ScheduleItems.Sum(s => s.TotalDue - s.TotalPaid) : 0m;
+                        var next = l.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).OrderBy(s => s.InstallmentNo).FirstOrDefault();
+                        var disbAmt = l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount;
+                        <tr>
+                            <td><code>@l.LoanCode</code></td>
+                            <td class="fw-semibold">@l.Member?.FullName</td>
+                            <td class="small">@l.LoanProduct?.NameEn</td>
+                            <td class="num-col">৳ @disbAmt.ToString("N2")</td>
+                            <td class="num-col text-success fw-semibold">৳ @paid.ToString("N2")</td>
+                            <td class="num-col fw-semibold">৳ @outAmt.ToString("N2")</td>
+                            <td class="small">@(l.Status == LoanStatus.Active ? (next?.DueDate.ToString("yyyy-MM-dd") ?? "Settled") : l.Status.ToString())</td>
+                            <td class="text-end">
+                                @if (l.Status == LoanStatus.Active)
+                                {
+                                    <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-outline-navy btn-sm">Collect</a>
+                                }
+                                else
+                                {
+                                    <span class="status-badge @(l.Status == LoanStatus.Approved ? "badge-active" : "badge-pending")">&bull; @l.Status</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="8" class="text-center text-muted py-4">No monthly loans found.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
