@@ -168,19 +168,36 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> VerifyKyc(Guid id)
+    public async Task<IActionResult> VerifyKyc(Guid id, KycVerificationStatus decision = KycVerificationStatus.Verified, string? remarks = null)
     {
         var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == id);
         if (member is null) return NotFound();
 
-        member.VerificationStatus = KycVerificationStatus.Verified;
-        member.Status = MemberStatus.Active;
-        member.NidVerified = true;
-        member.VerificationRemarks = $"Verified by {_tenant.UserName}";
-        await _db.SaveChangesAsync();
+        member.VerificationStatus = decision;
+        if (decision == KycVerificationStatus.Verified)
+        {
+            member.Status = MemberStatus.Active;
+            member.NidVerified = true;
+        }
+        member.VerificationRemarks = string.IsNullOrWhiteSpace(remarks)
+            ? $"{decision} by {_tenant.UserName}"
+            : remarks.Trim();
 
-        TempData["Success"] = $"Member {member.MemberCode} KYC Verified & Activated.";
-        return RedirectToAction(nameof(Index));
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = member.BranchId,
+            Module = "Member Management",
+            Action = $"KYC {decision}",
+            RefId = member.MemberCode,
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+            Details = member.VerificationRemarks
+        });
+
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Member {member.MemberCode} KYC {decision}.";
+        return RedirectToAction(nameof(Verification));
     }
 
     public async Task<IActionResult> Details(Guid id)
@@ -365,8 +382,13 @@ public class MembersMvcController : Controller
 
     public async Task<IActionResult> Verification()
     {
-        ViewData["Title"] = "Member Verification (KYC)";
-        var members = await _db.Members.AsNoTracking().Include(m => m.Branch).OrderBy(m => m.VerificationStatus).ThenByDescending(m => m.CreatedAtUtc).ToListAsync();
+        ViewData["Title"] = "Member Verification";
+        var members = await _db.Members.AsNoTracking()
+            .Include(m => m.Branch)
+            .Include(m => m.Nominee)
+            .OrderBy(m => m.VerificationStatus)
+            .ThenByDescending(m => m.CreatedAtUtc)
+            .ToListAsync();
         return View("~/Views/Members/Verification.cshtml", members);
     }
 
