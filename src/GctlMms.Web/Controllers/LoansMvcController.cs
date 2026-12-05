@@ -21,22 +21,48 @@ public class LoansMvcController : Controller
         _tenant = tenant;
     }
 
-    public async Task<IActionResult> Index()
+    public async Task<IActionResult> Index(LoanStatus? status = null)
     {
-        ViewData["Title"] = "Loan Management";
+        ViewData["Title"] = status switch
+        {
+            LoanStatus.Pending => "Loan Verification",
+            LoanStatus.Verified => "Loan Approval",
+            LoanStatus.Approved => "Loan Disbursement",
+            LoanStatus.Active => "Loan Settlement & Closure",
+            _ => "Loan Management"
+        };
+        ViewBag.FilterStatus = status;
         ViewBag.Members = await _db.Members.AsNoTracking()
             .Where(m => m.Status == MemberStatus.Active && m.VerificationStatus == KycVerificationStatus.Verified)
             .OrderBy(m => m.MemberCode)
             .ToListAsync();
         ViewBag.Products = await _db.LoanProducts.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Code).ToListAsync();
 
-        var loans = await _db.Loans.AsNoTracking()
+        var q = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.LoanProduct)
-            .OrderByDescending(l => l.CreatedAtUtc)
-            .ToListAsync();
+            .AsQueryable();
 
+        if (status.HasValue) q = q.Where(l => l.Status == status.Value);
+
+        var loans = await q.OrderByDescending(l => l.CreatedAtUtc).ToListAsync();
         return View("~/Views/Loans/Index.cshtml", loans);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Application()
+    {
+        ViewData["Title"] = "Loan Application";
+        ViewBag.Members = await _db.Members.AsNoTracking()
+            .Include(m => m.Branch)
+            .Where(m => m.Status == MemberStatus.Active && m.VerificationStatus == KycVerificationStatus.Verified)
+            .OrderBy(m => m.MemberCode)
+            .ToListAsync();
+        ViewBag.Products = await _db.LoanProducts.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Code).ToListAsync();
+
+        var nextNum = await _db.Loans.CountAsync() + 1;
+        ViewBag.NextLoanCode = $"LN-{DateTime.UtcNow.Year}-{nextNum:D4}";
+        return View("~/Views/Loans/Application.cshtml");
     }
 
     public async Task<IActionResult> Schedule(Guid id)
