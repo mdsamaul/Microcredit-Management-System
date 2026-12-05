@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GctlMms.Application/GctlMms.Application.csproj" />
+    <Project Path="src/GctlMms.Domain/GctlMms.Domain.csproj" />
+    <Project Path="src/GctlMms.Infrastructure/GctlMms.Infrastructure.csproj" />
+    <Project Path="src/GctlMms.Web/GctlMms.Web.csproj" />
+  </Folder>
+</Solution>

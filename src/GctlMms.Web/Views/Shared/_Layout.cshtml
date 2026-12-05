@@ -1,0 +1,228 @@
+@using System.Security.Claims
+@{
+    var userName = User.FindFirstValue("full_name") ?? User.Identity?.Name ?? "User";
+    var userRole = User.FindFirstValue(ClaimTypes.Role) ?? "Staff";
+    var initials = string.Concat(userName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
+    if (string.IsNullOrEmpty(initials)) initials = "GM";
+    var ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+    var isMember = userRole == AppRoles.Member;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] — GCTL MMS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="~/style.css" asp-append-version="true" />
+</head>
+<body>
+    <div id="app-shell" class="app-shell">
+        <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+        <aside id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-brand" id="sidebar-brand-card" title="GCTL Microcredit Management System">
+                    <div class="sidebar-brand-icon">GM</div>
+                    <div class="sidebar-brand-text">
+                        <div class="sidebar-brand-title">GCTL MMS</div>
+                        <div class="sidebar-brand-sub">BDT (৳) &bull; DD-MM-YYYY</div>
+                    </div>
+                </div>
+                <button id="sidebar-close-btn" class="btn btn-link text-white d-lg-none p-1 ms-auto" aria-label="Close menu">
+                    <i class="fa-solid fa-xmark fs-5"></i>
+                </button>
+            </div>
+
+            <div class="sidebar-role-badge">
+                <span class="role-dot"></span>
+                <span class="fw-semibold text-truncate">@userName</span>
+                <span class="badge bg-info text-dark ms-auto">@userRole</span>
+            </div>
+
+            <nav class="sidebar-nav" aria-label="Main Navigation">
+                <div class="nav-section-label">Overview</div>
+                @if (isMember)
+                {
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "MemberPortalMvc" ? "active" : "")" asp-controller="MemberPortalMvc" asp-action="Index">
+                        <i class="fa-solid fa-id-badge"></i><span>My Member Portal</span>
+                    </a>
+                }
+                else
+                {
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "Dashboard" ? "active" : "")" asp-controller="Dashboard" asp-action="Index">
+                        <i class="fa-solid fa-gauge-high"></i><span>Dashboard</span>
+                    </a>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "BranchesMvc" ? "active" : "")" asp-controller="BranchesMvc" asp-action="Index">
+                        <i class="fa-solid fa-code-branch"></i><span>Branch Management</span>
+                    </a>
+
+                    <div class="nav-section-label">Core Modules</div>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "MembersMvc" ? "active" : "")" asp-controller="MembersMvc" asp-action="Index">
+                        <i class="fa-solid fa-users"></i><span>Member Management</span>
+                    </a>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "LoansMvc" ? "active" : "")" asp-controller="LoansMvc" asp-action="Index">
+                        <i class="fa-solid fa-hand-holding-dollar"></i><span>Loan Management</span>
+                    </a>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "CollectionsMvc" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">
+                        <i class="fa-solid fa-coins"></i><span>Collection Management</span>
+                    </a>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "SavingsMvc" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index">
+                        <i class="fa-solid fa-piggy-bank"></i><span>Savings Management</span>
+                    </a>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "AccountingMvc" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index">
+                        <i class="fa-solid fa-scale-balanced"></i><span>Accounting &amp; Finance</span>
+                    </a>
+
+                    <div class="nav-section-label">Reports &amp; Admin</div>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Reports" ? "active" : "")" asp-controller="AdminMvc" asp-action="Reports">
+                        <i class="fa-solid fa-chart-pie"></i><span>MIS Reports &amp; PAR</span>
+                    </a>
+                    @if (userRole == AppRoles.Admin)
+                    {
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Users" ? "active" : "")" asp-controller="AdminMvc" asp-action="Users">
+                            <i class="fa-solid fa-user-shield"></i><span>User Management</span>
+                        </a>
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && ViewContext.RouteData.Values["action"]?.ToString() == "Settings" ? "active" : "")" asp-controller="AdminMvc" asp-action="Settings">
+                            <i class="fa-solid fa-sliders"></i><span>Organization Settings</span>
+                        </a>
+                    }
+
+                    <div class="nav-section-label">Developer</div>
+                    <a class="nav-item-btn text-decoration-none" href="/scalar/v1" target="_blank">
+                        <i class="fa-solid fa-code"></i><span>API Docs (Scalar)</span>
+                    </a>
+                }
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="sidebar-theme-switch mb-2" role="group" aria-label="Theme Switch">
+                    <button type="button" class="sidebar-theme-btn" data-theme="dark">
+                        <i class="fa-solid fa-moon"></i><span>Dark</span>
+                    </button>
+                    <button type="button" class="sidebar-theme-btn active" data-theme="light">
+                        <i class="fa-solid fa-sun"></i><span>Light</span>
+                    </button>
+                </div>
+                <div class="small text-white-50 d-flex justify-content-between align-items-center sidebar-footer-meta">
+                    <span>FY 2026-27</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">ASP.NET 10</span>
+                </div>
+            </div>
+        </aside>
+
+        <div class="main-wrapper">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="sidebar-toggle-btn" class="btn btn-icon" title="Toggle Sidebar">
+                        <i class="fa-solid fa-bars"></i>
+                    </button>
+                    <div class="topbar-org d-none d-md-block">
+                        <div class="topbar-org-name">GCTL Microcredit Management System</div>
+                        <div class="topbar-breadcrumb">@ViewData["Title"]</div>
+                    </div>
+                </div>
+
+                <div class="topbar-right">
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Language Selector">
+                        <button type="button" class="btn btn-outline-navy lang-btn active" data-lang="en">EN</button>
+                        <button type="button" class="btn btn-outline-navy lang-btn" data-lang="bn">বাং</button>
+                    </div>
+
+                    <div class="dropdown">
+                        <button class="btn user-menu-btn d-flex align-items-center gap-2" data-bs-toggle="dropdown">
+                            <div class="user-avatar">@initials</div>
+                            <div class="text-start d-none d-sm-block lh-sm">
+                                <div class="small fw-semibold">@userName</div>
+                                <div class="xsmall text-muted">@userRole</div>
+                            </div>
+                            <i class="fa-solid fa-chevron-down xsmall text-muted"></i>
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end shadow-lg">
+                            <li>
+                                <form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
+                                    @Html.AntiForgeryToken()
+                                    <button type="submit" class="dropdown-item text-danger">
+                                        <i class="fa-solid fa-right-from-bracket me-2"></i>Logout
+                                    </button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </header>
+
+            <main id="main-content" class="main-content">
+                @if (TempData["Success"] is string okMsg)
+                {
+                    <div class="alert alert-success alert-dismissible fade show small" role="alert">
+                        <i class="fa-solid fa-circle-check me-2"></i>@okMsg
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                }
+                @if (TempData["Error"] is string errMsg)
+                {
+                    <div class="alert alert-danger alert-dismissible fade show small" role="alert">
+                        <i class="fa-solid fa-triangle-exclamation me-2"></i>@errMsg
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                }
+                @RenderBody()
+            </main>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+    <script src="~/i18n-bn.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            const THEME_KEY = 'gctl_app_theme';
+            function applyTheme(mode) {
+                const m = mode === 'dark' ? 'dark' : 'light';
+                document.documentElement.setAttribute('data-theme', m);
+                const sb = document.getElementById('sidebar');
+                if (sb) sb.classList.toggle('sidebar-light', m === 'light');
+                document.querySelectorAll('.sidebar-theme-btn').forEach(b => b.classList.toggle('active', b.dataset.theme === m));
+                try { localStorage.setItem(THEME_KEY, m); } catch (e) {}
+            }
+            applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+            document.querySelectorAll('.sidebar-theme-btn').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.theme)));
+
+            const LANG_KEY = 'gctl_mms_lang';
+            function setLang(lang) {
+                const l = lang === 'bn' ? 'bn' : 'en';
+                document.documentElement.lang = l;
+                document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === l));
+                try { localStorage.setItem(LANG_KEY, l); } catch (e) {}
+                if (window.GCTL_I18N) window.GCTL_I18N.apply(l);
+            }
+            setLang(localStorage.getItem(LANG_KEY) || 'en');
+            document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+
+            document.getElementById('sidebar-toggle-btn')?.addEventListener('click', () => {
+                const sb = document.getElementById('sidebar');
+                const mw = document.querySelector('.main-wrapper');
+                if (window.innerWidth < 992) {
+                    sb.classList.toggle('mobile-open');
+                    document.getElementById('sidebar-backdrop').classList.toggle('show');
+                } else {
+                    sb.classList.toggle('collapsed');
+                    mw.classList.toggle('expanded');
+                }
+            });
+            const closeMob = () => {
+                document.getElementById('sidebar')?.classList.remove('mobile-open');
+                document.getElementById('sidebar-backdrop')?.classList.remove('show');
+            };
+            document.getElementById('sidebar-close-btn')?.addEventListener('click', closeMob);
+            document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMob);
+        })();
+    </script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

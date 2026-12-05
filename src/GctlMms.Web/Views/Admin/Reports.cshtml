@@ -1,0 +1,60 @@
+@model List<GctlMms.Web.Controllers.BranchMisRow>
+@{
+    var audits = ViewBag.AuditLogs as List<AuditLog> ?? new();
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-chart-pie text-primary me-2"></i>Branch Performance &amp; MIS Reports</h1>
+        <div class="page-subtitle">Consolidated Portfolio at Risk (PAR), Savings Liability &amp; System Audit Trail</div>
+    </div>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Report</button>
+</div>
+
+<div class="mms-card mb-4">
+    <div class="mms-card-header"><h6>Head Office &amp; Branch-wise Portfolio Performance</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead>
+                <tr><th>Code</th><th>Branch Name</th><th class="num-col">Members</th><th class="num-col">Active Loans</th><th class="num-col">Outstanding (৳)</th><th class="num-col">Savings (৳)</th><th class="num-col">Collected (৳)</th><th class="num-col">PAR &gt; 1d %</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var r in Model)
+                {
+                    <tr>
+                        <td><code>@r.BranchCode</code></td>
+                        <td class="fw-semibold">@r.BranchName</td>
+                        <td class="num-col">@r.Members</td>
+                        <td class="num-col">@r.ActiveLoans</td>
+                        <td class="num-col fw-semibold">৳ @r.OutstandingPrincipal.ToString("N2")</td>
+                        <td class="num-col text-success">৳ @r.SavingsLiability.ToString("N2")</td>
+                        <td class="num-col text-primary">৳ @r.TotalCollected.ToString("N2")</td>
+                        <td class="num-col"><span class="badge @(r.Par1Percent > 5 ? "bg-danger-subtle text-danger" : "bg-success-subtle text-success")">@r.Par1Percent%</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>System Audit Log (Latest 30)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead><tr><th>Timestamp (UTC)</th><th>Module</th><th>Action</th><th>Ref ID</th><th>Actor</th><th>Details</th></tr></thead>
+            <tbody>
+                @foreach (var a in audits)
+                {
+                    <tr>
+                        <td class="xsmall text-muted">@a.TimestampUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td class="small">@a.Module</td>
+                        <td class="small fw-semibold">@a.Action</td>
+                        <td><code>@a.RefId</code></td>
+                        <td class="small">@a.ActorName (@a.ActorRole)</td>
+                        <td class="small">@a.Details</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

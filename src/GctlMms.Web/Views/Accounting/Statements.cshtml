@@ -1,0 +1,111 @@
+@model List<ChartOfAccount>
+@{
+    var sums = ViewBag.AccountSums as dynamic;
+    var cashLines = ViewBag.CashLines as List<VoucherLine> ?? new();
+    decimal tbDrTot = 0m, tbCrTot = 0m;
+    decimal totAssets = 0m, totLiab = 0m, totEq = 0m, totInc = 0m, totExp = 0m;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-file-invoice-dollar text-primary me-2"></i>Financial Statements &amp; Cash Book</h1>
+        <div class="page-subtitle">Trial Balance, Balance Sheet &amp; Cash Book Ledger (COA 1010)</div>
+    </div>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Statements</button>
+        <a asp-controller="AccountingMvc" asp-action="Index" class="btn btn-outline-secondary btn-sm">Back to Accounting</a>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-7">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Trial Balance</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Code</th><th>Account</th><th>Category</th><th class="num-col">Debit (৳)</th><th class="num-col">Credit (৳)</th></tr></thead>
+                    <tbody>
+                        @foreach (var a in Model)
+                        {
+                            decimal dr = 0m, cr = 0m;
+                            if (sums != null && sums.ContainsKey(a.Id)) { dr = sums[a.Id].Dr; cr = sums[a.Id].Cr; }
+                            var diff = dr - cr;
+                            var tbDr = diff > 0 ? diff : 0m;
+                            var tbCr = diff < 0 ? Math.Abs(diff) : 0m;
+                            tbDrTot += tbDr; tbCrTot += tbCr;
+
+                            switch (a.Category)
+                            {
+                                case AccountCategory.Asset: totAssets += (dr - cr); break;
+                                case AccountCategory.Liability: totLiab += (cr - dr); break;
+                                case AccountCategory.Equity: totEq += (cr - dr); break;
+                                case AccountCategory.Income: totInc += (cr - dr); break;
+                                case AccountCategory.Expense: totExp += (dr - cr); break;
+                            }
+
+                            <tr>
+                                <td><code>@a.AccountCode</code></td>
+                                <td class="small fw-semibold">@a.NameEn</td>
+                                <td class="xsmall">@a.Category</td>
+                                <td class="num-col">@(tbDr > 0 ? $"৳ {tbDr:N2}" : "-")</td>
+                                <td class="num-col">@(tbCr > 0 ? $"৳ {tbCr:N2}" : "-")</td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="3">TOTAL TRIAL BALANCE</td>
+                            <td class="num-col">৳ @tbDrTot.ToString("N2")</td>
+                            <td class="num-col">৳ @tbCrTot.ToString("N2")</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        @{
+            var netSurplus = totInc - totExp;
+            var liabEq = totLiab + totEq + netSurplus;
+        }
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Balance Sheet Summary</h6></div>
+            <div class="mms-card-body">
+                <table class="table table-sm mb-0">
+                    <tr class="table-light"><th colspan="2">ASSETS</th></tr>
+                    <tr><td>Total Assets</td><td class="text-end fw-bold">৳ @totAssets.ToString("N2")</td></tr>
+                    <tr class="table-light"><th colspan="2">LIABILITIES &amp; EQUITY</th></tr>
+                    <tr><td>Liabilities (Includes Member Savings)</td><td class="text-end">৳ @totLiab.ToString("N2")</td></tr>
+                    <tr><td>Institutional Equity &amp; Reserves</td><td class="text-end">৳ @totEq.ToString("N2")</td></tr>
+                    <tr><td>Current Period Net Surplus / (Deficit)</td><td class="text-end">৳ @netSurplus.ToString("N2")</td></tr>
+                    <tr class="table-light fw-bold"><td>TOTAL LIABILITIES &amp; EQUITY</td><td class="text-end text-navy">৳ @liabEq.ToString("N2")</td></tr>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Cash Book Ledger (1010 — Cash in Hand)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead><tr><th>Voucher No</th><th>Date</th><th>Narration / Memo</th><th class="num-col">Cash Received (Dr)</th><th class="num-col">Cash Paid (Cr)</th><th class="num-col">Running Balance</th></tr></thead>
+            <tbody>
+                @{ decimal runBal = 0m; }
+                @foreach (var l in cashLines)
+                {
+                    runBal += (l.Debit - l.Credit);
+                    <tr>
+                        <td><code>@l.Voucher?.VoucherNo</code></td>
+                        <td class="small">@l.Voucher?.PostingDate.ToString("yyyy-MM-dd")</td>
+                        <td class="small">@(l.Memo ?? l.Voucher?.Narration)</td>
+                        <td class="num-col text-success">@(l.Debit > 0 ? $"৳ {l.Debit:N2}" : "-")</td>
+                        <td class="num-col text-danger">@(l.Credit > 0 ? $"৳ {l.Credit:N2}" : "-")</td>
+                        <td class="num-col fw-semibold">৳ @runBal.ToString("N2")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

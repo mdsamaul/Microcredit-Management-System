@@ -1,0 +1,61 @@
+@model Member
+@{
+    var loans = ViewBag.Loans as List<Loan> ?? new();
+}
+
+<div class="dashboard-hero mb-4">
+    <div class="position-relative" style="z-index:1;">
+        <div class="hero-badge"><i class="fa-solid fa-id-badge"></i> Member Self-Service Portal &bull; @Model.MemberCode &bull; @Model.Branch?.NameEn</div>
+        <h1>@Model.FullName @if (!string.IsNullOrEmpty(Model.FullNameBn)) { <span class="fs-5 opacity-75">(@Model.FullNameBn)</span> }</h1>
+        <div class="hero-sub">View your personal KYC profile, active loans &amp; installment schedules</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>My Loans (@loans.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead>
+                        <tr><th>Loan ID</th><th>Product</th><th class="num-col">Approved Amount</th><th class="num-col">Installments</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                        @if (loans.Any())
+                        {
+                            foreach (var l in loans)
+                            {
+                                <tr>
+                                    <td><code>@l.LoanCode</code></td>
+                                    <td>@l.LoanProduct?.NameEn</td>
+                                    <td class="num-col fw-semibold">৳ @((l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount).ToString("N2"))</td>
+                                    <td class="num-col">@l.ScheduleItems.Count</td>
+                                    <td><span class="badge bg-primary-subtle text-primary">@l.Status</span></td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="5" class="text-center text-muted py-3">No loan records for this member.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>My Profile Details</h6></div>
+            <div class="mms-card-body small">
+                <div class="mb-2"><span class="text-muted">Member ID:</span> <code>@Model.MemberCode</code></div>
+                <div class="mb-2"><span class="text-muted">Branch:</span> <strong>@Model.Branch?.NameEn</strong></div>
+                <div class="mb-2"><span class="text-muted">Phone:</span> @Model.Phone</div>
+                <div class="mb-2"><span class="text-muted">NID:</span> @Model.NidNumber</div>
+                <div class="mb-2"><span class="text-muted">Address:</span> @Model.PresentAddress</div>
+                <hr />
+                <div class="fw-semibold text-navy mb-1">Nominee Information</div>
+                <div>@Model.Nominee?.FullName (@Model.Nominee?.Relation) &bull; @Model.Nominee?.Phone</div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,247 @@
+using GctlMms.Application.Common.Interfaces;
+using GctlMms.Domain.Entities;
+using GctlMms.Domain.Enums;
+using GctlMms.Domain.Services;
+using GctlMms.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace GctlMms.Web.Controllers;
+
+[Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+public class LoansMvcController : Controller
+{
+    private readonly AppDbContext _db;
+    private readonly ITenantContext _tenant;
+
+    public LoansMvcController(AppDbContext db, ITenantContext tenant)
+    {
+        _db = db;
+        _tenant = tenant;
+    }
+
+    public async Task<IActionResult> Index()
+    {
+        ViewData["Title"] = "Loan Management";
+        ViewBag.Members = await _db.Members.AsNoTracking()
+            .Where(m => m.Status == MemberStatus.Active && m.VerificationStatus == KycVerificationStatus.Verified)
+            .OrderBy(m => m.MemberCode)
+            .ToListAsync();
+        ViewBag.Products = await _db.LoanProducts.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Code).ToListAsync();
+
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.LoanProduct)
+            .OrderByDescending(l => l.CreatedAtUtc)
+            .ToListAsync();
+
+        return View("~/Views/Loans/Index.cshtml", loans);
+    }
+
+    public async Task<IActionResult> Schedule(Guid id)
+    {
+        var loan = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.LoanProduct)
+            .Include(l => l.ScheduleItems)
+            .FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        ViewData["Title"] = $"Repayment Schedule — {loan.LoanCode}";
+        return View("~/Views/Loans/Schedule.cshtml", loan);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> Apply(Guid memberId, Guid loanProductId, string purpose, decimal requestedAmount, decimal annualInterestRate, InterestMethod interestMethod, RepaymentMethod repaymentMethod, InstallmentFrequency frequency, int installmentCount, DateOnly firstInstallmentDate)
+    {
+        var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == memberId && m.Status == MemberStatus.Active);
+        var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == loanProductId && p.IsActive);
+        if (member is null || product is null)
+        {
+            TempData["Error"] = "Select a valid active member and loan product.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var count = await _db.Loans.CountAsync() + 1;
+        var loanCode = $"LN-{DateTime.UtcNow.Year}-{count:D4}";
+        while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode))
+        {
+            count++;
+            loanCode = $"LN-{DateTime.UtcNow.Year}-{count:D4}";
+        }
+
+        _db.Loans.Add(new Loan
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = member.BranchId,
+            MemberId = member.Id,
+            LoanProductId = product.Id,
+            LoanCode = loanCode,
+            Purpose = purpose.Trim(),
+            RequestedAmount = requestedAmount,
+            AnnualInterestRate = annualInterestRate,
+            InterestMethod = interestMethod,
+            RepaymentMethod = repaymentMethod,
+            Frequency = frequency,
+            InstallmentCount = Math.Max(1, installmentCount),
+            FirstInstallmentDate = firstInstallmentDate == default ? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)) : firstInstallmentDate,
+            Status = LoanStatus.Pending
+        });
+
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Loan {loanCode} submitted successfully.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> Approve(Guid id)
+    {
+        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+        loan.ApprovedAmount = loan.RecommendedAmount ?? loan.RequestedAmount;
+        loan.Status = LoanStatus.Approved;
+        loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Loan {loan.LoanCode} Approved.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    public async Task<IActionResult> Disburse(Guid id)
+    {
+        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null || loan.Status != LoanStatus.Approved)
+        {
+            TempData["Error"] = "Only Approved loans can be disbursed.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var sched = LoanScheduleCalculator.Generate(
+            loan.ApprovedAmount, loan.AnnualInterestRate, loan.InstallmentCount,
+            loan.InterestMethod, loan.RepaymentMethod, loan.Frequency, loan.FirstInstallmentDate, loan.HolidayRule);
+
+        loan.DisbursementMethod = "Cash";
+        loan.NetDisbursedAmount = loan.ApprovedAmount;
+        loan.DisbursedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        loan.Status = LoanStatus.Active;
+
+        foreach (var r in sched.Rows)
+        {
+            _db.LoanScheduleItems.Add(new LoanScheduleItem
+            {
+                TenantId = _tenant.TenantId,
+                LoanId = loan.Id,
+                InstallmentNo = r.InstallmentNo,
+                DueDate = r.DueDate,
+                OpeningBalance = r.OpeningBalance,
+                PrincipalDue = r.PrincipalDue,
+                InterestDue = r.InterestDue,
+                TotalDue = r.TotalDue,
+                ClosingBalance = r.ClosingBalance,
+                Status = ScheduleItemStatus.Due
+            });
+        }
+
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Loan {loan.LoanCode} Disbursed with {sched.Rows.Count} installments.";
+        return RedirectToAction(nameof(Schedule), new { id = loan.Id });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> Verify(Guid id, decimal recommendedAmount, string? remarks)
+    {
+        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        loan.RecommendedAmount = recommendedAmount > 0 ? recommendedAmount : loan.RequestedAmount;
+        loan.FieldRemarks = string.IsNullOrWhiteSpace(remarks) ? "Field & credit appraisal verified." : remarks.Trim();
+        loan.VerifiedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        loan.Status = LoanStatus.Verified;
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = $"Loan {loan.LoanCode} verified & forwarded for Manager approval.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpGet]
+    public IActionResult Simulator(
+        decimal principal = 50000m,
+        decimal rate = 18m,
+        int installments = 12,
+        InterestMethod interestMethod = InterestMethod.Declining,
+        RepaymentMethod repaymentMethod = RepaymentMethod.Emi,
+        InstallmentFrequency frequency = InstallmentFrequency.Monthly)
+    {
+        ViewData["Title"] = "Interest Calculator & Schedule Simulator";
+        var firstDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1));
+        var result = LoanScheduleCalculator.Generate(
+            Math.Max(100m, principal), Math.Max(0m, rate), Math.Max(1, installments),
+            interestMethod, repaymentMethod, frequency, firstDate);
+
+        ViewBag.Principal = principal;
+        ViewBag.Rate = rate;
+        ViewBag.Installments = installments;
+        ViewBag.InterestMethod = interestMethod;
+        ViewBag.RepaymentMethod = repaymentMethod;
+        ViewBag.Frequency = frequency;
+        return View("~/Views/Loans/Simulator.cshtml", result);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Closing(Guid id)
+    {
+        var loan = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.LoanProduct)
+            .Include(l => l.ScheduleItems)
+            .FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        ViewData["Title"] = $"Loan Closing & Clearance — {loan.LoanCode}";
+        return View("~/Views/Loans/Closing.cshtml", loan);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    public async Task<IActionResult> CloseLoan(Guid id, bool isEarlyClosure, decimal rebatePercent, decimal otherCharges)
+    {
+        var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null || loan.Status != LoanStatus.Active)
+        {
+            TempData["Error"] = "Only Active loans can be closed.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var unpaid = loan.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
+        var remInt = unpaid.Sum(s => s.InterestDue - s.InterestPaid);
+        var rebate = isEarlyClosure ? Math.Round(remInt * Math.Clamp(rebatePercent, 0m, 100m) / 100m, 2, MidpointRounding.AwayFromZero) : 0m;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        foreach (var row in unpaid)
+        {
+            row.PrincipalPaid = row.PrincipalDue;
+            row.InterestPaid = row.InterestDue;
+            row.TotalPaid = row.TotalDue;
+            row.PaidDate = today;
+            row.Status = ScheduleItemStatus.Paid;
+        }
+
+        loan.EarlyClosureRebate = rebate;
+        loan.ClosedDate = today;
+        loan.Status = LoanStatus.Closed;
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = $"Loan {loan.LoanCode} settled & closed (Rebate: ৳ {rebate:N2}).";
+        return RedirectToAction(nameof(Closing), new { id = loan.Id });
+    }
+}

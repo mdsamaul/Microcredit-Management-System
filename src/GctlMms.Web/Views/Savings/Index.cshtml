@@ -1,0 +1,182 @@
+@model List<SavingsAccount>
+@{
+    var members = ViewBag.Members as List<Member> ?? new();
+    var withdrawals = ViewBag.Withdrawals as List<SavingsWithdrawalRequest> ?? new();
+    var totalLiability = Model.Sum(a => a.Balance);
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-piggy-bank text-info me-2"></i>Savings Management (COA 2010 Liability)</h1>
+        <div class="page-subtitle">Member Savings Accounts, Deposits &amp; 2-Step Approval Withdrawals (MS SQL Server)</div>
+    </div>
+    <div class="badge bg-success-subtle text-success border border-success-subtle fs-6">
+        Total Savings Liability: ৳ @totalLiability.ToString("N2")
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Open New Savings Account</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="SavingsMvc" asp-action="OpenAccount" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold">Member *</label>
+                            <select name="memberId" class="form-select form-select-sm" required>
+                                @foreach (var m in members) { <option value="@m.Id">@m.MemberCode — @m.FullName</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Type</label>
+                            <select name="accountType" class="form-select form-select-sm">
+                                <option value="0">General</option><option value="1">Daily</option><option value="2">Weekly</option><option value="3">DPS</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Initial Deposit (৳)</label><input type="number" step="0.01" name="initialDeposit" class="form-control form-control-sm" value="500" /></div>
+                    </div>
+                    <div class="mt-2 text-end"><button type="submit" class="btn btn-navy btn-sm">Open Account</button></div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Quick Savings Deposit</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="SavingsMvc" asp-action="Deposit" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Savings Account *</label>
+                            <select name="savingsAccountId" class="form-select form-select-sm" required>
+                                @foreach (var a in Model) { <option value="@a.Id">@a.AccountNo — @a.Member?.FullName (৳ @a.Balance.ToString("N2"))</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" required /></div>
+                        <div class="col-md-3"><button type="submit" class="btn btn-success btn-sm w-100">Post Deposit</button></div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Savings Accounts (@Model.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0">
+            <thead>
+                <tr><th>Account No</th><th>Member</th><th>Branch</th><th>Type</th><th>Opened</th><th class="num-col">Balance (৳)</th><th>Statement</th></tr>
+            </thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var a in Model)
+                    {
+                        <tr>
+                            <td><code>@a.AccountNo</code></td>
+                            <td class="fw-semibold">@a.Member?.FullName <span class="xsmall text-muted">(@a.Member?.MemberCode)</span></td>
+                            <td class="small">@a.Branch?.NameEn</td>
+                            <td><span class="badge bg-info-subtle text-info">@a.AccountType</span></td>
+                            <td class="small">@a.OpenedDate.ToString("yyyy-MM-dd")</td>
+                            <td class="num-col fw-semibold text-success">৳ @a.Balance.ToString("N2")</td>
+                            <td><a asp-controller="SavingsMvc" asp-action="Statement" asp-route-id="@a.Id" class="btn btn-outline-navy btn-sm">Passbook</a></td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="text-center text-muted py-3">No savings accounts opened yet.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="row g-3 mt-3">
+    <div class="col-lg-5">
+        <div class="mms-card mb-3">
+            <div class="mms-card-header"><h6>New Withdrawal Request (2-Step)</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="SavingsMvc" asp-action="RequestWithdrawal" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Savings Account *</label>
+                        <select name="savingsAccountId" class="form-select form-select-sm" required>
+                            @foreach (var a in Model) { <option value="@a.Id">@a.AccountNo — @a.Member?.FullName (৳ @a.Balance.ToString("N2"))</option> }
+                        </select>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" required /></div>
+                        <div class="col-7"><label class="form-label small fw-semibold">Reason *</label><input name="reason" class="form-control form-control-sm" required /></div>
+                    </div>
+                    <button type="submit" class="btn btn-warning btn-sm w-100 fw-semibold">Submit Withdrawal Request</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Batch Savings Interest Credit</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="SavingsMvc" asp-action="PostBatchInterest" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="row g-2 align-items-end">
+                        <div class="col-4"><label class="form-label small fw-semibold">Rate (%)</label><input type="number" step="0.1" name="ratePercent" class="form-control form-control-sm" value="6.0" required /></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Months</label><input type="number" name="periodMonths" class="form-control form-control-sm" value="6" required /></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Min Bal (৳)</label><input type="number" name="minBalance" class="form-control form-control-sm" value="500" required /></div>
+                    </div>
+                    <button type="submit" class="btn btn-outline-navy btn-sm w-100 mt-2">Post Batch Interest Credit</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Withdrawal Approval Queue (@withdrawals.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Req ID</th><th>Account</th><th class="num-col">Amount</th><th>Status</th><th>Action</th></tr></thead>
+                    <tbody>
+                        @if (withdrawals.Any())
+                        {
+                            foreach (var w in withdrawals)
+                            {
+                                <tr>
+                                    <td><code>@w.RequestCode</code></td>
+                                    <td class="small"><code>@w.SavingsAccount?.AccountNo</code> &bull; @w.Member?.FullName</td>
+                                    <td class="num-col fw-semibold">৳ @w.Amount.ToString("N2")</td>
+                                    <td><span class="badge bg-info-subtle text-info">@w.Status</span></td>
+                                    <td class="d-flex gap-1">
+                                        @if (w.Status == WithdrawalRequestStatus.Pending)
+                                        {
+                                            <form asp-controller="SavingsMvc" asp-action="ApproveWithdrawal" asp-route-id="@w.Id" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="approve" value="true" />
+                                                <button type="submit" class="btn btn-primary btn-sm">Approve</button>
+                                            </form>
+                                        }
+                                        @if (w.Status == WithdrawalRequestStatus.Approved)
+                                        {
+                                            <form asp-controller="SavingsMvc" asp-action="DisburseWithdrawal" asp-route-id="@w.Id" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <button type="submit" class="btn btn-success btn-sm">Pay Cash</button>
+                                            </form>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="5" class="text-center text-muted py-3">No withdrawal requests.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
