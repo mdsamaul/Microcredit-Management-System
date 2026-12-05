@@ -143,110 +143,7 @@ public static class DbSeeder
             }
         }
 
-        // 5. Seed Sample Members with Auto Member Portal Accounts (Password: Member@123)
-        var anyMembers = await db.Members.IgnoreQueryFilters().AnyAsync(m => m.TenantId == DefaultTenantId);
-        if (!anyMembers)
-        {
-            var ctg = await db.Branches.IgnoreQueryFilters().FirstAsync(b => b.TenantId == DefaultTenantId && b.BranchCode == "BR-02");
-            var sampleMembers = new[]
-            {
-                new Member
-                {
-                    TenantId = DefaultTenantId,
-                    BranchId = dhakaBranch.Id,
-                    MemberCode = "MEM-DH-1001",
-                    FullName = "Fatema Begum",
-                    FullNameBn = "ফাতেমা বেগম",
-                    FatherOrSpouseName = "Abdul Karim",
-                    DateOfBirth = new DateOnly(1988, 5, 14),
-                    Gender = "Female",
-                    Occupation = "Tailoring",
-                    MonthlyIncome = 22000m,
-                    Phone = "01712-100101",
-                    PresentAddress = "House 12, Mirpur-10, Dhaka",
-                    PermanentAddress = "Village Sonargaon, Narayanganj",
-                    NidNumber = "19882610459128341",
-                    NidVerified = true,
-                    NidDocName = "nid_mem_dh_1001.jpg",
-                    RegistrationDate = new DateOnly(2025, 3, 14),
-                    VerificationStatus = KycVerificationStatus.Verified,
-                    VerificationRemarks = "NID & home address verified by field officer.",
-                    Status = MemberStatus.Active,
-                    PortalUsername = "mem-dh-1001",
-                    Nominee = new MemberNominee
-                    {
-                        TenantId = DefaultTenantId,
-                        FullName = "Abdul Karim",
-                        Relation = "Spouse",
-                        NidNumber = "19822610459128000",
-                        Phone = "01712-100102",
-                        SharePercent = 100m,
-                        Address = "House 12, Mirpur-10, Dhaka"
-                    }
-                },
-                new Member
-                {
-                    TenantId = DefaultTenantId,
-                    BranchId = ctg.Id,
-                    MemberCode = "MEM-CT-1002",
-                    FullName = "Jahangir Alam",
-                    FullNameBn = "জাহাঙ্গীর আলম",
-                    FatherOrSpouseName = "Md. Ismail",
-                    DateOfBirth = new DateOnly(1983, 8, 22),
-                    Gender = "Male",
-                    Occupation = "Grocery Shop",
-                    MonthlyIncome = 35000m,
-                    Phone = "01819-200201",
-                    PresentAddress = "Agrabad C/A, Chattogram",
-                    PermanentAddress = "Patiya, Chattogram",
-                    NidNumber = "19832610884321098",
-                    NidVerified = true,
-                    NidDocName = "nid_mem_ct_1002.jpg",
-                    RegistrationDate = new DateOnly(2025, 5, 2),
-                    VerificationStatus = KycVerificationStatus.Verified,
-                    VerificationRemarks = "Shop inspection completed.",
-                    Status = MemberStatus.Active,
-                    PortalUsername = "mem-ct-1002",
-                    Nominee = new MemberNominee
-                    {
-                        TenantId = DefaultTenantId,
-                        FullName = "Salma Khatun",
-                        Relation = "Spouse",
-                        NidNumber = "19892610884321111",
-                        Phone = "01819-200202",
-                        SharePercent = 100m,
-                        Address = "Agrabad C/A, Chattogram"
-                    }
-                }
-            };
-
-            db.Members.AddRange(sampleMembers);
-            await db.SaveChangesAsync();
-
-            foreach (var m in sampleMembers)
-            {
-                var portalUser = new ApplicationUser
-                {
-                    Id = Guid.NewGuid(),
-                    TenantId = DefaultTenantId,
-                    BranchId = m.BranchId,
-                    MemberId = m.Id,
-                    UserName = m.PortalUsername,
-                    FullName = m.FullName,
-                    FullNameBn = m.FullNameBn,
-                    PhoneNumber = m.Phone,
-                    EmailConfirmed = true,
-                    IsActive = true
-                };
-                var res = await userManager.CreateAsync(portalUser, "Member@123");
-                if (res.Succeeded)
-                {
-                    await userManager.AddToRoleAsync(portalUser, AppRoles.Member);
-                    m.PortalUserId = portalUser.Id;
-                }
-            }
-            await db.SaveChangesAsync();
-        }
+        // 5. No Demo Members seeded — all members, loans, collections, savings & vouchers come strictly from live MS SQL CRUD!
 
         // 6. Seed Default Loan Products
         var anyProducts = await db.LoanProducts.IgnoreQueryFilters().AnyAsync(p => p.TenantId == DefaultTenantId);
@@ -341,33 +238,6 @@ public static class DbSeeder
                 new ChartOfAccount { TenantId = DefaultTenantId, AccountCode = "5030", NameEn = "Savings Interest Expense", NameBn = "সঞ্চয় সুদ ব্যয়", Category = AccountCategory.Expense, IsSystemAccount = true }
             };
             db.ChartOfAccounts.AddRange(coaList);
-            await db.SaveChangesAsync();
-
-            // Seed Opening Capital Voucher (Dr Cash 500,000 + Dr Bank 1,000,000 / Cr Capital 1,500,000)
-            var cashAcc = coaList.First(x => x.AccountCode == "1010");
-            var bankAcc = coaList.First(x => x.AccountCode == "1020");
-            var capAcc = coaList.First(x => x.AccountCode == "3010");
-
-            var openingVoucher = new Voucher
-            {
-                TenantId = DefaultTenantId,
-                BranchId = dhakaBranch.Id,
-                VoucherNo = "JV-2026-0001",
-                VoucherType = VoucherType.JV,
-                PostingDate = new DateOnly(2026, 7, 1),
-                Narration = "Opening institutional capital & initial cash/bank balances (FY 2026-27)",
-                TotalDebit = 1500000m,
-                TotalCredit = 1500000m,
-                Status = VoucherStatus.Posted,
-                PostedBy = "System Admin",
-                Lines = new List<VoucherLine>
-                {
-                    new() { TenantId = DefaultTenantId, AccountId = cashAcc.Id, Debit = 500000m, Credit = 0m, Memo = "Opening Cash in Hand" },
-                    new() { TenantId = DefaultTenantId, AccountId = bankAcc.Id, Debit = 1000000m, Credit = 0m, Memo = "Opening Cash at Bank" },
-                    new() { TenantId = DefaultTenantId, AccountId = capAcc.Id, Debit = 0m, Credit = 1500000m, Memo = "Institutional Capital" }
-                }
-            };
-            db.Vouchers.Add(openingVoucher);
             await db.SaveChangesAsync();
         }
     }
