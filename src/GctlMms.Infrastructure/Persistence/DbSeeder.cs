@@ -247,5 +247,78 @@ public static class DbSeeder
             }
             await db.SaveChangesAsync();
         }
+
+        // 6. Seed Default Loan Products
+        var anyProducts = await db.LoanProducts.IgnoreQueryFilters().AnyAsync(p => p.TenantId == DefaultTenantId);
+        if (!anyProducts)
+        {
+            db.LoanProducts.AddRange(
+                new LoanProduct
+                {
+                    TenantId = DefaultTenantId,
+                    Code = "LP-GEN",
+                    NameEn = "General Microcredit",
+                    NameBn = "সাধারণ ক্ষুদ্রঋণ",
+                    MinAmount = 5000m,
+                    MaxAmount = 100000m,
+                    DefaultInterestRate = 24.0m,
+                    DefaultInterestMethod = InterestMethod.Declining,
+                    DefaultRepaymentMethod = RepaymentMethod.Emi,
+                    DefaultFrequency = InstallmentFrequency.Weekly,
+                    DefaultInstallments = 45,
+                    ProcessingFeePercent = 1.0m,
+                    IsActive = true
+                },
+                new LoanProduct
+                {
+                    TenantId = DefaultTenantId,
+                    Code = "LP-SME",
+                    NameEn = "SME Business Loan",
+                    NameBn = "এসএমই ব্যবসা ঋণ",
+                    MinAmount = 50000m,
+                    MaxAmount = 500000m,
+                    DefaultInterestRate = 18.0m,
+                    DefaultInterestMethod = InterestMethod.Declining,
+                    DefaultRepaymentMethod = RepaymentMethod.Emi,
+                    DefaultFrequency = InstallmentFrequency.Monthly,
+                    DefaultInstallments = 12,
+                    ProcessingFeePercent = 1.5m,
+                    IsActive = true
+                },
+                new LoanProduct
+                {
+                    TenantId = DefaultTenantId,
+                    Code = "LP-AGR",
+                    NameEn = "Agriculture & Livestock",
+                    NameBn = "কৃষি ও প্রাণিসম্পদ ঋণ",
+                    MinAmount = 10000m,
+                    MaxAmount = 200000m,
+                    DefaultInterestRate = 15.0m,
+                    DefaultInterestMethod = InterestMethod.Flat,
+                    DefaultRepaymentMethod = RepaymentMethod.EqualPrincipal,
+                    DefaultFrequency = InstallmentFrequency.Monthly,
+                    DefaultInstallments = 12,
+                    ProcessingFeePercent = 0.5m,
+                    IsActive = true
+                },
+                new LoanProduct
+                {
+                    TenantId = DefaultTenantId,
+                    Code = "LP-EMG",
+                    NameEn = "Emergency Zero-Interest",
+                    NameBn = "জরুরি সুদমুক্ত ঋণ",
+                    MinAmount = 2000m,
+                    MaxAmount = 30000m,
+                    DefaultInterestRate = 0.0m,
+                    DefaultInterestMethod = InterestMethod.Flat,
+                    DefaultRepaymentMethod = RepaymentMethod.EqualPrincipal,
+                    DefaultFrequency = InstallmentFrequency.Weekly,
+                    DefaultInstallments = 20,
+                    ProcessingFeePercent = 0.0m,
+                    IsActive = true
+                }
+            );
+            await db.SaveChangesAsync();
+        }
     }
 }

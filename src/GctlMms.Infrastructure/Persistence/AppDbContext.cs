@@ -23,6 +23,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<Member> Members => Set<Member>();
     public DbSet<MemberNominee> MemberNominees => Set<MemberNominee>();
+    public DbSet<LoanProduct> LoanProducts => Set<LoanProduct>();
+    public DbSet<Loan> Loans => Set<Loan>();
+    public DbSet<LoanScheduleItem> LoanScheduleItems => Set<LoanScheduleItem>();
+    public DbSet<LoanApprovalHistory> LoanApprovalHistories => Set<LoanApprovalHistory>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -130,6 +134,89 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
                 .WithOne(m => m.Nominee)
                 .HasForeignKey<MemberNominee>(x => x.MemberId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // LoanProduct Configuration
+        builder.Entity<LoanProduct>(e =>
+        {
+            e.ToTable("LoanProducts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Code).HasMaxLength(32).IsRequired();
+            e.Property(x => x.NameEn).HasMaxLength(160).IsRequired();
+            e.Property(x => x.NameBn).HasMaxLength(160).IsRequired();
+            e.Property(x => x.MinAmount).HasPrecision(18, 2);
+            e.Property(x => x.MaxAmount).HasPrecision(18, 2);
+            e.Property(x => x.DefaultInterestRate).HasPrecision(6, 2);
+            e.Property(x => x.ProcessingFeePercent).HasPrecision(6, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+        });
+
+        // Loan Configuration
+        builder.Entity<Loan>(e =>
+        {
+            e.ToTable("Loans");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.LoanCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Purpose).HasMaxLength(350).IsRequired();
+            e.Property(x => x.RequestedAmount).HasPrecision(18, 2);
+            e.Property(x => x.RecommendedAmount).HasPrecision(18, 2);
+            e.Property(x => x.ApprovedAmount).HasPrecision(18, 2);
+            e.Property(x => x.ProcessingFee).HasPrecision(18, 2);
+            e.Property(x => x.OtherDeductions).HasPrecision(18, 2);
+            e.Property(x => x.NetDisbursedAmount).HasPrecision(18, 2);
+            e.Property(x => x.AnnualInterestRate).HasPrecision(6, 2);
+            e.Property(x => x.EarlyClosureRebate).HasPrecision(18, 2);
+            e.Property(x => x.GuarantorContact).HasMaxLength(80);
+            e.Property(x => x.FieldRemarks).HasMaxLength(500);
+            e.Property(x => x.ApprovalRemarks).HasMaxLength(500);
+            e.Property(x => x.DisbursementMethod).HasMaxLength(30);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.LoanCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.MemberId });
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.LoanProduct).WithMany().HasForeignKey(x => x.LoanProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // LoanScheduleItem Configuration
+        builder.Entity<LoanScheduleItem>(e =>
+        {
+            e.ToTable("LoanScheduleItems");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.OpeningBalance).HasPrecision(18, 2);
+            e.Property(x => x.PrincipalDue).HasPrecision(18, 2);
+            e.Property(x => x.InterestDue).HasPrecision(18, 2);
+            e.Property(x => x.TotalDue).HasPrecision(18, 2);
+            e.Property(x => x.ClosingBalance).HasPrecision(18, 2);
+            e.Property(x => x.PrincipalPaid).HasPrecision(18, 2);
+            e.Property(x => x.InterestPaid).HasPrecision(18, 2);
+            e.Property(x => x.PenaltyPaid).HasPrecision(18, 2);
+            e.Property(x => x.TotalPaid).HasPrecision(18, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.LoanId, x.InstallmentNo }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.DueDate, x.Status });
+            e.HasOne(x => x.Loan).WithMany(l => l.ScheduleItems).HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // LoanApprovalHistory Configuration
+        builder.Entity<LoanApprovalHistory>(e =>
+        {
+            e.ToTable("LoanApprovalHistories");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Stage).HasMaxLength(40).IsRequired();
+            e.Property(x => x.ActorName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ActorRole).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.LoanId, x.TimestampUtc });
+            e.HasOne(x => x.Loan).WithMany(l => l.ApprovalHistory).HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // ApplicationUser Multi-Tenant Index

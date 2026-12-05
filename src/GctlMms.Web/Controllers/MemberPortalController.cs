@@ -71,4 +71,60 @@ public class MemberPortalController : ControllerBase
                     m.Nominee.Address)
         ));
     }
+
+    [HttpGet("loans")]
+    public async Task<IActionResult> GetMyLoans()
+    {
+        var memberIdClaim = User.FindFirstValue("member_id");
+        if (!Guid.TryParse(memberIdClaim, out var memberId))
+            return Unauthorized();
+
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.LoanProduct)
+            .Include(l => l.ScheduleItems)
+            .Where(l => l.MemberId == memberId)
+            .OrderByDescending(l => l.CreatedAtUtc)
+            .Select(l => new
+            {
+                l.Id,
+                l.LoanCode,
+                product = l.LoanProduct != null ? l.LoanProduct.NameEn : "",
+                l.RequestedAmount,
+                l.ApprovedAmount,
+                l.AnnualInterestRate,
+                interestMethod = l.InterestMethod.ToString(),
+                repaymentMethod = l.RepaymentMethod.ToString(),
+                frequency = l.Frequency.ToString(),
+                l.InstallmentCount,
+                status = l.Status.ToString(),
+                l.DisbursedDate,
+                outstandingPrincipal = l.ScheduleItems.Sum(s => s.PrincipalDue - s.PrincipalPaid)
+            })
+            .ToListAsync();
+
+        return Ok(loans);
+    }
+
+    [HttpGet("loans/{loanId:guid}/schedule")]
+    public async Task<IActionResult> GetMyLoanSchedule(Guid loanId)
+    {
+        var memberIdClaim = User.FindFirstValue("member_id");
+        if (!Guid.TryParse(memberIdClaim, out var memberId))
+            return Unauthorized();
+
+        var loan = await _db.Loans.AsNoTracking()
+            .Include(l => l.ScheduleItems)
+            .FirstOrDefaultAsync(l => l.Id == loanId && l.MemberId == memberId);
+
+        if (loan is null) return NotFound();
+
+        var rows = loan.ScheduleItems.OrderBy(s => s.InstallmentNo)
+            .Select(s => new LoanScheduleRowDto(
+                s.InstallmentNo, s.DueDate, s.OpeningBalance, s.PrincipalDue,
+                s.InterestDue, s.TotalDue, s.PrincipalPaid, s.InterestPaid,
+                s.TotalPaid, s.ClosingBalance, s.Status.ToString(), s.PaidDate))
+            .ToList();
+
+        return Ok(new { loan.Id, loan.LoanCode, status = loan.Status.ToString(), schedule = rows });
+    }
 }
