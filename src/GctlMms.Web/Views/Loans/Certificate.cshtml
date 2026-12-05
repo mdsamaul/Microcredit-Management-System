@@ -1,0 +1,28 @@
+@model Loan
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-award text-success me-2"></i>Loan Clearance Certificate &mdash; @Model.LoanCode</h1>
+    </div>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Certificate</button>
+        <a asp-controller="LoansMvc" asp-action="Closing" class="btn btn-outline-secondary btn-sm">Back</a>
+    </div>
+</div>
+
+<div class="mms-card p-5 border-success">
+    <div class="text-center mb-4">
+        <h3 class="fw-bold text-navy mb-1">LOAN CLEARANCE CERTIFICATE</h3>
+        <div class="small text-muted">GCTL Microcredit Management System</div>
+    </div>
+    <p class="fs-6 mb-3">
+        This is to certify that <strong>@Model.Member?.FullName</strong> (Member ID: <code>@Model.Member?.MemberCode</code>)
+        has fully settled Loan <code>@Model.LoanCode</code> (@Model.LoanProduct?.NameEn, Approved Amount: <strong>৳ @Model.ApprovedAmount.ToString("N2")</strong>)
+        on <strong>@(Model.ClosedDate?.ToString("yyyy-MM-dd") ?? "-")</strong>.
+    </p>
+    <div class="small text-muted mb-4">Early Settlement Interest Rebate: ৳ @Model.EarlyClosureRebate.ToString("N2")</div>
+    <div class="d-flex justify-content-between pt-4 mt-4 border-top small">
+        <div>Member Signature: _________________</div>
+        <div>Branch Manager / Authorized Signatory: _________________</div>
+    </div>
+</div>

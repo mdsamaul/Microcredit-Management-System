@@ -94,7 +94,7 @@
                             <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Disbursement" ? "active" : "")" asp-controller="LoansMvc" asp-action="Disbursement">Loan Disbursement</a>
                             <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Schedule" || act == "Simulator") ? "active" : "")" asp-controller="LoansMvc" asp-action="Schedule">Loan Schedule</a>
                             <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Renewal" ? "active" : "")" asp-controller="LoansMvc" asp-action="Renewal">Loan Renewal</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Index" && Context.Request.Query["status"] == "5" ? "active" : "")" asp-controller="LoansMvc" asp-action="Index" asp-route-status="5">Loan Settlement &amp; Closure</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Closing" || act == "Certificate") ? "active" : "")" asp-controller="LoansMvc" asp-action="Closing">Loan Settlement &amp; Closure</a>
                         </div>
                     </div>
 

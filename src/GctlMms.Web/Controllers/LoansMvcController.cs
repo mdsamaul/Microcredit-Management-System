@@ -421,17 +421,38 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> Closing(Guid id)
+    public async Task<IActionResult> Closing(Guid? id = null)
+    {
+        ViewData["Title"] = "Loan Settlement & Closure";
+        var activeLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.LoanProduct)
+            .Include(l => l.ScheduleItems)
+            .Where(l => l.Status == LoanStatus.Active)
+            .OrderBy(l => l.LoanCode)
+            .ToListAsync();
+
+        var closedLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Where(l => l.Status == LoanStatus.Closed)
+            .OrderByDescending(l => l.ClosedDate)
+            .ToListAsync();
+
+        ViewBag.SelectedLoanId = id;
+        ViewBag.ClosedLoans = closedLoans;
+        return View("~/Views/Loans/Closing.cshtml", activeLoans);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Certificate(Guid id)
     {
         var loan = await _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.LoanProduct)
-            .Include(l => l.ScheduleItems)
             .FirstOrDefaultAsync(l => l.Id == id);
         if (loan is null) return NotFound();
-
-        ViewData["Title"] = $"Loan Closing & Clearance — {loan.LoanCode}";
-        return View("~/Views/Loans/Closing.cshtml", loan);
+        ViewData["Title"] = $"Loan Clearance Certificate — {loan.LoanCode}";
+        return View("~/Views/Loans/Certificate.cshtml", loan);
     }
 
     [HttpPost]
@@ -466,6 +487,6 @@ public class LoansMvcController : Controller
         await _db.SaveChangesAsync();
 
         TempData["Success"] = $"Loan {loan.LoanCode} settled & closed (Rebate: ৳ {rebate:N2}).";
-        return RedirectToAction(nameof(Closing), new { id = loan.Id });
+        return RedirectToAction(nameof(Closing));
     }
 }
