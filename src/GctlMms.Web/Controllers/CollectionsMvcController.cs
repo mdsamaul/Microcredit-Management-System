@@ -84,8 +84,8 @@ public class CollectionsMvcController : Controller
     {
         ViewData["Title"] = "Monthly Collection";
         var loans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member).Include(l => l.Branch).Include(l => l.ScheduleItems)
-            .Where(l => l.Status == LoanStatus.Active && l.Frequency == InstallmentFrequency.Monthly)
+            .Include(l => l.Member).Include(l => l.Branch).Include(l => l.LoanProduct).Include(l => l.ScheduleItems)
+            .Where(l => l.Frequency == InstallmentFrequency.Monthly)
             .OrderBy(l => l.LoanCode).ToListAsync();
 
         var loanIds = loans.Select(l => l.Id).ToList();
@@ -93,15 +93,11 @@ public class CollectionsMvcController : Controller
             .Where(c => c.Status == CollectionStatus.Posted && loanIds.Contains(c.LoanId))
             .ToListAsync();
 
-        ViewBag.ModeLabel = "Monthly Loan Portfolio Collection Summary";
-        ViewBag.Subtitle = "Monthly installment portfolio & consolidated principal/interest/penalty recovery report";
-        ViewBag.PrintBtnText = "Print Monthly Report";
-        ViewBag.Kpi1Label = "MONTHLY LOANS";
-        ViewBag.Kpi2Label = "TOTAL COLLECTED";
-        ViewBag.Kpi3Label = "RECEIPTS ISSUED";
-        ViewBag.TotalCollected = cols.Sum(c => c.TotalPaid);
-        ViewBag.ReceiptCount = cols.Count;
-        return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
+        ViewBag.PrincipalCollected = cols.Sum(c => c.PrincipalPaid);
+        ViewBag.InterestCollected = cols.Sum(c => c.InterestPaid);
+        ViewBag.PenaltyCollected = cols.Sum(c => c.PenaltyPaid);
+        ViewBag.PaidByLoan = cols.GroupBy(c => c.LoanId).ToDictionary(g => g.Key, g => g.Sum(x => x.TotalPaid));
+        return View("~/Views/Collections/Monthly.cshtml", loans);
     }
 
     public async Task<IActionResult> Due()
