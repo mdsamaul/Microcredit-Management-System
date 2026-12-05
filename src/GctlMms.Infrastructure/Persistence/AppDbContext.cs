@@ -1,0 +1,150 @@
+using System.Linq.Expressions;
+using GctlMms.Application.Common.Interfaces;
+using GctlMms.Domain.Common;
+using GctlMms.Domain.Entities;
+using GctlMms.Infrastructure.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+
+namespace GctlMms.Infrastructure.Persistence;
+
+public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>
+{
+    private readonly ITenantContext _tenantContext;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenantContext)
+        : base(options)
+    {
+        _tenantContext = tenantContext;
+    }
+
+    public DbSet<Tenant> Tenants => Set<Tenant>();
+    public DbSet<Branch> Branches => Set<Branch>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        base.OnModelCreating(builder);
+
+        // Tenant Configuration
+        builder.Entity<Tenant>(e =>
+        {
+            e.ToTable("Tenants");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Code).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => x.Code).IsUnique();
+            e.Property(x => x.NameEn).HasMaxLength(200).IsRequired();
+            e.Property(x => x.NameBn).HasMaxLength(200).IsRequired();
+            e.Property(x => x.ShortName).HasMaxLength(50).IsRequired();
+            e.Property(x => x.MraLicenseNumber).HasMaxLength(80);
+            e.Property(x => x.CurrencyCode).HasMaxLength(10);
+            e.Property(x => x.CurrencySymbol).HasMaxLength(10);
+            e.Property(x => x.FiscalYear).HasMaxLength(20);
+            e.Property(x => x.RowVersion).IsRowVersion();
+        });
+
+        // Branch Configuration
+        builder.Entity<Branch>(e =>
+        {
+            e.ToTable("Branches");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.BranchCode).HasMaxLength(20).IsRequired();
+            e.Property(x => x.ShortCode).HasMaxLength(10).IsRequired();
+            e.Property(x => x.NameEn).HasMaxLength(160).IsRequired();
+            e.Property(x => x.NameBn).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Address).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Phone).HasMaxLength(40).IsRequired();
+            e.Property(x => x.ManagerName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.BranchCode }).IsUnique();
+            e.HasOne(x => x.Tenant)
+                .WithMany(t => t.Branches)
+                .HasForeignKey(x => x.TenantId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // AuditLog Configuration
+        builder.Entity<AuditLog>(e =>
+        {
+            e.ToTable("AuditLogs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Module).HasMaxLength(80).IsRequired();
+            e.Property(x => x.Action).HasMaxLength(120).IsRequired();
+            e.Property(x => x.RefId).HasMaxLength(64);
+            e.Property(x => x.ActorName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ActorRole).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Details).HasMaxLength(1000);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.TimestampUtc });
+        });
+
+        // ApplicationUser Multi-Tenant Index
+        builder.Entity<ApplicationUser>(e =>
+        {
+            e.Property(x => x.FullName).HasMaxLength(150).IsRequired();
+            e.Property(x => x.FullNameBn).HasMaxLength(150);
+            e.HasIndex(x => new { x.TenantId, x.UserName });
+        });
+
+        // Global Multi-Tenant + Soft-Delete Query Filters for all ITenantEntity
+        foreach (var entityType in builder.Model.GetEntityTypes())
+        {
+            if (typeof(ITenantEntity).IsAssignableFrom(entityType.ClrType))
+            {
+                var param = Expression.Parameter(entityType.ClrType, "e");
+                var tenantProp = Expression.Property(param, nameof(ITenantEntity.TenantId));
+                var currentTenant = Expression.Property(Expression.Constant(this), nameof(CurrentTenantId));
+                var hasTenant = Expression.Property(Expression.Constant(this), nameof(HasCurrentTenant));
+
+                var tenantMatch = Expression.OrElse(
+                    Expression.Not(hasTenant),
+                    Expression.Equal(tenantProp, currentTenant)
+                );
+
+                Expression filter = tenantMatch;
+                if (typeof(BaseEntity).IsAssignableFrom(entityType.ClrType))
+                {
+                    var isDeletedProp = Expression.Property(param, nameof(BaseEntity.IsDeleted));
+                    var notDeleted = Expression.Equal(isDeletedProp, Expression.Constant(false));
+                    filter = Expression.AndAlso(tenantMatch, notDeleted);
+                }
+
+                var lambda = Expression.Lambda(filter, param);
+                builder.Entity(entityType.ClrType).HasQueryFilter(lambda);
+            }
+        }
+    }
+
+    private Guid CurrentTenantId => _tenantContext.TenantId;
+    private bool HasCurrentTenant => _tenantContext.HasTenant;
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var actor = _tenantContext.UserName ?? "system";
+
+        foreach (var entry in ChangeTracker.Entries<BaseEntity>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.CreatedAtUtc = now;
+                entry.Entity.CreatedBy ??= actor;
+            }
+            else if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.UpdatedAtUtc = now;
+                entry.Entity.UpdatedBy = actor;
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<ITenantEntity>())
+        {
+            if (entry.State == EntityState.Added && entry.Entity.TenantId == Guid.Empty && _tenantContext.HasTenant)
+            {
+                entry.Entity.TenantId = _tenantContext.TenantId;
+            }
+        }
+
+        return base.SaveChangesAsync(cancellationToken);
+    }
+}
