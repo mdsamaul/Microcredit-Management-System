@@ -122,19 +122,59 @@ public class LoansMvcController : Controller
         return RedirectToAction(nameof(Verification));
     }
 
+    [HttpGet]
+    public async Task<IActionResult> Approval()
+    {
+        ViewData["Title"] = "Loan Approval";
+        var loans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .Include(l => l.ApprovalHistory)
+            .OrderBy(l => l.Status)
+            .ThenByDescending(l => l.CreatedAtUtc)
+            .ToListAsync();
+        return View("~/Views/Loans/Approval.cshtml", loans);
+    }
+
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> Approve(Guid id)
+    public async Task<IActionResult> Approve(Guid id, string decision = "Approved", decimal approvedAmount = 0m, string? remarks = null)
     {
         var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
         if (loan is null) return NotFound();
-        loan.ApprovedAmount = loan.RecommendedAmount ?? loan.RequestedAmount;
-        loan.Status = LoanStatus.Approved;
-        loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        if (decision == "Approved")
+        {
+            loan.ApprovedAmount = approvedAmount > 0 ? approvedAmount : (loan.RecommendedAmount ?? loan.RequestedAmount);
+            loan.Status = LoanStatus.Approved;
+            loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        }
+        else if (decision == "Returned")
+        {
+            loan.Status = LoanStatus.Returned;
+        }
+        else if (decision == "Rejected")
+        {
+            loan.Status = LoanStatus.Rejected;
+        }
+
+        loan.ApprovalRemarks = string.IsNullOrWhiteSpace(remarks) ? $"{decision} by {_tenant.UserName}" : remarks.Trim();
+        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
+        {
+            TenantId = _tenant.TenantId,
+            LoanId = loan.Id,
+            Stage = loan.Status.ToString(),
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+            Amount = loan.Status == LoanStatus.Approved ? loan.ApprovedAmount : loan.RequestedAmount,
+            Remarks = loan.ApprovalRemarks
+        });
+
         await _db.SaveChangesAsync();
-        TempData["Success"] = $"Loan {loan.LoanCode} Approved.";
-        return RedirectToAction(nameof(Index), new { status = (int)LoanStatus.Approved });
+        TempData["Success"] = $"Loan {loan.LoanCode} marked as {loan.Status}.";
+        return RedirectToAction(nameof(Approval));
     }
 
     [HttpPost]
