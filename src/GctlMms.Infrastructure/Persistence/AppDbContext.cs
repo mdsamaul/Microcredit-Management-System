@@ -27,6 +27,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<Loan> Loans => Set<Loan>();
     public DbSet<LoanScheduleItem> LoanScheduleItems => Set<LoanScheduleItem>();
     public DbSet<LoanApprovalHistory> LoanApprovalHistories => Set<LoanApprovalHistory>();
+    public DbSet<LoanCollection> LoanCollections => Set<LoanCollection>();
+    public DbSet<RecoveryCase> RecoveryCases => Set<RecoveryCase>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -217,6 +219,52 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
 
             e.HasIndex(x => new { x.LoanId, x.TimestampUtc });
             e.HasOne(x => x.Loan).WithMany(l => l.ApprovalHistory).HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // LoanCollection Configuration (Immutable Receipt Ledger)
+        builder.Entity<LoanCollection>(e =>
+        {
+            e.ToTable("LoanCollections");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ReceiptNo).HasMaxLength(32).IsRequired();
+            e.Property(x => x.PrincipalPaid).HasPrecision(18, 2);
+            e.Property(x => x.InterestPaid).HasPrecision(18, 2);
+            e.Property(x => x.PenaltyPaid).HasPrecision(18, 2);
+            e.Property(x => x.TotalPaid).HasPrecision(18, 2);
+            e.Property(x => x.PaymentMethod).HasMaxLength(30).IsRequired();
+            e.Property(x => x.CollectorName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.VerifiedBy).HasMaxLength(120);
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.ReversalReason).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.ReceiptNo }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.CollectionDate });
+            e.HasIndex(x => new { x.TenantId, x.LoanId });
+            e.HasIndex(x => new { x.TenantId, x.MemberId });
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // RecoveryCase Configuration
+        builder.Entity<RecoveryCase>(e =>
+        {
+            e.ToTable("RecoveryCases");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CaseCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.PromisedAmount).HasPrecision(18, 2);
+            e.Property(x => x.OfficerName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Notes).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.CaseCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Stage });
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
         });
 
         // ApplicationUser Multi-Tenant Index

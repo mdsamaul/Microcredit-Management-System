@@ -68,6 +68,9 @@
                     <a class="nav-item-btn text-decoration-none @(ctrl == "LoansMvc" ? "active" : "")" asp-controller="LoansMvc" asp-action="Index">
                         <i class="fa-solid fa-hand-holding-dollar"></i><span>Loan Management</span>
                     </a>
+                    <a class="nav-item-btn text-decoration-none @(ctrl == "CollectionsMvc" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">
+                        <i class="fa-solid fa-coins"></i><span>Collection Management</span>
+                    </a>
 
                     <div class="nav-section-label">Developer</div>
                     <a class="nav-item-btn text-decoration-none" href="/scalar/v1" target="_blank">
