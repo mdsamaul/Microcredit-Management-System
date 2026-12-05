@@ -298,26 +298,35 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
-    public IActionResult Simulator(
-        decimal principal = 50000m,
-        decimal rate = 18m,
+    public async Task<IActionResult> Simulator(
+        decimal principal = 100000m,
+        decimal rate = 20m,
         int installments = 12,
         InterestMethod interestMethod = InterestMethod.Declining,
         RepaymentMethod repaymentMethod = RepaymentMethod.Emi,
-        InstallmentFrequency frequency = InstallmentFrequency.Monthly)
+        InstallmentFrequency frequency = InstallmentFrequency.Monthly,
+        DateOnly? firstInstallmentDate = null,
+        HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay)
     {
-        ViewData["Title"] = "Interest Calculator & Schedule Simulator";
-        var firstDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1));
+        ViewData["Title"] = "Loan Schedule & Interest Engine";
+        var firstDate = firstInstallmentDate ?? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1));
         var result = LoanScheduleCalculator.Generate(
             Math.Max(100m, principal), Math.Max(0m, rate), Math.Max(1, installments),
-            interestMethod, repaymentMethod, frequency, firstDate);
+            interestMethod, repaymentMethod, frequency, firstDate, holidayRule);
 
+        ViewBag.AllLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
+            .OrderByDescending(l => l.DisbursedDate)
+            .ToListAsync();
         ViewBag.Principal = principal;
         ViewBag.Rate = rate;
         ViewBag.Installments = installments;
         ViewBag.InterestMethod = interestMethod;
         ViewBag.RepaymentMethod = repaymentMethod;
         ViewBag.Frequency = frequency;
+        ViewBag.FirstInstallmentDate = firstDate.ToString("yyyy-MM-dd");
+        ViewBag.HolidayRule = holidayRule;
         return View("~/Views/Loans/Simulator.cshtml", result);
     }
 
