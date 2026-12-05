@@ -1,0 +1,54 @@
+@model List<Branch>
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-code-branch text-primary me-2"></i>Branch Management</h1>
+        <div class="page-subtitle">Multi-branch offices stored in MS SQL Server (GctlMmsDb)</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Active Branches (@Model.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0">
+                    <thead>
+                        <tr><th>Branch ID</th><th>Branch Name</th><th>Bangla Name</th><th>Manager</th><th>Phone</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var b in Model)
+                        {
+                            <tr>
+                                <td><code>@b.BranchCode</code></td>
+                                <td class="fw-semibold">@b.NameEn</td>
+                                <td>@b.NameBn</td>
+                                <td>@b.ManagerName</td>
+                                <td class="small">@b.Phone</td>
+                                <td><span class="badge @(b.IsActive ? "bg-success-subtle text-success" : "bg-secondary")">@(b.IsActive ? "Active" : "Inactive")</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Add New Branch</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="BranchesMvc" asp-action="Create" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-2"><label class="form-label small fw-semibold">Branch Code *</label><input name="branchCode" class="form-control form-control-sm" placeholder="e.g., BR-04" required /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Short Code *</label><input name="shortCode" class="form-control form-control-sm" placeholder="e.g., RJ" required /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Branch Name (English) *</label><input name="nameEn" class="form-control form-control-sm" required /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Branch Name (Bangla)</label><input name="nameBn" class="form-control form-control-sm" /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Branch Manager *</label><input name="managerName" class="form-control form-control-sm" required /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Phone *</label><input name="phone" class="form-control form-control-sm" required /></div>
+                    <div class="mb-3"><label class="form-label small fw-semibold">Address *</label><input name="address" class="form-control form-control-sm" required /></div>
+                    <button type="submit" class="btn btn-navy btn-sm w-100">Add New Branch</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

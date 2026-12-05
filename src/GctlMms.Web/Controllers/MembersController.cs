@@ -147,56 +147,48 @@ public class MembersController : ControllerBase
             }
         };
 
-        var strategy = _db.Database.CreateExecutionStrategy();
-        IdentityResult? userRes = null;
-        await strategy.ExecuteAsync(async () =>
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        _db.Members.Add(member);
+        await _db.SaveChangesAsync();
+
+        // Automatically create Member Self-Service Portal Account
+        var portalUser = new ApplicationUser
         {
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            _db.Members.Add(member);
-            await _db.SaveChangesAsync();
+            Id = Guid.NewGuid(),
+            TenantId = _tenant.TenantId,
+            BranchId = branch.Id,
+            MemberId = member.Id,
+            UserName = portalUsername,
+            FullName = member.FullName,
+            FullNameBn = member.FullNameBn,
+            PhoneNumber = member.Phone,
+            Email = member.Email,
+            EmailConfirmed = true,
+            IsActive = true
+        };
+        var userRes = await _userManager.CreateAsync(portalUser, defaultPortalPassword);
+        if (!userRes.Succeeded)
+        {
+            await tx.RollbackAsync();
+            return BadRequest(new { message = "Failed to create member portal account.", errors = userRes.Errors });
+        }
+        await _userManager.AddToRoleAsync(portalUser, AppRoles.Member);
+        member.PortalUserId = portalUser.Id;
 
-            // Automatically create Member Self-Service Portal Account
-            var portalUser = new ApplicationUser
-            {
-                Id = Guid.NewGuid(),
-                TenantId = _tenant.TenantId,
-                BranchId = branch.Id,
-                MemberId = member.Id,
-                UserName = portalUsername,
-                FullName = member.FullName,
-                FullNameBn = member.FullNameBn,
-                PhoneNumber = member.Phone,
-                Email = member.Email,
-                EmailConfirmed = true,
-                IsActive = true
-            };
-            userRes = await _userManager.CreateAsync(portalUser, defaultPortalPassword);
-            if (!userRes.Succeeded)
-            {
-                await tx.RollbackAsync();
-                return;
-            }
-            await _userManager.AddToRoleAsync(portalUser, AppRoles.Member);
-            member.PortalUserId = portalUser.Id;
-
-            _db.AuditLogs.Add(new AuditLog
-            {
-                TenantId = _tenant.TenantId,
-                BranchId = branch.Id,
-                Module = "Member Management",
-                Action = "Registered New Member",
-                RefId = member.MemberCode,
-                ActorName = _tenant.UserName ?? "system",
-                ActorRole = _tenant.UserRole ?? AppRoles.Admin,
-                Details = $"Registered {member.FullName} ({member.MemberCode}) with portal account '{portalUsername}'"
-            });
-
-            await _db.SaveChangesAsync();
-            await tx.CommitAsync();
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = branch.Id,
+            Module = "Member Management",
+            Action = "Registered New Member",
+            RefId = member.MemberCode,
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Admin,
+            Details = $"Registered {member.FullName} ({member.MemberCode}) with portal account '{portalUsername}'"
         });
 
-        if (userRes is null || !userRes.Succeeded)
-            return BadRequest(new { message = "Failed to create member portal account.", errors = userRes?.Errors });
+        await _db.SaveChangesAsync();
+        await tx.CommitAsync();
 
         member.Branch = branch;
         return CreatedAtAction(nameof(GetById), new { id = member.Id }, new
