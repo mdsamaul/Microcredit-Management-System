@@ -65,16 +65,28 @@ public class LoansMvcController : Controller
         return View("~/Views/Loans/Application.cshtml");
     }
 
-    public async Task<IActionResult> Schedule(Guid id)
+    public async Task<IActionResult> Schedule(Guid? id = null)
     {
+        var allLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.LoanProduct)
+            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
+            .OrderByDescending(l => l.DisbursedDate)
+            .ToListAsync();
+
+        var targetId = id ?? allLoans.FirstOrDefault()?.Id;
+        if (!targetId.HasValue)
+            return RedirectToAction(nameof(Simulator));
+
         var loan = await _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.LoanProduct)
             .Include(l => l.ScheduleItems)
-            .FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
+            .FirstOrDefaultAsync(l => l.Id == targetId.Value);
+        if (loan is null) return RedirectToAction(nameof(Simulator));
 
-        ViewData["Title"] = $"Repayment Schedule — {loan.LoanCode}";
+        ViewData["Title"] = $"Loan Schedule & Interest Engine — {loan.LoanCode}";
+        ViewBag.AllLoans = allLoans;
         return View("~/Views/Loans/Schedule.cshtml", loan);
     }
 
