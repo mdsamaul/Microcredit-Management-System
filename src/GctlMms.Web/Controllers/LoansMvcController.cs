@@ -508,6 +508,22 @@ public class LoansMvcController : Controller
         return View("~/Views/Loans/Certificate.cshtml", loan);
     }
 
+    [HttpGet]
+    public async Task<IActionResult> Agreement(Guid id)
+    {
+        var loan = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member!).ThenInclude(m => m.Nominee)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        ViewData["Title"] = $"Loan Agreement & Application Form — {loan.LoanCode}";
+        ViewBag.Tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
+        await LoadLoanSignaturesAsync(loan.BranchId);
+        return View("~/Views/Loans/Agreement.cshtml", loan);
+    }
+
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
