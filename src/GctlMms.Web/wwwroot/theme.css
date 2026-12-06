@@ -1,4 +1,4 @@
-﻿/* GCTL MMS â€” Global Fintech theme v2 (loads after style.css). Remove its <link> to revert. */
+/* GCTL MMS â€” Global Fintech theme v2 (loads after style.css). Remove its <link> to revert. */
 :root{
   --ink:#0b1f1d; --muted:#5f7370; --line:#e4ebea; --bg:#f6f8f8; --card:#fff;
   --brand-900:#052e2b; --brand-800:#0a4a45; --brand-700:#0f766e; --brand-600:#0d9488; --brand-500:#14b8a6; --brand-100:#ccfbf1; --brand-50:#f0fdfa;
@@ -50,6 +50,7 @@ a{color:var(--brand-700)}
 .main-content{animation:mmsIn .3s ease both}
 @keyframes mmsIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .page-title{font-weight:800;color:var(--brand-900)}
+.page-title i{background:var(--brand-50)!important;color:var(--brand-700)!important;border:1px solid var(--brand-100);box-shadow:0 4px 12px rgba(13,148,136,.12)}
 .page-subtitle{color:var(--muted)}
 .dashboard-hero{background:radial-gradient(520px 260px at 100% 0,rgba(45,212,191,.4),transparent 60%),linear-gradient(120deg,#052e2b,#0f766e);border:0;border-radius:var(--radius-lg);box-shadow:var(--shadow-md)}
 .mms-card,.kpi-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-md);box-shadow:var(--shadow-sm)}

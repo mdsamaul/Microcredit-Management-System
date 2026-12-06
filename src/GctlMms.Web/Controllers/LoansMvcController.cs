@@ -260,6 +260,57 @@ public class LoansMvcController : Controller
             Remarks = $"Disbursed via {loan.DisbursementMethod}; Fee={loan.ProcessingFee:N2}; {sched.Rows.Count} installments."
         });
 
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = loan.BranchId,
+            Module = "Loan Management",
+            Action = "Disbursed Loan",
+            RefId = loan.LoanCode,
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
+            Details = $"Disbursed {loan.LoanCode}: Approved={loan.ApprovedAmount:N2}, Net={loan.NetDisbursedAmount:N2}, Method={loan.DisbursementMethod}"
+        });
+
+        // Post balanced Double-Entry Disbursement Voucher (PV)
+        var payCode = loan.DisbursementMethod.Equals("Bank", StringComparison.OrdinalIgnoreCase)
+                   || loan.DisbursementMethod.Equals("Cheque", StringComparison.OrdinalIgnoreCase)
+            ? "1020"
+            : "1010";
+        var coa = await _db.ChartOfAccounts.AsNoTracking()
+            .Where(a => a.AccountCode == payCode || a.AccountCode == "1030" || a.AccountCode == "4020")
+            .ToDictionaryAsync(a => a.AccountCode, a => a.Id);
+
+        if (coa.TryGetValue("1030", out var portfolioAccId) && coa.TryGetValue(payCode, out var cashBankAccId))
+        {
+            var feeTotal = loan.ProcessingFee + loan.OtherDeductions;
+            var hasFeeAcc = feeTotal > 0m && coa.TryGetValue("4020", out var feeAccId);
+            var lines = new List<VoucherLine>
+            {
+                new() { TenantId = _tenant.TenantId, AccountId = portfolioAccId, Debit = loan.ApprovedAmount, Credit = 0m, Memo = $"Loan disbursement {loan.LoanCode}" },
+                new() { TenantId = _tenant.TenantId, AccountId = cashBankAccId, Debit = 0m, Credit = hasFeeAcc ? loan.NetDisbursedAmount : loan.ApprovedAmount, Memo = $"Disbursed via {loan.DisbursementMethod} ({loan.LoanCode})" }
+            };
+            if (hasFeeAcc)
+            {
+                lines.Add(new() { TenantId = _tenant.TenantId, AccountId = coa["4020"], Debit = 0m, Credit = feeTotal, Memo = $"Processing/other fees ({loan.LoanCode})" });
+            }
+
+            _db.Vouchers.Add(new Voucher
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = loan.BranchId,
+                VoucherNo = await NextVoucherNoAsync(VoucherType.PV),
+                VoucherType = VoucherType.PV,
+                PostingDate = loan.DisbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
+                Narration = $"Loan Disbursement — {loan.LoanCode}",
+                TotalDebit = loan.ApprovedAmount,
+                TotalCredit = loan.ApprovedAmount,
+                Status = VoucherStatus.Posted,
+                PostedBy = _tenant.UserName ?? "system",
+                Lines = lines
+            });
+        }
+
         await _db.SaveChangesAsync();
         TempData["Success"] = $"Loan {loan.LoanCode} Disbursed (Net: ৳ {loan.NetDisbursedAmount:N2}) with {sched.Rows.Count} installments.";
         return RedirectToAction(nameof(Disbursement));
@@ -468,8 +519,12 @@ public class LoansMvcController : Controller
         }
 
         var unpaid = loan.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
-        var remInt = unpaid.Sum(s => s.InterestDue - s.InterestPaid);
+        var remPrincipal = Math.Round(unpaid.Sum(s => Math.Max(0m, s.PrincipalDue - s.PrincipalPaid)), 2, MidpointRounding.AwayFromZero);
+        var remInt = unpaid.Sum(s => Math.Max(0m, s.InterestDue - s.InterestPaid));
         var rebate = isEarlyClosure ? Math.Round(remInt * Math.Clamp(rebatePercent, 0m, 100m) / 100m, 2, MidpointRounding.AwayFromZero) : 0m;
+        var netInterest = Math.Round(Math.Max(0m, remInt - rebate), 2, MidpointRounding.AwayFromZero);
+        var charges = Math.Round(Math.Max(0m, otherCharges), 2, MidpointRounding.AwayFromZero);
+        var totalCollected = Math.Round(remPrincipal + netInterest + charges, 2, MidpointRounding.AwayFromZero);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
         foreach (var row in unpaid)
@@ -484,9 +539,78 @@ public class LoansMvcController : Controller
         loan.EarlyClosureRebate = rebate;
         loan.ClosedDate = today;
         loan.Status = LoanStatus.Closed;
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = loan.BranchId,
+            Module = "Loan Management",
+            Action = isEarlyClosure ? "Early Loan Settlement & Closure" : "Closed Loan",
+            RefId = loan.LoanCode,
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
+            Details = $"Closed {loan.LoanCode}: Principal={remPrincipal:N2}, NetInterest={netInterest:N2}, Rebate={rebate:N2}, Charges={charges:N2}"
+        });
+
+        if (totalCollected > 0m)
+        {
+            var coa = await _db.ChartOfAccounts.AsNoTracking()
+                .Where(a => a.AccountCode == "1010" || a.AccountCode == "1030" || a.AccountCode == "4010" || a.AccountCode == "4030")
+                .ToDictionaryAsync(a => a.AccountCode, a => a.Id);
+
+            if (coa.TryGetValue("1010", out var cashAccId) && coa.TryGetValue("1030", out var portfolioAccId))
+            {
+                var lines = new List<VoucherLine>
+                {
+                    new() { TenantId = _tenant.TenantId, AccountId = cashAccId, Debit = totalCollected, Credit = 0m, Memo = $"Loan settlement {loan.LoanCode}" }
+                };
+                if (remPrincipal > 0m)
+                    lines.Add(new() { TenantId = _tenant.TenantId, AccountId = portfolioAccId, Debit = 0m, Credit = remPrincipal, Memo = $"Principal settled ({loan.LoanCode})" });
+
+                var interestCredit = netInterest + (charges > 0m && !coa.ContainsKey("4030") ? charges : 0m);
+                if (interestCredit > 0m && coa.TryGetValue("4010", out var intAccId))
+                    lines.Add(new() { TenantId = _tenant.TenantId, AccountId = intAccId, Debit = 0m, Credit = interestCredit, Memo = $"Interest settled ({loan.LoanCode})" });
+
+                if (charges > 0m && coa.TryGetValue("4030", out var penAccId))
+                    lines.Add(new() { TenantId = _tenant.TenantId, AccountId = penAccId, Debit = 0m, Credit = charges, Memo = $"Closure charges ({loan.LoanCode})" });
+
+                var totalCr = lines.Sum(l => l.Credit);
+                if (Math.Abs(totalCollected - totalCr) < 0.01m)
+                {
+                    _db.Vouchers.Add(new Voucher
+                    {
+                        TenantId = _tenant.TenantId,
+                        BranchId = loan.BranchId,
+                        VoucherNo = await NextVoucherNoAsync(VoucherType.RV),
+                        VoucherType = VoucherType.RV,
+                        PostingDate = today,
+                        Narration = $"Loan Settlement & Closure — {loan.LoanCode}",
+                        TotalDebit = totalCollected,
+                        TotalCredit = totalCr,
+                        Status = VoucherStatus.Posted,
+                        PostedBy = _tenant.UserName ?? "system",
+                        Lines = lines
+                    });
+                }
+            }
+        }
+
         await _db.SaveChangesAsync();
 
         TempData["Success"] = $"Loan {loan.LoanCode} settled & closed (Rebate: ৳ {rebate:N2}).";
         return RedirectToAction(nameof(Closing));
+    }
+
+    private async Task<string> NextVoucherNoAsync(VoucherType type)
+    {
+        var prefix = $"{type}-{DateTime.UtcNow:yyyyMMdd}-";
+        var seq = await _db.Vouchers.CountAsync(v => v.VoucherNo.StartsWith(prefix)) + 1;
+        var vNo = $"{prefix}{seq:D3}";
+        while (await _db.Vouchers.AnyAsync(v => v.VoucherNo == vNo))
+        {
+            seq++;
+            vNo = $"{prefix}{seq:D3}";
+        }
+        return vNo;
     }
 }
