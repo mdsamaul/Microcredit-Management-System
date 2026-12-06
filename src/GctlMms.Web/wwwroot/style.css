@@ -2353,8 +2353,8 @@ html[data-theme="dark"] .badge.bg-light {
 /* ==================== LOAN SIGNATURE BLOCKS ==================== */
 .sig-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 14px 16px;
   margin-top: 28px;
   padding-top: 12px;
 }
@@ -2362,7 +2362,7 @@ html[data-theme="dark"] .badge.bg-light {
   .sig-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media print {
-  .sig-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 12px 14px; }
+  .sig-grid { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)) !important; gap: 10px 12px; }
 }
 .sig-box { text-align: center; font-size: 12px; page-break-inside: avoid; break-inside: avoid; }
 .sig-space { height: 52px; display: flex; align-items: flex-end; justify-content: center; }

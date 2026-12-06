@@ -1,0 +1,122 @@
+@model Loan
+@{
+    var tenant = ViewBag.Tenant as Tenant;
+    var m = Model.Member;
+    var nom = m?.Nominee;
+    var officerSig = ViewBag.OfficerSig as string;
+    var officerName = ViewBag.OfficerName as string ?? "";
+    var cashierSig = ViewBag.CashierSig as string;
+    var cashierName = ViewBag.CashierName as string ?? "";
+    var managerSig = ViewBag.ManagerSig as string;
+    var managerName = ViewBag.ManagerName as string ?? "";
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-receipt text-primary me-2"></i>Loan Disbursement Receipt &mdash; @Model.LoanCode</h1>
+    </div>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Receipt</button>
+        <a asp-controller="LoansMvc" asp-action="Disbursement" class="btn btn-outline-secondary btn-sm">Back</a>
+    </div>
+</div>
+
+<div class="receipt-paper" style="max-width:210mm;margin:0 auto;background:#fff;">
+    <div class="receipt-header">
+        <div>
+            <h4 class="mb-0">@(tenant?.NameEn ?? "Surma Microcredit Management System")</h4>
+            <small>@(tenant?.Address ?? Model.Branch?.Address ?? "")</small>
+        </div>
+        <div class="text-end">
+            <strong class="text-navy">LOAN DISBURSEMENT RECEIPT</strong><br />
+            <small>Loan ID: <strong>@Model.LoanCode</strong> &bull; Date: <strong>@(Model.DisbursedDate?.ToString("yyyy-MM-dd") ?? DateTime.UtcNow.ToString("yyyy-MM-dd"))</strong></small>
+        </div>
+    </div>
+
+    <table class="table table-sm table-bordered small mb-4">
+        <tbody>
+            <tr>
+                <th style="width:22%">Member Name</th>
+                <td>@m?.FullName (@m?.MemberCode)</td>
+                <th style="width:22%">Branch</th>
+                <td>@(Model.Branch?.NameEn ?? "-")</td>
+            </tr>
+            <tr>
+                <th>Loan Product</th>
+                <td>@(Model.LoanProduct?.NameEn ?? "-")</td>
+                <th>Payment Method</th>
+                <td>@(Model.DisbursementMethod ?? "Cash")</td>
+            </tr>
+            <tr>
+                <th>Terms</th>
+                <td>@Model.AnnualInterestRate% @Model.InterestMethod / @Model.RepaymentMethod</td>
+                <th>Installments</th>
+                <td>@Model.InstallmentCount (@Model.Frequency)</td>
+            </tr>
+            <tr>
+                <th>Approved Amount</th>
+                <td class="num-col fw-bold">&#2547; @Model.ApprovedAmount.ToString("N2")</td>
+                <th>Processing Fee</th>
+                <td class="num-col">&#2547; @Model.ProcessingFee.ToString("N2")</td>
+            </tr>
+            <tr>
+                <th>Other Deductions</th>
+                <td class="num-col">&#2547; @Model.OtherDeductions.ToString("N2")</td>
+                <th>Net Disbursed</th>
+                <td class="num-col fw-bold text-success">&#2547; @Model.NetDisbursedAmount.ToString("N2")</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="sig-grid">
+        <div class="sig-box">
+            <div class="sig-space"></div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Borrower / Member</div>
+            <div class="sig-role-bn">সদস্য / ঋণগ্রহীতা</div>
+            @if (!string.IsNullOrEmpty(m?.FullName)) { <div class="sig-name">@m.FullName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(nom?.SignatureBase64)) { <img src="@nom.SignatureBase64" class="sig-img" alt="Nominee Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Nominee Signature</div>
+            <div class="sig-role-bn">নমিনির স্বাক্ষর</div>
+            @if (!string.IsNullOrEmpty(nom?.FullName)) { <div class="sig-name">@nom.FullName</div> }
+            @if (!string.IsNullOrEmpty(nom?.Relation)) { <div class="sig-note">Relation: @nom.Relation</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(officerSig)) { <img src="@officerSig" class="sig-img" alt="Loan Officer Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Loan Officer</div>
+            <div class="sig-role-bn">ঋণ কর্মকর্তা</div>
+            @if (!string.IsNullOrEmpty(officerName)) { <div class="sig-name">@officerName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(cashierSig)) { <img src="@cashierSig" class="sig-img" alt="Cashier Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Cashier</div>
+            <div class="sig-role-bn">ক্যাশিয়ার</div>
+            @if (!string.IsNullOrEmpty(cashierName)) { <div class="sig-name">@cashierName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(managerSig)) { <img src="@managerSig" class="sig-img" alt="Branch Manager Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Branch Manager</div>
+            <div class="sig-role-bn">শাখা ব্যবস্থাপক</div>
+            @if (!string.IsNullOrEmpty(managerName)) { <div class="sig-name">@managerName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+    </div>
+</div>

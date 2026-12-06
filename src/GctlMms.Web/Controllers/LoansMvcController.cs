@@ -524,6 +524,22 @@ public class LoansMvcController : Controller
         return View("~/Views/Loans/Agreement.cshtml", loan);
     }
 
+    [HttpGet]
+    public async Task<IActionResult> DisbursementReceipt(Guid id)
+    {
+        var loan = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member!).ThenInclude(m => m.Nominee)
+            .Include(l => l.Branch)
+            .Include(l => l.LoanProduct)
+            .FirstOrDefaultAsync(l => l.Id == id);
+        if (loan is null) return NotFound();
+
+        ViewData["Title"] = $"Loan Disbursement Receipt — {loan.LoanCode}";
+        ViewBag.Tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
+        await LoadLoanSignaturesAsync(loan.BranchId);
+        return View("~/Views/Loans/DisbursementReceipt.cshtml", loan);
+    }
+
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
