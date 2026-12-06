@@ -15,8 +15,8 @@
         <div class="mms-card">
             <div class="mms-card-header"><h6>Staff Users (@Model.Count)</h6></div>
             <div class="table-responsive">
-                <table class="table table-mms mb-0">
-                    <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+                <table class="table table-mms mb-0 align-middle">
+                    <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>Signature</th><th>Status</th><th>Action</th></tr></thead>
                     <tbody>
                         @foreach (var u in Model)
                         {
@@ -24,6 +24,36 @@
                                 <td><code>@u.Username</code></td>
                                 <td class="fw-semibold">@u.FullName <div class="xsmall text-muted">@u.Email</div></td>
                                 <td><span class="badge bg-info-subtle text-info">@u.Role</span></td>
+                                <td>
+                                    @if (!string.IsNullOrEmpty(u.SignatureBase64))
+                                    {
+                                        <img src="@u.SignatureBase64" alt="signature" class="sig-thumb" />
+                                    }
+                                    else
+                                    {
+                                        <span class="xsmall text-muted">Not uploaded</span>
+                                    }
+                                    <div class="mt-1 d-flex gap-1 align-items-center">
+                                        <form asp-controller="AdminMvc" asp-action="UpdateUserSignature" method="post" class="d-inline sig-upload-form">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@u.Id" />
+                                            <input type="hidden" name="signatureBase64" class="sig-data-input" />
+                                            <label class="btn btn-xs btn-outline-primary py-0 px-2 mb-0" style="cursor:pointer;">
+                                                <i class="fa-solid fa-signature me-1"></i>@(string.IsNullOrEmpty(u.SignatureBase64) ? "Upload" : "Change")
+                                                <input type="file" accept="image/png,image/jpeg,image/webp" class="d-none sig-file-input" />
+                                            </label>
+                                        </form>
+                                        @if (!string.IsNullOrEmpty(u.SignatureBase64))
+                                        {
+                                            <form asp-controller="AdminMvc" asp-action="UpdateUserSignature" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="id" value="@u.Id" />
+                                                <input type="hidden" name="remove" value="true" />
+                                                <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-2">Remove</button>
+                                            </form>
+                                        }
+                                    </div>
+                                </td>
                                 <td><span class="badge @(u.IsActive ? "bg-success-subtle text-success" : "bg-secondary")">@(u.IsActive ? "Active" : "Inactive")</span></td>
                                 <td>
                                     @if (u.Username != "admin")
@@ -67,10 +97,66 @@
                             @foreach (var b in branches) { <option value="@b.Id">@b.NameEn (@b.BranchCode)</option> }
                         </select>
                     </div>
-                    <div class="mb-3"><label class="form-label small fw-semibold">Email</label><input type="email" name="email" class="form-control form-control-sm" /></div>
+                    <div class="mb-2"><label class="form-label small fw-semibold">Email</label><input type="email" name="email" class="form-control form-control-sm" /></div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Signature (PNG / JPG)</label>
+                        <input type="hidden" name="signatureBase64" id="nu-sig-data" />
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="file" id="nu-sig-file" accept="image/png,image/jpeg,image/webp" class="form-control form-control-sm" />
+                            <span id="nu-sig-prev"></span>
+                        </div>
+                    </div>
                     <button type="submit" class="btn btn-navy btn-sm w-100">Create User</button>
                 </form>
             </div>
         </div>
     </div>
 </div>
+
+@section Scripts {
+<script>
+    function resizeSignature(file, cb) {
+        if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) {
+            alert('Please choose a PNG or JPG signature image.');
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+            const img = new Image();
+            img.onload = function () {
+                const maxW = 360, maxH = 120;
+                const scale = Math.min(1, maxW / img.width, maxH / img.height);
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(img.width * scale));
+                c.height = Math.max(1, Math.round(img.height * scale));
+                c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                cb(c.toDataURL('image/png'));
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    document.querySelectorAll('.sig-file-input').forEach(function (inp) {
+        inp.addEventListener('change', function () {
+            if (!inp.files || !inp.files[0]) return;
+            const form = inp.closest('.sig-upload-form');
+            resizeSignature(inp.files[0], function (dataUrl) {
+                form.querySelector('.sig-data-input').value = dataUrl;
+                form.submit();
+            });
+        });
+    });
+
+    const nuInp = document.getElementById('nu-sig-file');
+    if (nuInp) {
+        nuInp.addEventListener('change', function () {
+            if (!nuInp.files || !nuInp.files[0]) return;
+            resizeSignature(nuInp.files[0], function (dataUrl) {
+                document.getElementById('nu-sig-data').value = dataUrl;
+                document.getElementById('nu-sig-prev').innerHTML = '<img src="' + dataUrl + '" class="sig-thumb" alt="signature" />';
+            });
+        });
+    }
+</script>
+}

@@ -79,7 +79,7 @@ public class LoansMvcController : Controller
             return RedirectToAction(nameof(Simulator));
 
         var loan = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
+            .Include(l => l.Member!).ThenInclude(m => m.Nominee)
             .Include(l => l.LoanProduct)
             .Include(l => l.ScheduleItems)
             .FirstOrDefaultAsync(l => l.Id == targetId.Value);
@@ -87,6 +87,7 @@ public class LoansMvcController : Controller
 
         ViewData["Title"] = $"Loan Schedule & Interest Engine — {loan.LoanCode}";
         ViewBag.AllLoans = allLoans;
+        await LoadLoanSignaturesAsync(loan.BranchId);
         return View("~/Views/Loans/Schedule.cshtml", loan);
     }
 
@@ -498,11 +499,12 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> Certificate(Guid id)
     {
         var loan = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
+            .Include(l => l.Member!).ThenInclude(m => m.Nominee)
             .Include(l => l.LoanProduct)
             .FirstOrDefaultAsync(l => l.Id == id);
         if (loan is null) return NotFound();
         ViewData["Title"] = $"Loan Clearance Certificate — {loan.LoanCode}";
+        await LoadLoanSignaturesAsync(loan.BranchId);
         return View("~/Views/Loans/Certificate.cshtml", loan);
     }
 
@@ -612,5 +614,35 @@ public class LoansMvcController : Controller
             vNo = $"{prefix}{seq:D3}";
         }
         return vNo;
+    }
+
+    private async Task LoadLoanSignaturesAsync(Guid branchId)
+    {
+        var staffWithRoles = await (
+            from u in _db.Users.AsNoTracking()
+            join ur in _db.UserRoles.AsNoTracking() on u.Id equals ur.UserId
+            join r in _db.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            where u.TenantId == _tenant.TenantId && u.IsActive && u.MemberId == null
+            select new { u.FullName, u.BranchId, u.SignatureBase64, Role = r.Name }
+        ).ToListAsync();
+
+        var officer = staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.LoanOfficer && x.BranchId == branchId && !string.IsNullOrEmpty(x.SignatureBase64))
+                   ?? staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.LoanOfficer && !string.IsNullOrEmpty(x.SignatureBase64))
+                   ?? staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.LoanOfficer);
+
+        var manager = staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.Manager && x.BranchId == branchId && !string.IsNullOrEmpty(x.SignatureBase64))
+                   ?? staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.Manager && !string.IsNullOrEmpty(x.SignatureBase64))
+                   ?? staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.Manager);
+
+        var cashier = staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.Cashier && x.BranchId == branchId && !string.IsNullOrEmpty(x.SignatureBase64))
+                   ?? staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.Cashier && !string.IsNullOrEmpty(x.SignatureBase64))
+                   ?? staffWithRoles.FirstOrDefault(x => x.Role == AppRoles.Cashier);
+
+        ViewBag.OfficerName = officer?.FullName ?? "";
+        ViewBag.OfficerSig = officer?.SignatureBase64;
+        ViewBag.ManagerName = manager?.FullName ?? "";
+        ViewBag.ManagerSig = manager?.SignatureBase64;
+        ViewBag.CashierName = cashier?.FullName ?? "";
+        ViewBag.CashierSig = cashier?.SignatureBase64;
     }
 }

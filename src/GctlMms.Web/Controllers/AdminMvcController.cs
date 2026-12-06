@@ -1,4 +1,5 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Identity;
 using GctlMms.Infrastructure.Persistence;
@@ -75,7 +76,7 @@ public class AdminMvcController : Controller
         foreach (var u in users)
         {
             var roles = await _userManager.GetRolesAsync(u);
-            list.Add(new StaffUserRow(u.Id, u.UserName ?? "", u.FullName, u.Email ?? "", roles.FirstOrDefault() ?? "", u.BranchId, u.IsActive));
+            list.Add(new StaffUserRow(u.Id, u.UserName ?? "", u.FullName, u.Email ?? "", roles.FirstOrDefault() ?? "", u.BranchId, u.IsActive, u.SignatureBase64));
         }
 
         return View("~/Views/Admin/Users.cshtml", list);
@@ -84,7 +85,7 @@ public class AdminMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = AppRoles.Admin)]
-    public async Task<IActionResult> CreateUser(string fullName, string username, string password, string role, Guid? branchId, string? email)
+    public async Task<IActionResult> CreateUser(string fullName, string username, string password, string role, Guid? branchId, string? email, string? signatureBase64 = null)
     {
         if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
         {
@@ -100,6 +101,7 @@ public class AdminMvcController : Controller
             UserName = username.Trim(),
             FullName = fullName.Trim(),
             Email = email?.Trim(),
+            SignatureBase64 = string.IsNullOrWhiteSpace(signatureBase64) ? null : signatureBase64.Trim(),
             EmailConfirmed = true,
             IsActive = true
         };
@@ -112,6 +114,34 @@ public class AdminMvcController : Controller
 
         await _userManager.AddToRoleAsync(user, role);
         TempData["Success"] = $"Staff user '{username}' ({role}) created.";
+        return RedirectToAction(nameof(Users));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = AppRoles.Admin)]
+    public async Task<IActionResult> UpdateUserSignature(Guid id, string? signatureBase64, bool remove = false)
+    {
+        var user = await _userManager.FindByIdAsync(id.ToString());
+        if (user is null) return NotFound();
+
+        user.SignatureBase64 = remove || string.IsNullOrWhiteSpace(signatureBase64) ? null : signatureBase64.Trim();
+        await _userManager.UpdateAsync(user);
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = user.BranchId ?? _tenant.BranchId ?? Guid.Empty,
+            Module = "User Management",
+            Action = remove ? "Removed Signature" : "Uploaded Signature",
+            RefId = user.UserName ?? user.Id.ToString(),
+            ActorName = _tenant.UserName ?? "system",
+            ActorRole = _tenant.UserRole ?? AppRoles.Admin,
+            Details = $"Signature {(remove ? "removed" : "updated")} for {user.FullName}"
+        });
+        await _db.SaveChangesAsync();
+
+        TempData["Success"] = remove ? $"Signature removed for {user.FullName}." : $"Signature saved for {user.FullName}.";
         return RedirectToAction(nameof(Users));
     }
 
@@ -161,4 +191,4 @@ public class AdminMvcController : Controller
 }
 
 public record BranchMisRow(string BranchCode, string BranchName, int Members, int ActiveLoans, decimal OutstandingPrincipal, decimal SavingsLiability, decimal TotalCollected, decimal Par1Percent);
-public record StaffUserRow(Guid Id, string Username, string FullName, string Email, string Role, Guid? BranchId, bool IsActive);
+public record StaffUserRow(Guid Id, string Username, string FullName, string Email, string Role, Guid? BranchId, bool IsActive, string? SignatureBase64);

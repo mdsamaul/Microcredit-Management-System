@@ -90,7 +90,8 @@ public class MembersMvcController : Controller
         DateOnly dateOfBirth, string gender, string occupation, decimal monthlyIncome,
         string phone, string? email, string nidNumber, string presentAddress, string permanentAddress,
         string? photoBase64, string? nidDocName, DateOnly? registrationDate,
-        string nomineeName, string nomineeRelation, string nomineeNid, string nomineePhone, decimal nomineeSharePercent, string? nomineeAddress)
+        string nomineeName, string nomineeRelation, string nomineeNid, string nomineePhone, decimal nomineeSharePercent, string? nomineeAddress,
+        string? nomineeSignatureBase64 = null)
     {
         var branch = await _db.Branches.FirstOrDefaultAsync(b => b.Id == branchId && b.IsActive);
         if (branch is null)
@@ -139,7 +140,8 @@ public class MembersMvcController : Controller
                 NidNumber = nomineeNid.Trim(),
                 Phone = nomineePhone.Trim(),
                 SharePercent = nomineeSharePercent <= 0 ? 100m : nomineeSharePercent,
-                Address = nomineeAddress?.Trim()
+                Address = nomineeAddress?.Trim(),
+                SignatureBase64 = string.IsNullOrWhiteSpace(nomineeSignatureBase64) ? null : nomineeSignatureBase64.Trim()
             }
         };
 
@@ -367,7 +369,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> UpdateNominee(Guid id, string fullName, string relation, string nidNumber, string phone, decimal sharePercent, string? address)
+    public async Task<IActionResult> UpdateNominee(Guid id, string fullName, string relation, string nidNumber, string phone, decimal sharePercent, string? address, string? signatureBase64 = null, bool removeSignature = false)
     {
         var m = await _db.Members.Include(x => x.Nominee).FirstOrDefaultAsync(x => x.Id == id);
         if (m is not null)
@@ -383,6 +385,10 @@ public class MembersMvcController : Controller
             m.Nominee.Phone = phone.Trim();
             m.Nominee.SharePercent = sharePercent <= 0 ? 100m : sharePercent;
             m.Nominee.Address = address?.Trim();
+            if (removeSignature)
+                m.Nominee.SignatureBase64 = null;
+            else if (!string.IsNullOrWhiteSpace(signatureBase64))
+                m.Nominee.SignatureBase64 = signatureBase64.Trim();
             await _db.SaveChangesAsync();
             TempData["Success"] = $"Nominee updated for {m.MemberCode}.";
         }

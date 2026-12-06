@@ -81,6 +81,14 @@
                     <div class="col-md-2"><label class="form-label small fw-semibold">Share %</label><input type="number" name="nomineeSharePercent" class="form-control form-control-sm" value="100" min="1" max="100" /></div>
                     <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Mobile *</label><input name="nomineePhone" class="form-control form-control-sm" required /></div>
                     <div class="col-md-8"><label class="form-label small fw-semibold">Nominee Address</label><input name="nomineeAddress" class="form-control form-control-sm" /></div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Nominee Signature (PNG / JPG)</label>
+                        <input type="hidden" name="nomineeSignatureBase64" id="reg-nom-sig-b64" />
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="file" id="reg-nom-sig-input" accept="image/png,image/jpeg,image/webp" class="form-control form-control-sm" style="max-width:320px" />
+                            <span id="reg-nom-sig-prev"></span>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -100,6 +108,27 @@ document.getElementById('reg-photo-input')?.addEventListener('change', (ev) => {
     reader.onload = () => {
         document.getElementById('reg-photo-b64').value = reader.result;
         document.getElementById('reg-photo-preview').innerHTML = `<img src="${reader.result}" alt="Member photo" />`;
+    };
+    reader.readAsDataURL(f);
+});
+
+document.getElementById('reg-nom-sig-input')?.addEventListener('change', (ev) => {
+    const f = ev.target.files[0];
+    if (!f || !/^image\/(png|jpeg|webp)$/.test(f.type)) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+            const scale = Math.min(1, 360 / img.width, 120 / img.height);
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(img.width * scale));
+            c.height = Math.max(1, Math.round(img.height * scale));
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            const dataUrl = c.toDataURL('image/png');
+            document.getElementById('reg-nom-sig-b64').value = dataUrl;
+            document.getElementById('reg-nom-sig-prev').innerHTML = `<img src="${dataUrl}" class="sig-thumb" alt="Nominee signature" />`;
+        };
+        img.src = reader.result;
     };
     reader.readAsDataURL(f);
 });

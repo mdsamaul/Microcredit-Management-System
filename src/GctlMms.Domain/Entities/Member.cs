@@ -47,6 +47,7 @@ public class MemberNominee : TenantBaseEntity
     public string Phone { get; set; } = string.Empty;
     public decimal SharePercent { get; set; } = 100m;
     public string? Address { get; set; }
+    public string? SignatureBase64 { get; set; }
 
     public Member? Member { get; set; }
 }

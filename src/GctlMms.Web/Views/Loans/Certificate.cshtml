@@ -21,8 +21,51 @@
         on <strong>@(Model.ClosedDate?.ToString("yyyy-MM-dd") ?? "-")</strong>.
     </p>
     <div class="small text-muted mb-4">Early Settlement Interest Rebate: ৳ @Model.EarlyClosureRebate.ToString("N2")</div>
-    <div class="d-flex justify-content-between pt-4 mt-4 border-top small">
-        <div>Member Signature: _________________</div>
-        <div>Branch Manager / Authorized Signatory: _________________</div>
+    @{
+        var nom = Model.Member?.Nominee;
+        var officerSig = ViewBag.OfficerSig as string;
+        var officerName = ViewBag.OfficerName as string ?? "";
+        var managerSig = ViewBag.ManagerSig as string;
+        var managerName = ViewBag.ManagerName as string ?? "";
+    }
+    <div class="sig-grid border-top pt-4 mt-4">
+        <div class="sig-box">
+            <div class="sig-space"></div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Borrower / Member Signature</div>
+            <div class="sig-role-bn">সদস্য / ঋণগ্রহীতার স্বাক্ষর</div>
+            <div class="sig-name">@Model.Member?.FullName</div>
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(nom?.SignatureBase64)) { <img src="@nom.SignatureBase64" class="sig-img" alt="Nominee Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Nominee Signature</div>
+            <div class="sig-role-bn">নমিনির স্বাক্ষর</div>
+            @if (!string.IsNullOrEmpty(nom?.FullName)) { <div class="sig-name">@nom.FullName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(officerSig)) { <img src="@officerSig" class="sig-img" alt="Loan Officer Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Loan Officer</div>
+            <div class="sig-role-bn">ঋণ কর্মকর্তা</div>
+            @if (!string.IsNullOrEmpty(officerName)) { <div class="sig-name">@officerName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(managerSig)) { <img src="@managerSig" class="sig-img" alt="Branch Manager Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Branch Manager</div>
+            <div class="sig-role-bn">শাখা ব্যবস্থাপক</div>
+            @if (!string.IsNullOrEmpty(managerName)) { <div class="sig-name">@managerName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
     </div>
 </div>

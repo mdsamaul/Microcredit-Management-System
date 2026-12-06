@@ -2349,3 +2349,22 @@ html[data-theme="dark"] .badge.bg-light {
 .lg-foot{margin-top:auto;padding-top:12px;text-align:center;font-size:.74rem;color:#6b7a96}.lg-foot p{margin:3px 0}.lg-foot b{color:#0a2a6b}
 @media (max-width:991px){.lg-card{grid-template-columns:1fr;min-height:0}.lg-left{min-height:0;padding:26px}.lg-art{display:none}.lg-right{padding:26px 22px}.lg-feats{grid-template-columns:1fr}.lg-page{padding:24px 14px}}
 @media (max-width:480px){.lg-page{padding:0}.lg-card{border-radius:0}.lg-title{font-size:1.6rem}.lg-logo img{width:190px}}
+
+/* ==================== LOAN SIGNATURE BLOCKS ==================== */
+.sig-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 24px 28px;
+  margin-top: 28px;
+  padding-top: 12px;
+}
+.sig-box { text-align: center; font-size: 12px; page-break-inside: avoid; break-inside: avoid; }
+.sig-space { height: 52px; display: flex; align-items: flex-end; justify-content: center; }
+.sig-line { border-top: 1px solid #222; margin-bottom: 4px; }
+.sig-role { font-weight: 700; }
+.sig-role-bn { font-size: 11px; color: #555; }
+.sig-name { margin-top: 2px; font-weight: 600; }
+.sig-note { font-size: 10.5px; color: #666; }
+.sig-date { margin-top: 6px; font-size: 10.5px; color: #444; }
+.sig-img { max-height: 48px; max-width: 100%; object-fit: contain; }
+.sig-thumb { max-height: 34px; max-width: 120px; background: #fff; border: 1px solid var(--slate-300, #ccc); border-radius: 4px; padding: 2px; }
