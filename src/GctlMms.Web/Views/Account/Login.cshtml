@@ -15,100 +15,107 @@
     <link rel="stylesheet" href="~/style.css" asp-append-version="true" />
 </head>
 <body>
-    <div id="login-screen" class="login-wrapper">
-        <div class="login-card shadow-lg">
-            <div class="login-left">
-                <div class="login-brand flex-column align-items-start gap-3">
-                    <div class="sidebar-brand">
-                        <div class="sidebar-brand-icon">GM</div>
-                        <div class="sidebar-brand-text">
-                            <div class="sidebar-brand-title">GCTL MMS</div>
-                            <div class="sidebar-brand-sub">BDT (৳) &bull; DD-MM-YYYY</div>
-                        </div>
-                    </div>
-                    <div>
-                        <h2 class="mb-1">GCTL Microcredit Management System</h2>
-                        <small class="text-white-50">ASP.NET Core 10 &bull; Clean Architecture &bull; MS SQL Multi-Tenant</small>
-                    </div>
+    <div id="login-screen" class="lg-page">
+        <div class="lg-card">
+            <section class="lg-left">
+                <a class="lg-logo" href="#" aria-label="GCTL Infosys">
+                    <img src="~/assets/gctl-infosys-logo.png" asp-append-version="true" alt="GCTL Infosys — Software.Apps.ERP — Intelligent Business Solution" width="220" height="68" />
+                </a>
+                <span class="lg-pill"><i></i> Microfinance ERP &middot; 2026 Edition</span>
+                <p class="lg-lead">One unified platform to manage members and groups, loan products and repayment schedules, daily collection, savings and double-entry accounting — with real-time visibility from the field office to the head office.</p>
+                <div class="lg-feats">
+                    <div><i class="fa-solid fa-users"></i><span><b data-i18n="loginFeat1Title">Member &amp; KYC Lifecycle</b><small data-i18n="loginFeat1Desc">NID verification, nominees, multi-branch profiles</small></span></div>
+                    <div><i class="fa-solid fa-hand-holding-dollar"></i><span><b data-i18n="loginFeat2Title">Flexible Loan &amp; Interest Engine</b><small data-i18n="loginFeat2Desc">Flat, Declining, EMI, Equal Principal, Weekly &amp; Monthly</small></span></div>
+                    <div><i class="fa-solid fa-scale-balanced"></i><span><b data-i18n="loginFeat3Title">Double-Entry Accounting</b><small data-i18n="loginFeat3Desc">Cash Book, General Ledger, Vouchers, Trial Balance &amp; Balance Sheet</small></span></div>
+                    <div><i class="fa-solid fa-piggy-bank"></i><span><b data-i18n="loginFeat4Title">Liability-Compliant Savings</b><small data-i18n="loginFeat4Desc">Daily/Weekly deposits, approval-gated withdrawals &amp; statements</small></span></div>
                 </div>
+                <svg class="lg-art" viewBox="0 0 660 230" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+                    <defs><linearGradient id="lgc" x1="0" x2="1"><stop offset="0" stop-color="#fcd34d" /><stop offset="1" stop-color="#f59e0b" /></linearGradient></defs>
+                    <path d="M40 170 Q250 40 460 90" fill="none" stroke="rgba(255,255,255,.45)" stroke-dasharray="4 5" />
+                    <circle cx="470" cy="92" r="34" fill="none" stroke="rgba(255,255,255,.35)" /><path d="M470 58v68M436 92h68" stroke="rgba(255,255,255,.3)" />
+                    <g fill="url(#lgc)" stroke="#b45309" stroke-width="1.5">
+                        <g><ellipse cx="150" cy="190" rx="38" ry="10" /><ellipse cx="150" cy="178" rx="38" ry="10" /><ellipse cx="150" cy="166" rx="38" ry="10" /></g>
+                        <g><ellipse cx="250" cy="190" rx="38" ry="10" /><ellipse cx="250" cy="178" rx="38" ry="10" /><ellipse cx="250" cy="166" rx="38" ry="10" /><ellipse cx="250" cy="154" rx="38" ry="10" /><ellipse cx="250" cy="142" rx="38" ry="10" /></g>
+                        <g><ellipse cx="350" cy="190" rx="38" ry="10" /><ellipse cx="350" cy="178" rx="38" ry="10" /><ellipse cx="350" cy="166" rx="38" ry="10" /><ellipse cx="350" cy="154" rx="38" ry="10" /><ellipse cx="350" cy="142" rx="38" ry="10" /><ellipse cx="350" cy="130" rx="38" ry="10" /><ellipse cx="350" cy="118" rx="38" ry="10" /></g>
+                    </g>
+                    <path d="M120 120l70-30 40 18 90-58" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><path d="M308 40h26v26" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+                    <rect x="470" y="130" width="64" height="64" rx="12" fill="#fff" opacity=".95" /><path d="M486 150h32M486 164h32M486 178h20" stroke="#0b57d0" stroke-width="5" stroke-linecap="round" />
+                    <path d="M0 205q40-14 80 0t80 0 80 0 80 0 80 0 80 0 80 0 80 0v30H0z" fill="rgba(255,255,255,.14)" /><path d="M0 218q40-12 80 0t80 0 80 0 80 0 80 0 80 0 80 0 80 0v20H0z" fill="rgba(255,255,255,.1)" />
+                </svg>
+            </section>
 
-                <div class="login-highlights mt-4">
-                    <div class="highlight-item">
-                        <i class="fa-solid fa-users"></i>
-                        <div>
-                            <strong>Member &amp; KYC Lifecycle</strong>
-                            <span>NID verification, nominees, edit profile &amp; member portal</span>
-                        </div>
-                    </div>
-                    <div class="highlight-item">
-                        <i class="fa-solid fa-hand-holding-dollar"></i>
-                        <div>
-                            <strong>Flexible Loan &amp; Interest Engine</strong>
-                            <span>Flat, Declining, EMI, Equal Principal, Weekly &amp; Monthly</span>
-                        </div>
-                    </div>
-                    <div class="highlight-item">
-                        <i class="fa-solid fa-database"></i>
-                        <div>
-                            <strong>MS SQL Server Multi-Tenant</strong>
-                            <span>EF Core 10 Global Query Filters, Identity RBAC &amp; Audit Trail</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="login-right">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <div>
-                        <h4 class="fw-bold text-navy mb-0">Sign In to GCTL MMS</h4>
-                        <small class="text-muted">ASP.NET Core 10 Live SQL Server Authentication</small>
-                    </div>
-                    <div class="btn-group btn-group-sm" role="group">
+            <section class="lg-right">
+                <div class="lg-top">
+                    <span class="lg-brand"><i class="fa-solid fa-seedling"></i> Micro<b>credit</b></span>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Language switch">
                         <button type="button" class="btn btn-outline-primary lang-btn active" data-lang="en">EN</button>
                         <button type="button" class="btn btn-outline-primary lang-btn" data-lang="bn">বাংলা</button>
                     </div>
                 </div>
 
+                <h2 class="lg-title">Welcome Back <span>&#128075;</span></h2>
+                <p class="lg-sub">Sign in to access your Microcredit Management System</p>
+
                 @if (ViewBag.Error is string err)
                 {
-                    <div class="alert alert-danger py-2 small">
+                    <div class="alert alert-danger py-2 small mb-2">
                         <i class="fa-solid fa-circle-exclamation me-1"></i>@err
                     </div>
                 }
 
-                <form asp-controller="Account" asp-action="Login" method="post" class="mt-3">
+                <form asp-controller="Account" asp-action="Login" method="post" id="login-form" autocomplete="on">
                     @Html.AntiForgeryToken()
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold">Username</label>
-                        <div class="input-group">
-                            <span class="input-group-text"><i class="fa-solid fa-user"></i></span>
-                            <input type="text" name="username" id="login-username" class="form-control" value="admin" required />
-                        </div>
+
+                    <label class="lg-label" for="login-username" data-i18n="username">Username</label>
+                    <div class="lg-field">
+                        <i class="fa-regular fa-user"></i>
+                        <input type="text" name="username" id="login-username" value="admin" placeholder="Enter your username" autocomplete="username" required />
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold">Password</label>
-                        <div class="input-group">
-                            <span class="input-group-text"><i class="fa-solid fa-lock"></i></span>
-                            <input type="password" name="password" id="login-password" class="form-control" value="Mms@1234" required />
-                        </div>
+
+                    <label class="lg-label" for="login-password" data-i18n="password">Password</label>
+                    <div class="lg-field">
+                        <i class="fa-solid fa-lock"></i>
+                        <input type="password" name="password" id="login-password" value="Mms@1234" placeholder="Enter your password" autocomplete="current-password" required />
+                        <button type="button" class="lg-eye" id="lg-eye" aria-label="Show password">
+                            <i class="fa-regular fa-eye"></i>
+                        </button>
                     </div>
-                    <button type="submit" class="btn btn-navy w-100 py-2 fw-semibold">
-                        <i class="fa-solid fa-right-to-bracket me-2"></i>Sign In
+
+                    <div class="lg-caps d-none" id="lg-caps">
+                        <i class="fa-solid fa-triangle-exclamation"></i> Caps Lock is on
+                    </div>
+
+                    <div class="lg-row">
+                        <label class="lg-check"><input type="checkbox" id="lg-remember" /> Remember me</label>
+                        <a href="#" id="lg-forgot">Forgot password?</a>
+                    </div>
+
+                    <div class="lg-forgot d-none" id="lg-forgot-box">
+                        <i class="fa-solid fa-circle-info"></i> Password reset is handled by your System Admin. You can also use a quick-fill account below.
+                    </div>
+
+                    <button type="submit" class="lg-btn mt-2" id="lg-submit">
+                        <span data-i18n="signInBtn">Sign In</span> <i class="fa-solid fa-arrow-right ms-1"></i>
                     </button>
                 </form>
 
-                <div class="mt-4 pt-3 border-top">
-                    <div class="small fw-semibold text-muted mb-2">Quick Fill Account:</div>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-navy fill-btn" data-u="admin" data-p="Mms@1234">Admin</button>
-                        <button type="button" class="btn btn-sm btn-outline-primary fill-btn" data-u="manager" data-p="Mms@1234">Manager</button>
-                        <button type="button" class="btn btn-sm btn-outline-success fill-btn" data-u="accountant" data-p="Mms@1234">Accountant</button>
-                        <button type="button" class="btn btn-sm btn-outline-info fill-btn" data-u="loanofficer" data-p="Mms@1234">Loan Officer</button>
-                        <button type="button" class="btn btn-sm btn-outline-warning fill-btn" data-u="cashier" data-p="Mms@1234">Cashier</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary fill-btn" data-u="mem-dh-1001" data-p="Member@123">Member Portal</button>
+                <div class="lg-demo">
+                    <div class="lg-demo-t" data-i18n="quickDemoLogin">Quick Fill Account:</div>
+                    <div id="quick-role-buttons">
+                        <button type="button" class="quick-login-btn fill-btn" data-u="admin" data-p="Mms@1234"><i class="fa-solid fa-shield-halved"></i>Admin</button>
+                        <button type="button" class="quick-login-btn fill-btn" data-u="manager" data-p="Mms@1234"><i class="fa-solid fa-user-tie"></i>Manager</button>
+                        <button type="button" class="quick-login-btn fill-btn" data-u="accountant" data-p="Mms@1234"><i class="fa-solid fa-calculator"></i>Accountant</button>
+                        <button type="button" class="quick-login-btn fill-btn" data-u="loanofficer" data-p="Mms@1234"><i class="fa-solid fa-briefcase"></i>Loan Officer</button>
+                        <button type="button" class="quick-login-btn fill-btn" data-u="cashier" data-p="Mms@1234"><i class="fa-solid fa-cash-register"></i>Cashier</button>
+                        <button type="button" class="quick-login-btn fill-btn" data-u="mem-dh-1001" data-p="Member@123"><i class="fa-solid fa-id-badge"></i>Member Portal</button>
                     </div>
                 </div>
-            </div>
+
+                <footer class="lg-foot">
+                    <p><b>GCTL Microcredit Management System</b> | Version 2026 &bull; BDT (&#2547;)</p>
+                    <p>Copyright &copy; 2026 <b>GCTL Infosys</b>.</p>
+                </footer>
+            </section>
         </div>
     </div>
 
@@ -117,6 +124,37 @@
         (function () {
             const theme = localStorage.getItem('gctl_app_theme') || 'light';
             document.documentElement.setAttribute('data-theme', theme);
+
+            const pwInput = document.getElementById('login-password');
+            const eyeBtn = document.getElementById('lg-eye');
+            const capsBox = document.getElementById('lg-caps');
+            const forgotLink = document.getElementById('lg-forgot');
+            const forgotBox = document.getElementById('lg-forgot-box');
+
+            if (eyeBtn && pwInput) {
+                eyeBtn.addEventListener('click', () => {
+                    const show = pwInput.type === 'password';
+                    pwInput.type = show ? 'text' : 'password';
+                    eyeBtn.innerHTML = show ? '<i class="fa-regular fa-eye-slash"></i>' : '<i class="fa-regular fa-eye"></i>';
+                });
+            }
+
+            if (pwInput && capsBox) {
+                const checkCaps = (e) => {
+                    if (e.getModifierState) {
+                        capsBox.classList.toggle('d-none', !e.getModifierState('CapsLock'));
+                    }
+                };
+                pwInput.addEventListener('keydown', checkCaps);
+                pwInput.addEventListener('keyup', checkCaps);
+            }
+
+            if (forgotLink && forgotBox) {
+                forgotLink.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    forgotBox.classList.toggle('d-none');
+                });
+            }
 
             document.querySelectorAll('.fill-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
