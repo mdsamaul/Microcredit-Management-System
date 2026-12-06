@@ -21,101 +21,95 @@
     </div>
 </div>
 
-<div class="mms-card p-4 p-md-5 bg-white">
-    <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-4 flex-wrap gap-2">
+<div class="receipt-paper" style="max-width:210mm;margin:0 auto;background:#fff;">
+    <div class="receipt-header">
         <div>
-            <h4 class="fw-bold mb-1">@(tenant?.NameEn ?? "Surma Microcredit Management System")</h4>
-            <div class="small text-muted">@(tenant?.Address ?? Model.Branch?.Address ?? "")</div>
+            <h4 class="mb-0">@(tenant?.NameEn ?? "Surma Microcredit Management System")</h4>
+            <small>@(tenant?.Address ?? Model.Branch?.Address ?? "")</small>
         </div>
         <div class="text-end">
-            <div class="fw-bold text-navy text-uppercase">LOAN AGREEMENT &amp; APPLICATION FORM</div>
-            <div class="small text-muted">ঋণ চুক্তিপত্র ও আবেদন ফরম</div>
-            <div class="small mt-1">Loan ID: <strong>@Model.LoanCode</strong> &bull; Date: <strong>@Model.ApplicationDate.ToString("yyyy-MM-dd")</strong></div>
+            <strong class="text-navy">LOAN AGREEMENT &amp; APPLICATION FORM</strong><br />
+            <small>ঋণ চুক্তিপত্র ও আবেদন ফরম</small><br />
+            <small>Loan ID: <strong>@Model.LoanCode</strong> &bull; Date: <strong>@Model.ApplicationDate.ToString("yyyy-MM-dd")</strong></small>
         </div>
     </div>
 
-    <div class="mb-3">
-        <div class="fw-bold small mb-2">Borrower Information / ঋণগ্রহীতার তথ্য</div>
-        <table class="table table-bordered table-sm small mb-0">
-            <tbody>
-                <tr>
-                    <th class="bg-light" style="width:18%">Name</th>
-                    <td style="width:32%">@m?.FullName (@m?.MemberCode)</td>
-                    <th class="bg-light" style="width:18%">Father / Spouse</th>
-                    <td style="width:32%">@(m?.FatherOrSpouseName ?? "-")</td>
-                </tr>
-                <tr>
-                    <th class="bg-light">NID</th>
-                    <td>@(m?.NidNumber ?? "-")</td>
-                    <th class="bg-light">Mobile</th>
-                    <td>@(m?.Phone ?? "-")</td>
-                </tr>
-                <tr>
-                    <th class="bg-light">Present Address</th>
-                    <td>@(m?.PresentAddress ?? "-")</td>
-                    <th class="bg-light">Branch</th>
-                    <td>@(Model.Branch?.NameEn ?? "-")</td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
+    <h6 class="small fw-bold border-bottom pb-1">Borrower Information / ঋণগ্রহীতার তথ্য</h6>
+    <table class="table table-sm table-bordered small mb-3">
+        <tbody>
+            <tr>
+                <th style="width:22%">Name</th>
+                <td>@m?.FullName (@m?.MemberCode)</td>
+                <th style="width:22%">Father / Spouse</th>
+                <td>@(m?.FatherOrSpouseName ?? "-")</td>
+            </tr>
+            <tr>
+                <th>NID</th>
+                <td>@(m?.NidNumber ?? "-")</td>
+                <th>Mobile</th>
+                <td>@(m?.Phone ?? "-")</td>
+            </tr>
+            <tr>
+                <th>Present Address</th>
+                <td>@(m?.PresentAddress ?? "-")</td>
+                <th>Branch</th>
+                <td>@(Model.Branch?.NameEn ?? "-")</td>
+            </tr>
+        </tbody>
+    </table>
 
-    <div class="mb-3">
-        <div class="fw-bold small mb-2">Nominee Information / নমিনির তথ্য</div>
-        <table class="table table-bordered table-sm small mb-0">
-            <tbody>
-                <tr>
-                    <th class="bg-light" style="width:18%">Name</th>
-                    <td style="width:32%">@(nom?.FullName ?? "-")</td>
-                    <th class="bg-light" style="width:18%">Relationship</th>
-                    <td style="width:32%">@(nom?.Relation ?? "-")</td>
-                </tr>
-                <tr>
-                    <th class="bg-light">NID</th>
-                    <td>@(nom?.NidNumber ?? "-")</td>
-                    <th class="bg-light">Mobile</th>
-                    <td>@(nom?.Phone ?? "-")</td>
-                </tr>
-                <tr>
-                    <th class="bg-light">Address</th>
-                    <td colspan="3">@(nom?.Address ?? "-")</td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
+    <h6 class="small fw-bold border-bottom pb-1">Nominee Information / নমিনির তথ্য</h6>
+    <table class="table table-sm table-bordered small mb-3">
+        <tbody>
+            <tr>
+                <th style="width:22%">Name</th>
+                <td>@(nom?.FullName ?? "-")</td>
+                <th style="width:22%">Relationship</th>
+                <td>@(nom?.Relation ?? "-")</td>
+            </tr>
+            <tr>
+                <th>NID</th>
+                <td>@(nom?.NidNumber ?? "-")</td>
+                <th>Mobile</th>
+                <td>@(nom?.Phone ?? "-")</td>
+            </tr>
+            <tr>
+                <th>Address</th>
+                <td colspan="3">@(nom?.Address ?? "-")</td>
+            </tr>
+        </tbody>
+    </table>
 
-    <div class="mb-4">
-        <div class="fw-bold small mb-2">Loan Terms / ঋণের শর্তাবলী</div>
-        <table class="table table-bordered table-sm small mb-0">
-            <tbody>
-                <tr>
-                    <th class="bg-light" style="width:18%">Product</th>
-                    <td style="width:32%">@(Model.LoanProduct?.NameEn ?? "-")</td>
-                    <th class="bg-light" style="width:18%">Purpose</th>
-                    <td style="width:32%">@Model.Purpose</td>
-                </tr>
-                <tr>
-                    <th class="bg-light">Loan Amount</th>
-                    <td class="fw-bold">&#2547; @loanAmount.ToString("N2")</td>
-                    <th class="bg-light">Interest</th>
-                    <td>@Model.AnnualInterestRate% @Model.InterestMethod / @Model.RepaymentMethod</td>
-                </tr>
-                <tr>
-                    <th class="bg-light">Installments</th>
-                    <td>@Model.InstallmentCount (@Model.Frequency)</td>
-                    <th class="bg-light">Processing Fee</th>
-                    <td>&#2547; @procFee.ToString("N2")</td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
+    <h6 class="small fw-bold border-bottom pb-1">Loan Terms / ঋণের শর্তাবলী</h6>
+    <table class="table table-sm table-bordered small mb-3">
+        <tbody>
+            <tr>
+                <th style="width:22%">Product</th>
+                <td>@(Model.LoanProduct?.NameEn ?? "-")</td>
+                <th style="width:22%">Purpose</th>
+                <td>@Model.Purpose</td>
+            </tr>
+            <tr>
+                <th>Loan Amount</th>
+                <td class="fw-bold">&#2547; @loanAmount.ToString("N2")</td>
+                <th>Interest</th>
+                <td>@Model.AnnualInterestRate% @Model.InterestMethod / @Model.RepaymentMethod</td>
+            </tr>
+            <tr>
+                <th>Installments</th>
+                <td>@Model.InstallmentCount (@Model.Frequency)</td>
+                <th>Processing Fee</th>
+                <td>&#2547; @procFee.ToString("N2")</td>
+            </tr>
+        </tbody>
+    </table>
 
-    <div class="small mb-4" style="line-height:1.6;">
-        <div>I/We, the undersigned, confirm that the information given above is true, and agree to repay the loan with interest in the installments stated above. The nominee confirms consent to be the legal nominee of the borrower.</div>
-        <div class="text-muted mt-1">আমি/আমরা নিশ্চিত করছি যে উপরোক্ত তথ্য সত্য এবং নির্ধারিত কিস্তিতে সুদসহ ঋণ পরিশোধ করতে সম্মত আছি। নমিনি ঋণগ্রহীতার আইনগত নমিনি হিসেবে সম্মতি প্রদান করেছেন।</div>
-    </div>
+    <p class="small">
+        I/We, the undersigned, confirm that the information given above is true, and agree to repay the loan with interest in the installments stated above. The nominee confirms consent to be the legal nominee of the borrower.<br />
+        <span class="text-muted">আমি/আমরা নিশ্চিত করছি যে উপরোক্ত তথ্য সত্য এবং নির্ধারিত কিস্তিতে সুদসহ ঋণ পরিশোধ করতে সম্মত আছি। নমিনি ঋণগ্রহীতার আইনগত নমিনি হিসেবে সম্মতি প্রদান করেছেন।</span>
+    </p>
 
-    <div class="sig-grid pt-4 mt-4">
+    <div class="sig-grid">
         <div class="sig-box">
             <div class="sig-space"></div>
             <div class="sig-line"></div>

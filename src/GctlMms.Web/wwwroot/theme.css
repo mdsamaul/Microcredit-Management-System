@@ -107,5 +107,6 @@ a{color:var(--brand-700)}
 ::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#bcd6d1;border-radius:9px}::-webkit-scrollbar-thumb:hover{background:var(--brand-500)}
 @media (max-width:991px){.topbar{padding-inline:.75rem}.page-title{font-size:1.25rem}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media print{.main-content{animation:none}}
+@media print{.main-content{animation:none}.sidebar,.topbar,.sidebar-backdrop,.d-print-none{display:none!important}.main-wrapper{margin-left:0!important}.main-content{padding:0!important}.receipt-paper{border:0!important;box-shadow:none!important;max-width:100%!important;width:100%!important;margin:0!important;padding:0!important}}
+@page{size:A4 portrait;margin:12mm}
 
