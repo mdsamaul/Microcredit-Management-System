@@ -938,6 +938,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .HasPrecision(5, 2)
                         .HasColumnType("decimal(5,2)");
 
+                    b.Property<string>("SignatureBase64")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1679,6 +1682,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit");
 
                     b.Property<string>("SecurityStamp")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SignatureBase64")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<Guid>("TenantId")

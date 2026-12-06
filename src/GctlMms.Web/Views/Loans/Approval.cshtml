@@ -59,16 +59,21 @@
                             <td class="num-col fw-semibold text-success">@(l.ApprovedAmount > 0 ? $"৳ {l.ApprovedAmount:N2}" : "-")</td>
                             <td><span class="status-badge @badgeCls">&bull; @l.Status</span></td>
                             <td class="text-end">
-                                <button type="button" class="btn @(canEval ? "btn-navy" : "btn-outline-navy") btn-sm eval-loan-btn"
-                                        data-id="@l.Id"
-                                        data-code="@l.LoanCode"
-                                        data-member="@l.Member?.FullName (@l.Member?.MemberCode)"
-                                        data-req="@l.RequestedAmount"
-                                        data-rec="@(l.RecommendedAmount ?? l.RequestedAmount)"
-                                        data-caneval="@canEval.ToString().ToLower()"
-                                        data-hist="@histJson">
-                                    <i class="fa-solid fa-gavel me-1"></i>@(canEval ? "Evaluate" : "History")
-                                </button>
+                                <div class="d-inline-flex gap-1">
+                                    <button type="button" class="btn @(canEval ? "btn-navy" : "btn-outline-navy") btn-sm eval-loan-btn"
+                                            data-id="@l.Id"
+                                            data-code="@l.LoanCode"
+                                            data-member="@l.Member?.FullName (@l.Member?.MemberCode)"
+                                            data-req="@l.RequestedAmount"
+                                            data-rec="@(l.RecommendedAmount ?? l.RequestedAmount)"
+                                            data-caneval="@canEval.ToString().ToLower()"
+                                            data-hist="@histJson">
+                                        <i class="fa-solid fa-gavel me-1"></i>@(canEval ? "Evaluate" : "History")
+                                    </button>
+                                    <a asp-controller="LoansMvc" asp-action="Agreement" asp-route-id="@l.Id" target="_blank" class="btn btn-outline-secondary btn-sm" title="Print Loan Agreement">
+                                        <i class="fa-solid fa-print"></i>
+                                    </a>
+                                </div>
                             </td>
                         </tr>
                     }
