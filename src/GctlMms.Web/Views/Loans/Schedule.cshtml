@@ -2,6 +2,7 @@
 @{
     var allLoans = ViewBag.AllLoans as List<Loan> ?? new();
     var rows = Model.ScheduleItems.OrderBy(x => x.InstallmentNo).ToList();
+    var totalPrincipal = rows.Sum(r => r.PrincipalDue);
     var totalInterest = rows.Sum(r => r.InterestDue);
     var totalPayable = rows.Sum(r => r.TotalDue);
     var firstInst = rows.FirstOrDefault()?.TotalDue ?? 0m;
@@ -15,13 +16,13 @@
         <h1 class="page-title"><i class="fa-solid fa-table-list text-primary me-2"></i>Loan Schedule &amp; Interest Engine</h1>
         <div class="page-subtitle">Inspect live loan repayment schedules OR run the interactive Flat / Declining / EMI / Equal Principal simulator</div>
     </div>
-    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+    <button type="button" class="btn btn-outline-navy btn-sm d-print-none" onclick="window.print()">
         <i class="fa-solid fa-print me-1"></i>Print Schedule
     </button>
 </div>
 
 <!-- Mode / Select Existing Loan -->
-<div class="mms-card mb-3">
+<div class="mms-card mb-3 d-print-none">
     <div class="mms-card-body d-flex flex-wrap justify-content-between align-items-end gap-3">
         <div style="min-width:300px;flex:1;max-width:520px;">
             <label class="form-label small fw-semibold mb-1">Mode / Select Existing Loan</label>
@@ -105,60 +106,18 @@
                     </tr>
                 }
             </tbody>
+            <tfoot>
+                <tr class="table-light fw-bold">
+                    <td colspan="3">TOTAL (@rows.Count Installments)</td>
+                    <td class="num-col">&#2547; @totalPrincipal.ToString("N2")</td>
+                    <td class="num-col">&#2547; @totalInterest.ToString("N2")</td>
+                    <td class="num-col">&#2547; @totalPayable.ToString("N2")</td>
+                    <td class="num-col text-success">&#2547; @totalPaid.ToString("N2")</td>
+                    <td class="num-col text-danger">&#2547; @totalOut.ToString("N2")</td>
+                    <td></td>
+                </tr>
+            </tfoot>
         </table>
-    </div>
-</div>
-
-@{
-    var nom = Model.Member?.Nominee;
-    var officerSig = ViewBag.OfficerSig as string;
-    var officerName = ViewBag.OfficerName as string ?? "";
-    var managerSig = ViewBag.ManagerSig as string;
-    var managerName = ViewBag.ManagerName as string ?? "";
-}
-<div class="mms-card mt-3">
-    <div class="mms-card-body">
-        <div class="sig-grid mt-0 pt-0">
-            <div class="sig-box">
-                <div class="sig-space"></div>
-                <div class="sig-line"></div>
-                <div class="sig-role">Borrower / Member Signature</div>
-                <div class="sig-role-bn">সদস্য / ঋণগ্রহীতার স্বাক্ষর</div>
-                <div class="sig-name">@Model.Member?.FullName</div>
-                <div class="sig-date">Date / তারিখ: ____________</div>
-            </div>
-            <div class="sig-box">
-                <div class="sig-space">
-                    @if (!string.IsNullOrEmpty(nom?.SignatureBase64)) { <img src="@nom.SignatureBase64" class="sig-img" alt="Nominee Signature" /> }
-                </div>
-                <div class="sig-line"></div>
-                <div class="sig-role">Nominee Signature</div>
-                <div class="sig-role-bn">নমিনির স্বাক্ষর</div>
-                @if (!string.IsNullOrEmpty(nom?.FullName)) { <div class="sig-name">@nom.FullName</div> }
-                @if (!string.IsNullOrEmpty(nom?.Relation)) { <div class="sig-note">Relation: @nom.Relation</div> }
-                <div class="sig-date">Date / তারিখ: ____________</div>
-            </div>
-            <div class="sig-box">
-                <div class="sig-space">
-                    @if (!string.IsNullOrEmpty(officerSig)) { <img src="@officerSig" class="sig-img" alt="Loan Officer Signature" /> }
-                </div>
-                <div class="sig-line"></div>
-                <div class="sig-role">Loan Officer</div>
-                <div class="sig-role-bn">ঋণ কর্মকর্তা</div>
-                @if (!string.IsNullOrEmpty(officerName)) { <div class="sig-name">@officerName</div> }
-                <div class="sig-date">Date / তারিখ: ____________</div>
-            </div>
-            <div class="sig-box">
-                <div class="sig-space">
-                    @if (!string.IsNullOrEmpty(managerSig)) { <img src="@managerSig" class="sig-img" alt="Branch Manager Signature" /> }
-                </div>
-                <div class="sig-line"></div>
-                <div class="sig-role">Branch Manager</div>
-                <div class="sig-role-bn">শাখা ব্যবস্থাপক</div>
-                @if (!string.IsNullOrEmpty(managerName)) { <div class="sig-name">@managerName</div> }
-                <div class="sig-date">Date / তারিখ: ____________</div>
-            </div>
-        </div>
     </div>
 </div>
 
