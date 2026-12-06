@@ -4,6 +4,11 @@
     var recentTx = ViewBag.RecentTransactions as List<DashboardTxRow> ?? new List<DashboardTxRow>();
     var tasks = ViewBag.PendingTasks as List<DashboardTaskRow> ?? new List<DashboardTaskRow>();
     var totalOverdue = (decimal)(ViewBag.TotalOverdue ?? 0m);
+    var par30Amt = (decimal)(ViewBag.Par30Amt ?? 0m);
+    var par30Pct = (decimal)(ViewBag.Par30Pct ?? 0m);
+    var par1Pct = (decimal)(ViewBag.Par1Pct ?? 0m);
+    var netSurplus = (decimal)(ViewBag.NetSurplus ?? 0m);
+    var isTrialBalanced = (bool)(ViewBag.IsTrialBalanced ?? true);
     var userRole = User.Claims.FirstOrDefault(c => c.Type == System.Security.Claims.ClaimTypes.Role)?.Value ?? "Admin";
 }
 
@@ -14,9 +19,9 @@
         <div class="hero-sub">Real-time portfolio health, installment recovery, member savings liability &amp; double-entry cash position</div>
     </div>
     <div class="d-flex flex-wrap gap-2 position-relative" style="z-index:1;">
-        <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-user-plus me-1"></i>Member Registration</a>
-        <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-hero-light btn-sm"><i class="fa-solid fa-coins me-1 text-success"></i>Daily Installment Collection</a>
-        <a asp-controller="LoansMvc" asp-action="Index" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-plus me-1"></i>Loan Application</a>
+        <a asp-controller="MembersMvc" asp-action="Index" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-user-plus me-1"></i>Members</a>
+        <a asp-controller="CollectionsMvc" asp-action="Index" class="btn btn-hero-light btn-sm"><i class="fa-solid fa-coins me-1 text-success"></i>Collect</a>
+        <a asp-controller="LoansMvc" asp-action="Application" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-file-signature me-1"></i>New Loan</a>
         <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-hero-glass btn-sm"><i class="fa-solid fa-calculator me-1"></i>Calculator</a>
     </div>
 </div>
@@ -27,21 +32,13 @@
         <div class="min-w-0">
             <div class="kpi-label">Total Members</div>
             <div class="kpi-value">@ViewBag.TotalMembers</div>
-            <div class="kpi-sub text-truncate">Head Office (All Branches)</div>
+            <div class="kpi-sub text-truncate">@ViewBag.ActiveMembers Active (@ViewBag.ActiveRatio%)</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
     </div>
-    <div class="kpi-card kpi-green">
-        <div class="min-w-0">
-            <div class="kpi-label">Active Members</div>
-            <div class="kpi-value">@ViewBag.ActiveMembers</div>
-            <div class="kpi-sub text-truncate">@ViewBag.ActiveRatio% active ratio</div>
-        </div>
-        <div class="kpi-icon"><i class="fa-solid fa-user-check"></i></div>
-    </div>
     <div class="kpi-card kpi-blue">
         <div class="min-w-0">
-            <div class="kpi-label">Total Active Loans</div>
+            <div class="kpi-label">Active Loans</div>
             <div class="kpi-value">@ViewBag.ActiveLoansCount</div>
             <div class="kpi-sub text-truncate">@ViewBag.AwaitingDisbCount awaiting disbursement</div>
         </div>
@@ -49,7 +46,7 @@
     </div>
     <div class="kpi-card">
         <div class="min-w-0">
-            <div class="kpi-label">Total Loan Disbursement</div>
+            <div class="kpi-label">Total Disbursed</div>
             <div class="kpi-value">৳ @(((decimal)ViewBag.TotalDisbursed).ToString("N2"))</div>
             <div class="kpi-sub text-truncate">Cumulative principal</div>
         </div>
@@ -57,9 +54,9 @@
     </div>
     <div class="kpi-card kpi-amber">
         <div class="min-w-0">
-            <div class="kpi-label">Total Outstanding Loans</div>
+            <div class="kpi-label">Gross Loan Portfolio</div>
             <div class="kpi-value">৳ @(((decimal)ViewBag.TotalOutstanding).ToString("N2"))</div>
-            <div class="kpi-sub text-truncate">Principal receivable</div>
+            <div class="kpi-sub text-truncate">Outstanding principal</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-file-invoice-dollar"></i></div>
     </div>
@@ -75,31 +72,31 @@
         <div class="min-w-0">
             <div class="kpi-label">Today's Savings</div>
             <div class="kpi-value">৳ @(((decimal)ViewBag.TodaySavings).ToString("N2"))</div>
-            <div class="kpi-sub text-truncate">Liability deposits today</div>
+            <div class="kpi-sub text-truncate">Liability 2010 inflow</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-piggy-bank"></i></div>
     </div>
     <div class="kpi-card kpi-blue">
         <div class="min-w-0">
-            <div class="kpi-label">Total Savings Balance</div>
+            <div class="kpi-label">Total Savings Liability</div>
             <div class="kpi-value">৳ @(((decimal)ViewBag.TotalSavings).ToString("N2"))</div>
             <div class="kpi-sub text-truncate">Member liability (2010)</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-vault"></i></div>
     </div>
-    <div class="kpi-card @(totalOverdue > 0m ? "kpi-red" : "kpi-green")">
+    <div class="kpi-card @(par30Amt > 0m ? "kpi-red" : "kpi-green")">
         <div class="min-w-0">
-            <div class="kpi-label">Total Overdue Amount</div>
-            <div class="kpi-value">৳ @totalOverdue.ToString("N2")</div>
-            <div class="kpi-sub text-truncate">@(totalOverdue > 0m ? "Action required" : "Zero overdue")</div>
+            <div class="kpi-label">PAR &gt; 30 Days</div>
+            <div class="kpi-value">@par30Pct%</div>
+            <div class="kpi-sub text-truncate">৳ @par30Amt.ToString("N2") principal at risk</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
     </div>
-    <div class="kpi-card kpi-amber">
+    <div class="kpi-card @(totalOverdue > 0m ? "kpi-red" : "kpi-green")">
         <div class="min-w-0">
-            <div class="kpi-label">Pending Loan Applications</div>
-            <div class="kpi-value">@ViewBag.PendingApps</div>
-            <div class="kpi-sub text-truncate">Loan queue</div>
+            <div class="kpi-label">Total Overdue</div>
+            <div class="kpi-value">৳ @totalOverdue.ToString("N2")</div>
+            <div class="kpi-sub text-truncate">PAR&gt;1: @par1Pct%</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-clock"></i></div>
     </div>
@@ -107,17 +104,25 @@
         <div class="min-w-0">
             <div class="kpi-label">Pending Approvals</div>
             <div class="kpi-value">@ViewBag.PendingApprovals</div>
-            <div class="kpi-sub text-truncate">Loans, KYC &amp; Withdrawals</div>
+            <div class="kpi-sub text-truncate">@ViewBag.PendingApps loans in queue</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-list-check"></i></div>
     </div>
     <div class="kpi-card kpi-green">
         <div class="min-w-0">
-            <div class="kpi-label">Cash Balance</div>
+            <div class="kpi-label">Cash in Hand (1010)</div>
             <div class="kpi-value">৳ @(((decimal)ViewBag.CashBalance).ToString("N2"))</div>
-            <div class="kpi-sub text-truncate">Bank: ৳ @(((decimal)ViewBag.BankBalance).ToString("N2"))</div>
+            <div class="kpi-sub text-truncate">Bank (1020): ৳ @(((decimal)ViewBag.BankBalance).ToString("N2"))</div>
         </div>
         <div class="kpi-icon"><i class="fa-solid fa-wallet"></i></div>
+    </div>
+    <div class="kpi-card @(netSurplus >= 0m ? "kpi-green" : "kpi-red")">
+        <div class="min-w-0">
+            <div class="kpi-label">Net Surplus / (Deficit)</div>
+            <div class="kpi-value">৳ @netSurplus.ToString("N2")</div>
+            <div class="kpi-sub text-truncate">@(isTrialBalanced ? "Ledger Balanced ✓" : "Check Ledger")</div>
+        </div>
+        <div class="kpi-icon"><i class="fa-solid fa-scale-balanced"></i></div>
     </div>
 </div>
 
@@ -265,9 +270,9 @@
             datasets: [{
                 label: 'Disbursed (৳)',
                 data: mDisb,
-                borderColor: '#4f46e5',
-                backgroundColor: 'rgba(79, 70, 229, 0.12)',
-                pointBackgroundColor: '#4f46e5',
+                borderColor: '#0d9488',
+                backgroundColor: 'rgba(13, 148, 136, 0.14)',
+                pointBackgroundColor: '#0f766e',
                 pointRadius: 4,
                 fill: true,
                 tension: 0.36
@@ -281,7 +286,7 @@
         data: {
             labels: mLabels,
             datasets: [
-                { label: 'Deposits (৳)', data: mSavDep, backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 24 },
+                { label: 'Deposits (৳)', data: mSavDep, backgroundColor: '#0d9488', borderRadius: 6, maxBarThickness: 24 },
                 { label: 'Withdrawals (৳)', data: mSavWith, backgroundColor: '#f59e0b', borderRadius: 6, maxBarThickness: 24 }
             ]
         },
@@ -298,7 +303,7 @@
         data: {
             labels: bLabels,
             datasets: [
-                { label: 'Loan Portfolio (৳)', data: bDisb, backgroundColor: '#4f46e5', borderRadius: 6, maxBarThickness: 24 },
+                { label: 'Loan Portfolio (৳)', data: bDisb, backgroundColor: '#0d9488', borderRadius: 6, maxBarThickness: 24 },
                 { label: 'Collections (৳)', data: bCol, backgroundColor: '#10b981', borderRadius: 6, maxBarThickness: 24 },
                 { label: 'Savings Liability (৳)', data: bSav, backgroundColor: '#0ea5e9', borderRadius: 6, maxBarThickness: 24 }
             ]
