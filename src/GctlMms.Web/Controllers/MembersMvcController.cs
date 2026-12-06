@@ -50,6 +50,10 @@ public class MembersMvcController : Controller
             .GroupBy(s => s.MemberId)
             .Select(g => new { MemberId = g.Key, Bal = g.Sum(x => x.Balance) })
             .ToDictionaryAsync(x => x.MemberId, x => x.Bal);
+        ViewBag.Branches = await _db.Branches.AsNoTracking()
+            .Where(b => b.IsActive)
+            .OrderBy(b => b.BranchCode)
+            .ToListAsync();
 
         return View("~/Views/Members/Index.cshtml", members);
     }
@@ -226,7 +230,8 @@ public class MembersMvcController : Controller
         Guid id, Guid branchId, string fullName, string? fullNameBn, string fatherOrSpouseName,
         DateOnly dateOfBirth, string gender, string occupation, decimal monthlyIncome,
         string phone, string? email, string presentAddress, string permanentAddress,
-        string? nidNumber, bool nidVerified, string? nomineeName, string? nomineeRelation, string? nomineePhone)
+        string? nidNumber, bool nidVerified, string? nomineeName, string? nomineeRelation, string? nomineePhone,
+        bool returnToIndex = false)
     {
         var member = await _db.Members.Include(m => m.Nominee).FirstOrDefaultAsync(m => m.Id == id);
         if (member is null) return NotFound();
@@ -276,6 +281,8 @@ public class MembersMvcController : Controller
 
         await _db.SaveChangesAsync();
         TempData["Success"] = $"Member profile {member.MemberCode} updated successfully!";
+        if (returnToIndex)
+            return RedirectToAction(nameof(Index));
         return RedirectToAction(nameof(Details), new { id = member.Id });
     }
 

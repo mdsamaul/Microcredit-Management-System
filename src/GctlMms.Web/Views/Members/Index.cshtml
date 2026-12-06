@@ -2,8 +2,12 @@
 @{
     var loanCounts = ViewBag.LoanCounts as Dictionary<Guid, int> ?? new();
     var savTotals = ViewBag.SavingsTotals as Dictionary<Guid, decimal> ?? new();
+    var branches = ViewBag.Branches as List<Branch> ?? new();
     var stFilter = ViewBag.StatusFilter as MemberStatus?;
     var vfFilter = ViewBag.VerifyFilter as KycVerificationStatus?;
+    var canEdit = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+               || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager)
+               || User.IsInRole(GctlMms.Domain.Enums.AppRoles.LoanOfficer);
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -97,9 +101,36 @@
                             <td class="num-col fw-semibold text-success">৳ @savBal.ToString("N2")</td>
                             <td class="text-end">
                                 <div class="btn-group btn-group-sm">
-                                    <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy" title="Profile &amp; Edit">
+                                    <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy" title="View Profile">
                                         <i class="fa-solid fa-eye"></i>
                                     </a>
+                                    @if (canEdit)
+                                    {
+                                        <button type="button"
+                                                class="btn btn-outline-primary btn-edit-member"
+                                                title="Edit Member"
+                                                data-id="@m.Id"
+                                                data-code="@m.MemberCode"
+                                                data-branch="@m.BranchId"
+                                                data-name="@m.FullName"
+                                                data-name-bn="@(m.FullNameBn ?? "")"
+                                                data-father="@m.FatherOrSpouseName"
+                                                data-dob="@m.DateOfBirth.ToString("yyyy-MM-dd")"
+                                                data-gender="@m.Gender"
+                                                data-occupation="@m.Occupation"
+                                                data-income="@m.MonthlyIncome.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                                                data-phone="@m.Phone"
+                                                data-email="@(m.Email ?? "")"
+                                                data-present="@m.PresentAddress"
+                                                data-permanent="@m.PermanentAddress"
+                                                data-nid="@m.NidNumber"
+                                                data-nid-verified="@(m.NidVerified ? "true" : "false")"
+                                                data-nominee-name="@(m.Nominee?.FullName ?? "")"
+                                                data-nominee-relation="@(m.Nominee?.Relation ?? "")"
+                                                data-nominee-phone="@(m.Nominee?.Phone ?? "")">
+                                            <i class="fa-solid fa-pen-to-square"></i>
+                                        </button>
+                                    }
                                     @if (m.VerificationStatus != KycVerificationStatus.Verified)
                                     {
                                         <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
@@ -125,3 +156,147 @@
         </table>
     </div>
 </div>
+
+@if (canEdit)
+{
+    <div class="modal fade" id="editMemberModal" tabindex="-1" aria-labelledby="editMemberModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <form method="post" asp-controller="MembersMvc" asp-action="UpdateProfile" class="modal-content">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="em-id" />
+                <input type="hidden" name="returnToIndex" value="true" />
+                <div class="modal-header bg-navy text-white">
+                    <h5 class="modal-title" id="editMemberModalLabel">
+                        <i class="fa-solid fa-pen-to-square me-2"></i>Edit Member <span id="em-code-badge" class="badge bg-light text-dark ms-2"></span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Full Name (English) *</label>
+                            <input type="text" name="fullName" id="em-name" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Full Name (Bangla)</label>
+                            <input type="text" name="fullNameBn" id="em-name-bn" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Father / Spouse Name *</label>
+                            <input type="text" name="fatherOrSpouseName" id="em-father" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Date of Birth *</label>
+                            <input type="date" name="dateOfBirth" id="em-dob" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Gender *</label>
+                            <select name="gender" id="em-gender" class="form-select form-select-sm">
+                                <option value="Female">Female</option>
+                                <option value="Male">Male</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Mobile Number *</label>
+                            <input type="text" name="phone" id="em-phone" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Email (Optional)</label>
+                            <input type="email" name="email" id="em-email" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Branch *</label>
+                            <select name="branchId" id="em-branch" class="form-select form-select-sm" required>
+                                @foreach (var b in branches)
+                                {
+                                    <option value="@b.Id">@b.NameEn (@b.BranchCode)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Occupation *</label>
+                            <input type="text" name="occupation" id="em-occupation" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Monthly Income (৳) *</label>
+                            <input type="number" step="0.01" min="0" name="monthlyIncome" id="em-income" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Present Address *</label>
+                            <input type="text" name="presentAddress" id="em-present" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Permanent Address *</label>
+                            <input type="text" name="permanentAddress" id="em-permanent" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">NID Number</label>
+                            <input type="text" name="nidNumber" id="em-nid" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-6 d-flex align-items-end">
+                            <div class="form-check mb-1">
+                                <input class="form-check-input" type="checkbox" name="nidVerified" value="true" id="em-nid-verified" />
+                                <label class="form-check-label small fw-semibold" for="em-nid-verified">NID Verified</label>
+                            </div>
+                        </div>
+                        <div class="col-12 mt-2 pt-2 border-top">
+                            <div class="small fw-bold text-muted mb-1">Nominee Information</div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Nominee Name</label>
+                            <input type="text" name="nomineeName" id="em-nominee-name" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Relation</label>
+                            <input type="text" name="nomineeRelation" id="em-nominee-relation" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Nominee Phone</label>
+                            <input type="text" name="nomineePhone" id="em-nominee-phone" class="form-control form-control-sm" />
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm fw-semibold">
+                        <i class="fa-solid fa-floppy-disk me-1"></i>Save Changes
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const modalEl = document.getElementById('editMemberModal');
+            if (!modalEl) return;
+
+            document.querySelectorAll('.btn-edit-member').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    document.getElementById('em-id').value = btn.dataset.id || '';
+                    document.getElementById('em-code-badge').textContent = btn.dataset.code || '';
+                    document.getElementById('em-branch').value = btn.dataset.branch || '';
+                    document.getElementById('em-name').value = btn.dataset.name || '';
+                    document.getElementById('em-name-bn').value = btn.dataset.nameBn || '';
+                    document.getElementById('em-father').value = btn.dataset.father || '';
+                    document.getElementById('em-dob').value = btn.dataset.dob || '';
+                    document.getElementById('em-gender').value = btn.dataset.gender || 'Female';
+                    document.getElementById('em-occupation').value = btn.dataset.occupation || '';
+                    document.getElementById('em-income').value = btn.dataset.income || '0';
+                    document.getElementById('em-phone').value = btn.dataset.phone || '';
+                    document.getElementById('em-email').value = btn.dataset.email || '';
+                    document.getElementById('em-present').value = btn.dataset.present || '';
+                    document.getElementById('em-permanent').value = btn.dataset.permanent || '';
+                    document.getElementById('em-nid').value = btn.dataset.nid || '';
+                    document.getElementById('em-nid-verified').checked = btn.dataset.nidVerified === 'true';
+                    document.getElementById('em-nominee-name').value = btn.dataset.nomineeName || '';
+                    document.getElementById('em-nominee-relation').value = btn.dataset.nomineeRelation || '';
+                    document.getElementById('em-nominee-phone').value = btn.dataset.nomineePhone || '';
+
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                });
+            });
+        });
+    </script>
+}
