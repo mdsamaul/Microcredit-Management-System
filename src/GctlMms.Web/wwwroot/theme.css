@@ -28,6 +28,7 @@ a{color:var(--brand-700)}
 
 /* Sidebar */
 .sidebar{background:linear-gradient(180deg,var(--sidebar-bg-top),var(--sidebar-bg-bottom));border-right:1px solid rgba(255,255,255,.05)}
+.sidebar-header{height:var(--topbar-height,68px);padding:0 18px;box-sizing:border-box}
 .sidebar-brand-icon{background:linear-gradient(135deg,#2dd4bf,#0d9488);color:#042f2c;font-weight:800;border-radius:10px;box-shadow:0 6px 14px -4px rgba(45,212,191,.6)}
 .sidebar-role-badge{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);border-radius:10px}
 .role-dot{background:#34d399;box-shadow:0 0 0 3px rgba(52,211,153,.22)}
