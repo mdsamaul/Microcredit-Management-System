@@ -301,6 +301,12 @@
                     btn.closest('.nav-group')?.classList.toggle('open');
                 });
             });
+
+            document.addEventListener('show.bs.modal', function (e) {
+                if (e.target && e.target.parentElement !== document.body) {
+                    document.body.appendChild(e.target);
+                }
+            });
         })();
     </script>
     @await RenderSectionAsync("Scripts", required: false)

@@ -24,14 +24,16 @@ public class MembersMvcController : Controller
         _userManager = userManager;
     }
 
-    public async Task<IActionResult> Index(string? search, MemberStatus? status, KycVerificationStatus? verificationStatus)
+    public async Task<IActionResult> Index(string? search, MemberStatus? status, KycVerificationStatus? verificationStatus, Guid? branchId)
     {
         ViewData["Title"] = "Member List";
         ViewBag.Search = search;
         ViewBag.StatusFilter = status;
         ViewBag.VerifyFilter = verificationStatus;
+        ViewBag.BranchFilter = branchId;
 
         var q = _db.Members.AsNoTracking().Include(m => m.Branch).Include(m => m.Nominee).AsQueryable();
+        if (branchId.HasValue) q = q.Where(m => m.BranchId == branchId.Value);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var s = search.Trim();
