@@ -127,8 +127,7 @@ else if (activeTab == "periodic")
                     <option value="ALL">All Frequencies</option>
                     <option value="Daily">Daily Savings</option>
                     <option value="Weekly">Weekly Savings</option>
-                    <option value="Dps">DPS Savings</option>
-                    <option value="General">General Savings</option>
+                    <option value="Monthly">Monthly / DPS</option>
                 </select>
                 <input type="date" name="depositDate" class="form-control form-control-sm" style="width:160px" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
             </div>
@@ -143,7 +142,7 @@ else if (activeTab == "periodic")
                         <th style="width:40px;"><input type="checkbox" id="sp-chk-all" checked /></th>
                         <th>Account</th>
                         <th>Member</th>
-                        <th>Type</th>
+                        <th>Frequency</th>
                         <th class="num-col">Current Balance</th>
                         <th class="num-col" style="width:170px;">Deposit Today (&#2547;)</th>
                     </tr>
@@ -153,18 +152,21 @@ else if (activeTab == "periodic")
                     {
                         foreach (var a in Model)
                         {
-                            var defAmt = a.AccountType == SavingsAccountType.Daily ? 50m : (a.AccountType == SavingsAccountType.Weekly ? 200m : 500m);
-                            <tr class="sp-row" data-type="@a.AccountType">
+                            var freq = string.IsNullOrWhiteSpace(a.CollectionFrequency)
+                                ? (a.AccountType == SavingsAccountType.Daily ? "Daily" : (a.AccountType == SavingsAccountType.Dps ? "Monthly" : "Weekly"))
+                                : a.CollectionFrequency;
+                            var defAmt = freq == "Daily" ? 100m : 250m;
+                            <tr class="sp-row" data-type="@freq">
                                 <td>
                                     <input type="checkbox" class="sp-row-chk" name="selectedAccountIds" value="@a.Id" checked />
                                     <input type="hidden" name="accountIds" value="@a.Id" />
                                 </td>
                                 <td><code>@a.AccountNo</code></td>
                                 <td class="fw-semibold small">@a.Member?.FullName <div class="xsmall text-muted">@a.Member?.MemberCode</div></td>
-                                <td class="xsmall">@a.AccountType</td>
+                                <td><span class="badge bg-light text-dark border">@freq</span></td>
                                 <td class="num-col fw-semibold">&#2547; @a.Balance.ToString("N2")</td>
                                 <td class="num-col">
-                                    <input type="number" step="0.01" min="0" name="amounts" class="form-control form-control-sm text-end fw-bold" value="@defAmt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)" />
+                                    <input type="number" step="0.01" min="0" name="amounts" class="form-control form-control-sm text-end fw-bold" value="@defAmt.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" />
                                 </td>
                             </tr>
                         }
