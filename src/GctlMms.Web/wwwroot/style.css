@@ -1392,6 +1392,9 @@ h1, h2, h3, h4, h5, h6, .kpi-value, .page-title, .brand-pill-card {
   .main-content {
     padding: 0 !important;
   }
+  body.printing-area #app-shell {
+    display: none !important;
+  }
   #print-area {
     display: block !important;
     width: 100% !important;

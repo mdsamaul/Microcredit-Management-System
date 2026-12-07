@@ -66,14 +66,96 @@ public class AccountingMvcController : Controller
         ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
         ViewBag.Vouchers = await _db.Vouchers.AsNoTracking()
             .Include(v => v.Branch)
+            .Include(v => v.Lines).ThenInclude(l => l.Account)
             .OrderByDescending(v => v.PostingDate).ThenByDescending(v => v.CreatedAtUtc)
-            .Take(40)
+            .Take(50)
             .ToListAsync();
 
         var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
         ViewBag.OrgName = tenant?.NameEn ?? "Surma Microcredit Management System";
 
         return View("~/Views/Accounting/Index.cshtml", coa);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostVoucher(
+        Guid branchId,
+        VoucherType voucherType,
+        DateOnly? postingDate,
+        string narration,
+        List<Guid> accountIds,
+        List<decimal> debits,
+        List<decimal> credits,
+        List<string?>? memos)
+    {
+        if (string.IsNullOrWhiteSpace(narration) || accountIds is null || accountIds.Count < 2)
+        {
+            TempData["Error"] = "Narration and at least 2 voucher lines are required.";
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
+
+        var lines = new List<VoucherLine>();
+        for (int i = 0; i < accountIds.Count; i++)
+        {
+            var dr = i < debits.Count ? Math.Round(Math.Max(0m, debits[i]), 2, MidpointRounding.AwayFromZero) : 0m;
+            var cr = i < credits.Count ? Math.Round(Math.Max(0m, credits[i]), 2, MidpointRounding.AwayFromZero) : 0m;
+            if (dr == 0m && cr == 0m) continue;
+            if (dr > 0m && cr > 0m)
+            {
+                TempData["Error"] = "A voucher line cannot have both Debit and Credit amounts.";
+                return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+            }
+            var memo = memos != null && i < memos.Count && !string.IsNullOrWhiteSpace(memos[i])
+                ? memos[i]!.Trim()
+                : narration.Trim();
+            lines.Add(new VoucherLine
+            {
+                TenantId = _tenant.TenantId,
+                AccountId = accountIds[i],
+                Debit = dr,
+                Credit = cr,
+                Memo = memo
+            });
+        }
+
+        var totalDr = lines.Sum(l => l.Debit);
+        var totalCr = lines.Sum(l => l.Credit);
+        if (lines.Count < 2 || totalDr <= 0m || Math.Abs(totalDr - totalCr) >= 0.01m)
+        {
+            TempData["Error"] = $"Voucher must have at least 2 active lines and Total Debit (৳ {totalDr:N2}) must equal Total Credit (৳ {totalCr:N2}).";
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
+
+        var voucherNo = await NextVoucherNoAsync(voucherType);
+        var postDate = postingDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+
+        _db.Vouchers.Add(new Voucher
+        {
+            TenantId = _tenant.TenantId,
+            BranchId = branchId,
+            VoucherNo = voucherNo,
+            VoucherType = voucherType,
+            PostingDate = postDate,
+            Narration = narration.Trim(),
+            TotalDebit = totalDr,
+            TotalCredit = totalCr,
+            Status = VoucherStatus.Posted,
+            PostedBy = _tenant.UserName ?? "system",
+            Lines = lines
+        });
+        _db.AuditLogs.Add(new AuditLog
+        {
+            TenantId = _tenant.TenantId, BranchId = branchId, Module = "Accounts & Finance",
+            Action = $"Posted {voucherType} Voucher", RefId = voucherNo,
+            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
+            Details = $"{voucherNo}: {totalDr:N2} — {narration.Trim()}"
+        });
+
+        await _db.SaveChangesAsync();
+        TempData["Success"] = $"Voucher {voucherNo} posted successfully (৳ {totalDr:N2})!";
+        return RedirectToAction(nameof(Index), new { tab = "vouchers" });
     }
 
     [HttpPost]
