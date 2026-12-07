@@ -30,7 +30,7 @@ public class AccountingMvcController : Controller
 
         var coa = await _db.ChartOfAccounts.AsNoTracking().OrderBy(c => c.AccountCode).ToListAsync();
         var rawSums = await _db.VoucherLines.AsNoTracking()
-            .Where(l => l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
+            .Where(l => l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed))
             .GroupBy(l => l.AccountId)
             .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
             .ToDictionaryAsync(x => x.AccountId, x => new AccountSumDto(x.Dr, x.Cr));
@@ -51,7 +51,7 @@ public class AccountingMvcController : Controller
             ? new List<LedgerEntryRow>()
             : await _db.VoucherLines.AsNoTracking()
                 .Include(l => l.Voucher!).ThenInclude(v => v.Branch)
-                .Where(l => l.AccountId == selectedAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
+                .Where(l => l.AccountId == selectedAcc.Id && l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed))
                 .OrderBy(l => l.Voucher!.PostingDate).ThenBy(l => l.CreatedAtUtc)
                 .Select(l => new LedgerEntryRow(
                     l.Voucher!.PostingDate,
@@ -68,67 +68,10 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "bank")
         {
-            var bankDefs = BuildBankDefs(activeBranches);
             var bankAcc = coa.FirstOrDefault(a => a.AccountCode == "1020");
-            var bankBalances = bankDefs.ToDictionary(b => b.Code, _ => 0m);
-            var bankTxs = new List<BankTxRow>();
-
-            if (bankAcc is not null)
-            {
-                var bLines = await _db.VoucherLines.AsNoTracking()
-                    .Include(l => l.Voucher!).ThenInclude(v => v.Branch)
-                    .Where(l => l.AccountId == bankAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
-                    .OrderBy(l => l.Voucher!.PostingDate).ThenBy(l => l.CreatedAtUtc)
-                    .ToListAsync();
-
-                var seenTransfers = new HashSet<Guid>();
-                foreach (var l in bLines)
-                {
-                    var v = l.Voucher!;
-                    var narr = string.IsNullOrWhiteSpace(l.Memo) ? v.Narration : l.Memo;
-                    var brCode = v.Branch?.BranchCode ?? "";
-
-                    if (narr.StartsWith("Inter-Bank Transfer ", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var arrowIdx = narr.IndexOf("->", StringComparison.Ordinal);
-                        var colonIdx = narr.IndexOf(':', Math.Max(0, arrowIdx));
-                        var srcName = arrowIdx > 20 ? narr[20..arrowIdx].Trim() : "";
-                        var dstName = (arrowIdx > 0 && colonIdx > arrowIdx) ? narr[(arrowIdx + 2)..colonIdx].Trim() : "";
-                        var srcBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, srcName, StringComparison.OrdinalIgnoreCase));
-                        var dstBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, dstName, StringComparison.OrdinalIgnoreCase));
-                        if (l.Credit > 0 && srcBank != null) bankBalances[srcBank.Code] -= l.Credit;
-                        if (l.Debit > 0 && dstBank != null) bankBalances[dstBank.Code] += l.Debit;
-
-                        if (seenTransfers.Add(v.Id))
-                        {
-                            var rem = colonIdx > 0 ? narr[(colonIdx + 1)..].Trim() : narr;
-                            bankTxs.Add(new BankTxRow(v.PostingDate, v.VoucherNo, $"{srcBank?.BankName ?? srcName} → {dstBank?.BankName ?? dstName}", "Transfer", l.Debit > 0 ? l.Debit : l.Credit, rem));
-                        }
-                    }
-                    else
-                    {
-                        var matched = bankDefs.FirstOrDefault(b => narr.Contains(b.BankName, StringComparison.OrdinalIgnoreCase))
-                                      ?? bankDefs.FirstOrDefault(b => string.Equals(b.BranchCode, brCode, StringComparison.OrdinalIgnoreCase))
-                                      ?? bankDefs.FirstOrDefault();
-                        if (matched != null)
-                        {
-                            bankBalances[matched.Code] += (l.Debit - l.Credit);
-                        }
-
-                        var isDep = l.Debit > 0;
-                        var amt = isDep ? l.Debit : l.Credit;
-                        var cleanRem = narr;
-                        var cIdx = narr.IndexOf(':');
-                        if (cIdx > 0 && (narr.StartsWith("Bank Deposit", StringComparison.OrdinalIgnoreCase) || narr.StartsWith("Bank Withdrawal", StringComparison.OrdinalIgnoreCase)))
-                            cleanRem = narr[(cIdx + 1)..].Trim();
-
-                        bankTxs.Add(new BankTxRow(v.PostingDate, v.VoucherNo, matched?.BankName ?? "Cash at Bank", isDep ? "Deposit" : "Withdrawal", amt, cleanRem));
-                    }
-                }
-            }
-
-            ViewBag.BankAccounts = bankDefs.Select(b => b with { Balance = bankBalances[b.Code] }).ToList();
-            ViewBag.BankTransactions = bankTxs.OrderByDescending(t => t.Date).ToList();
+            var (bankAccounts, bankTxs) = await ComputeBankStateAsync(activeBranches, bankAcc?.Id);
+            ViewBag.BankAccounts = bankAccounts;
+            ViewBag.BankTransactions = bankTxs;
         }
         else
         {
@@ -428,19 +371,19 @@ public class AccountingMvcController : Controller
         }
 
         var activeBranches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
-        var bankDefs = BuildBankDefs(activeBranches);
-        var srcBank = bankDefs.FirstOrDefault(b => b.Code == primaryBankCode) ?? bankDefs.FirstOrDefault();
-        if (srcBank is null)
-        {
-            TempData["Error"] = "Bank account not found.";
-            return RedirectToAction(nameof(Index), new { tab = "bank" });
-        }
-
         var cashAcc = await _db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(c => c.AccountCode == "1010");
         var bankAcc = await _db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(c => c.AccountCode == "1020");
         if (cashAcc is null || bankAcc is null)
         {
             TempData["Error"] = "Cash (1010) or Bank (1020) account not found.";
+            return RedirectToAction(nameof(Index), new { tab = "bank" });
+        }
+
+        var (bankDefs, _) = await ComputeBankStateAsync(activeBranches, bankAcc.Id);
+        var srcBank = bankDefs.FirstOrDefault(b => b.Code == primaryBankCode) ?? bankDefs.FirstOrDefault();
+        if (srcBank is null)
+        {
+            TempData["Error"] = "Bank account not found.";
             return RedirectToAction(nameof(Index), new { tab = "bank" });
         }
 
@@ -460,6 +403,11 @@ public class AccountingMvcController : Controller
                 TempData["Error"] = "Select a different destination bank account for Inter-Bank Transfer.";
                 return RedirectToAction(nameof(Index), new { tab = "bank" });
             }
+            if (amt > srcBank.Balance)
+            {
+                TempData["Error"] = $"Insufficient source bank balance ({srcBank.BankName}: ৳ {srcBank.Balance:N2}).";
+                return RedirectToAction(nameof(Index), new { tab = "bank" });
+            }
             drId = bankAcc.Id;
             crId = bankAcc.Id;
             desc = $"Inter-Bank Transfer {srcBank.BankName} -> {dstBank.BankName}: {cleanRemarks}";
@@ -468,6 +416,11 @@ public class AccountingMvcController : Controller
         else
         {
             var isDeposit = string.Equals(txType, "Deposit", StringComparison.OrdinalIgnoreCase);
+            if (!isDeposit && amt > srcBank.Balance)
+            {
+                TempData["Error"] = $"Insufficient bank account balance ({srcBank.BankName}: ৳ {srcBank.Balance:N2}).";
+                return RedirectToAction(nameof(Index), new { tab = "bank" });
+            }
             drId = isDeposit ? bankAcc.Id : cashAcc.Id;
             crId = isDeposit ? cashAcc.Id : bankAcc.Id;
             desc = isDeposit ? $"Bank Deposit to {srcBank.BankName}: {cleanRemarks}" : $"Bank Withdrawal from {srcBank.BankName}: {cleanRemarks}";
@@ -510,7 +463,7 @@ public class AccountingMvcController : Controller
         ViewData["Title"] = "Financial Statements (Trial Balance, Balance Sheet & Cash Book)";
         var accounts = await _db.ChartOfAccounts.AsNoTracking().OrderBy(a => a.AccountCode).ToListAsync();
         var sums = await _db.VoucherLines.AsNoTracking()
-            .Where(l => l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
+            .Where(l => l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed))
             .GroupBy(l => l.AccountId)
             .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
             .ToDictionaryAsync(x => x.AccountId);
@@ -521,11 +474,74 @@ public class AccountingMvcController : Controller
             ? new List<VoucherLine>()
             : await _db.VoucherLines.AsNoTracking()
                 .Include(l => l.Voucher)
-                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
+                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed))
                 .OrderBy(l => l.Voucher!.PostingDate).ThenBy(l => l.CreatedAtUtc)
                 .ToListAsync();
 
         return View("~/Views/Accounting/Statements.cshtml", accounts);
+    }
+
+    private async Task<(List<BankAccountDto> Accounts, List<BankTxRow> Transactions)> ComputeBankStateAsync(List<Branch> activeBranches, Guid? bankAccountId)
+    {
+        var bankDefs = BuildBankDefs(activeBranches);
+        var bankBalances = bankDefs.ToDictionary(b => b.Code, _ => 0m);
+        var bankTxs = new List<BankTxRow>();
+
+        if (bankAccountId.HasValue)
+        {
+            var bLines = await _db.VoucherLines.AsNoTracking()
+                .Include(l => l.Voucher!).ThenInclude(v => v.Branch)
+                .Where(l => l.AccountId == bankAccountId.Value && l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed))
+                .OrderBy(l => l.Voucher!.PostingDate).ThenBy(l => l.CreatedAtUtc)
+                .ToListAsync();
+
+            var seenTransfers = new HashSet<Guid>();
+            foreach (var l in bLines)
+            {
+                var v = l.Voucher!;
+                var narr = string.IsNullOrWhiteSpace(l.Memo) ? v.Narration : l.Memo;
+                var brCode = v.Branch?.BranchCode ?? "";
+
+                if (narr.StartsWith("Inter-Bank Transfer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var arrowIdx = narr.IndexOf("->", StringComparison.Ordinal);
+                    var colonIdx = narr.IndexOf(':', Math.Max(0, arrowIdx));
+                    var srcName = arrowIdx > 20 ? narr[20..arrowIdx].Trim() : "";
+                    var dstName = (arrowIdx > 0 && colonIdx > arrowIdx) ? narr[(arrowIdx + 2)..colonIdx].Trim() : "";
+                    var srcBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, srcName, StringComparison.OrdinalIgnoreCase));
+                    var dstBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, dstName, StringComparison.OrdinalIgnoreCase));
+                    if (l.Credit > 0 && srcBank != null) bankBalances[srcBank.Code] -= l.Credit;
+                    if (l.Debit > 0 && dstBank != null) bankBalances[dstBank.Code] += l.Debit;
+
+                    if (seenTransfers.Add(v.Id))
+                    {
+                        var rem = colonIdx > 0 ? narr[(colonIdx + 1)..].Trim() : narr;
+                        bankTxs.Add(new BankTxRow(v.PostingDate, v.VoucherNo, $"{srcBank?.BankName ?? srcName} → {dstBank?.BankName ?? dstName}", "Transfer", l.Debit > 0 ? l.Debit : l.Credit, rem));
+                    }
+                }
+                else
+                {
+                    var matched = bankDefs.FirstOrDefault(b => narr.Contains(b.BankName, StringComparison.OrdinalIgnoreCase))
+                                  ?? bankDefs.FirstOrDefault(b => string.Equals(b.BranchCode, brCode, StringComparison.OrdinalIgnoreCase))
+                                  ?? bankDefs.FirstOrDefault();
+                    if (matched != null)
+                    {
+                        bankBalances[matched.Code] += (l.Debit - l.Credit);
+                    }
+
+                    var isDep = l.Debit > 0;
+                    var amt = isDep ? l.Debit : l.Credit;
+                    var cleanRem = narr;
+                    var cIdx = narr.IndexOf(':');
+                    if (cIdx > 0 && (narr.StartsWith("Bank Deposit", StringComparison.OrdinalIgnoreCase) || narr.StartsWith("Bank Withdrawal", StringComparison.OrdinalIgnoreCase)))
+                        cleanRem = narr[(cIdx + 1)..].Trim();
+
+                    bankTxs.Add(new BankTxRow(v.PostingDate, v.VoucherNo, matched?.BankName ?? "Cash at Bank", isDep ? "Deposit" : "Withdrawal", amt, cleanRem));
+                }
+            }
+        }
+
+        return (bankDefs.Select(b => b with { Balance = bankBalances[b.Code] }).ToList(), bankTxs.OrderByDescending(t => t.Date).ToList());
     }
 
     private static List<BankAccountDto> BuildBankDefs(List<Branch> branches)

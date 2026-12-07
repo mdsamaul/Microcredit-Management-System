@@ -606,7 +606,11 @@ else if (activeTab == "bank")
 else if (activeTab == "trial-balance")
 {
     decimal tbDr = 0m, tbCr = 0m;
-    var tbRows = Model.Select(a =>
+    var tbRows = Model.Where(a =>
+    {
+        var s = balances.GetValueOrDefault(a.Id, new AccountSumDto(0m, 0m));
+        return s.Dr > 0m || s.Cr > 0m;
+    }).Select(a =>
     {
         var s = balances.GetValueOrDefault(a.Id, new AccountSumDto(0m, 0m));
         var net = s.Dr - s.Cr;
