@@ -671,6 +671,8 @@ else
     var totEq = equities.Sum(NetBalance) + netSurplus;
     var totLiabEq = totLiab + totEq;
 
+    var bsBalanced = Math.Abs(totAsset - totLiabEq) < 0.01m;
+
     <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
         <div>
             <h1 class="page-title"><i class="fa-solid fa-landmark text-primary me-2"></i>Balance Sheet</h1>
@@ -679,32 +681,95 @@ else
         <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Balance Sheet</button>
     </div>
 
-    <div class="balance-check-banner @(Math.Abs(totAsset - totLiabEq) < 0.01m ? "balance-ok" : "balance-err") mb-3">
-        <div><i class="fa-solid fa-scale-balanced me-2"></i>Accounting Equation: Assets = Liabilities + Equity</div>
-        <div>&#2547; @totAsset.ToString("N2") = &#2547; @totLiabEq.ToString("N2")</div>
+    <div class="balance-check-banner @(bsBalanced ? "balance-ok" : "balance-err") mb-3">
+        <div><i class="fa-solid @(bsBalanced ? "fa-circle-check" : "fa-triangle-exclamation") me-2"></i>@(bsBalanced ? "BALANCE SHEET BALANCED: Total Assets = Total Liabilities + Equity" : "BALANCE SHEET OUT OF BALANCE")</div>
+        <div>Assets &#2547; @totAsset.ToString("N2") = Liab &amp; Equity &#2547; @totLiabEq.ToString("N2")</div>
     </div>
 
     <div class="row g-3">
-        <div class="col-md-6">
+        <div class="col-lg-6">
             <div class="mms-card h-100">
-                <div class="mms-card-header"><h6>Assets</h6></div>
-                <table class="table table-mms mb-0">
-                    <tbody>@foreach (var a in assets) { <tr><td><code>@a.AccountCode</code> @a.NameEn</td><td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td></tr> }</tbody>
-                    <tfoot><tr class="table-light fw-bold"><th>TOTAL ASSETS</th><th class="num-col text-navy">&#2547; @totAsset.ToString("N2")</th></tr></tfoot>
-                </table>
+                <div class="mms-card-header"><h6>ASSETS</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Asset Account</th><th class="num-col">Balance (&#2547;)</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in assets)
+                            {
+                                <tr>
+                                    <td><code>@a.AccountCode</code></td>
+                                    <td>@a.NameEn</td>
+                                    <td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL ASSETS</th>
+                                <th class="num-col text-navy">&#2547; @totAsset.ToString("N2")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
             </div>
         </div>
-        <div class="col-md-6">
-            <div class="mms-card h-100">
-                <div class="mms-card-header"><h6>Liabilities &amp; Equity</h6></div>
-                <table class="table table-mms mb-0">
-                    <tbody>
-                        @foreach (var a in liabilities) { <tr><td><code>@a.AccountCode</code> @a.NameEn</td><td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td></tr> }
-                        @foreach (var a in equities) { <tr><td><code>@a.AccountCode</code> @a.NameEn</td><td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td></tr> }
-                        <tr><td>Current Period Net Surplus / (Deficit)</td><td class="num-col fw-semibold @(netSurplus >= 0 ? "text-success" : "text-danger")">&#2547; @netSurplus.ToString("N2")</td></tr>
-                    </tbody>
-                    <tfoot><tr class="table-light fw-bold"><th>TOTAL LIABILITIES &amp; EQUITY</th><th class="num-col text-navy">&#2547; @totLiabEq.ToString("N2")</th></tr></tfoot>
-                </table>
+        <div class="col-lg-6">
+            <div class="mms-card mb-3">
+                <div class="mms-card-header"><h6>LIABILITIES (Includes Member Savings)</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Liability Account</th><th class="num-col">Balance (&#2547;)</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in liabilities)
+                            {
+                                <tr class="@(a.AccountCode == "2010" ? "table-info" : "")">
+                                    <td><code>@a.AccountCode</code></td>
+                                    <td>@a.NameEn</td>
+                                    <td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL LIABILITIES</th>
+                                <th class="num-col">&#2547; @totLiab.ToString("N2")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>EQUITY &amp; RESERVES</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Equity Account</th><th class="num-col">Balance (&#2547;)</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in equities)
+                            {
+                                <tr>
+                                    <td><code>@a.AccountCode</code></td>
+                                    <td>@a.NameEn</td>
+                                    <td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td>
+                                </tr>
+                            }
+                            <tr>
+                                <td><code>SURP</code></td>
+                                <td>Current Period Net Surplus / (Deficit)</td>
+                                <td class="num-col fw-semibold @(netSurplus >= 0 ? "text-success" : "text-danger")">@(netSurplus < 0 ? $"-৳ {Math.Abs(netSurplus):N2}" : $"৳ {netSurplus:N2}")</td>
+                            </tr>
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL EQUITY</th>
+                                <th class="num-col">&#2547; @totEq.ToString("N2")</th>
+                            </tr>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL LIABILITIES &amp; EQUITY</th>
+                                <th class="num-col text-navy">&#2547; @totLiabEq.ToString("N2")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
