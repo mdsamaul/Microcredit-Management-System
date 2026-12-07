@@ -293,7 +293,7 @@ else if (activeTab == "withdraw")
     <div class="page-header mb-3">
         <div>
             <h1 class="page-title"><i class="fa-solid fa-money-bill-transfer text-warning me-2"></i>Savings Withdrawal</h1>
-            <div class="page-subtitle">Maker-Checker withdrawal request, Manager approval &amp; Cashier payout (Dr 2010 / Cr 1010)</div>
+            <div class="page-subtitle">Two-step approval-gated savings withdrawal: Request &mdash; Manager Approval &mdash; Cashier Disbursement</div>
         </div>
     </div>
 
@@ -301,26 +301,28 @@ else if (activeTab == "withdraw")
         <div class="col-lg-4">
             <form asp-controller="SavingsMvc" asp-action="RequestWithdrawal" method="post" class="mms-card">
                 @Html.AntiForgeryToken()
-                <div class="mms-card-header bg-light"><h6>Withdrawal Request (Maker-Checker)</h6></div>
+                <div class="mms-card-header bg-light"><h6>New Withdrawal Request</h6></div>
                 <div class="mms-card-body">
                     <div class="mb-2">
-                        <label class="form-label xsmall fw-bold">Account</label>
+                        <label class="form-label small fw-semibold">Savings Account *</label>
                         <select name="savingsAccountId" class="form-select form-select-sm" required>
                             @foreach (var a in Model)
                             {
-                                <option value="@a.Id">@a.AccountNo &mdash; @a.Member?.FullName (&#2547; @a.Balance.ToString("N2"))</option>
+                                <option value="@a.Id">@a.AccountNo &mdash; @a.Member?.FullName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
                             }
                         </select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label xsmall fw-bold">Amount (&#2547;) *</label>
-                        <input type="number" step="0.01" min="100" name="amount" class="form-control form-control-sm fw-bold" value="1500" required />
+                        <label class="form-label small fw-semibold">Withdrawal Amount (&#2547;) *</label>
+                        <input type="number" step="0.01" min="100" name="amount" class="form-control form-control-sm fw-bold" value="2000" required />
                     </div>
-                    <div class="mb-2">
-                        <label class="form-label xsmall fw-bold">Reason *</label>
-                        <input type="text" name="reason" class="form-control form-control-sm" placeholder="Purpose of withdrawal" required />
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Reason for Withdrawal *</label>
+                        <textarea name="reason" rows="2" class="form-control form-control-sm" placeholder="e.g., Household or business need" required></textarea>
                     </div>
-                    <button class="btn btn-navy btn-sm w-100 mt-1" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">Submit Request</button>
+                    <button class="btn btn-navy btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                        <i class="fa-solid fa-paper-plane me-1"></i>Submit Withdrawal Request
+                    </button>
                 </div>
             </form>
         </div>
@@ -330,7 +332,7 @@ else if (activeTab == "withdraw")
                 <div class="table-responsive">
                     <table class="table table-mms mb-0 align-middle">
                         <thead>
-                            <tr><th>Req ID</th><th>Account / Member</th><th class="num-col">Amount</th><th>Reason</th><th>Status</th><th>Action</th></tr>
+                            <tr><th>REQ ID</th><th>MEMBER / ACCOUNT</th><th class="num-col">AMOUNT</th><th>REASON</th><th>STATUS</th><th>ACTIONS</th></tr>
                         </thead>
                         <tbody>
                             @if (withdrawals.Any())
@@ -341,9 +343,9 @@ else if (activeTab == "withdraw")
                                         : (w.Status == WithdrawalRequestStatus.Approved ? "badge-verified"
                                         : (w.Status == WithdrawalRequestStatus.Rejected ? "badge-rejected" : "badge-pending"));
                                     <tr>
-                                        <td><code class="xsmall">@w.RequestCode</code><div class="xsmall text-muted">@w.CreatedAtUtc.ToString("dd-MM-yyyy")</div></td>
+                                        <td><code class="xsmall">@w.RequestCode</code><div class="xsmall text-muted">@w.CreatedAtUtc.ToString("yyyy-MM-dd")</div></td>
                                         <td class="small"><strong>@w.Member?.FullName</strong><div class="xsmall text-muted">@w.SavingsAccount?.AccountNo &bull; By @w.RequestedBy</div></td>
-                                        <td class="num-col fw-bold">&#2547; @w.Amount.ToString("N2")</td>
+                                        <td class="num-col fw-bold text-success">&#2547; @w.Amount.ToString("N2")</td>
                                         <td class="xsmall">@w.Reason</td>
                                         <td><span class="status-badge @badgeCls">@w.Status</span></td>
                                         <td>
@@ -360,7 +362,7 @@ else if (activeTab == "withdraw")
                                                         @Html.AntiForgeryToken()
                                                         <input type="hidden" name="id" value="@w.Id" />
                                                         <input type="hidden" name="approve" value="false" />
-                                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-1">Rej</button>
+                                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-2">Reject</button>
                                                     </form>
                                                 </div>
                                             }
