@@ -240,5 +240,50 @@ public static class DbSeeder
             db.ChartOfAccounts.AddRange(coaList);
             await db.SaveChangesAsync();
         }
+
+        // 8. Reconcile Opening Savings Liability (2010) in GL if no 2010 voucher lines exist yet
+        var cash1010 = await db.ChartOfAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.TenantId == DefaultTenantId && c.AccountCode == "1010");
+        var sav2010 = await db.ChartOfAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.TenantId == DefaultTenantId && c.AccountCode == "2010");
+        if (cash1010 is not null && sav2010 is not null)
+        {
+            var has2010Lines = await db.VoucherLines.IgnoreQueryFilters().AnyAsync(v => v.AccountId == sav2010.Id);
+            if (!has2010Lines)
+            {
+                var savByBranch = await db.SavingsAccounts.IgnoreQueryFilters()
+                    .Where(s => s.TenantId == DefaultTenantId && s.Balance > 0m)
+                    .GroupBy(s => s.BranchId)
+                    .Select(g => new { BranchId = g.Key, Total = g.Sum(x => x.Balance) })
+                    .ToListAsync();
+
+                int vSeq = 1;
+                foreach (var b in savByBranch)
+                {
+                    var vNo = $"OP-SAV-{vSeq++:D3}";
+                    while (await db.Vouchers.IgnoreQueryFilters().AnyAsync(v => v.VoucherNo == vNo))
+                    {
+                        vNo = $"OP-SAV-{vSeq++:D3}";
+                    }
+                    db.Vouchers.Add(new Voucher
+                    {
+                        TenantId = DefaultTenantId,
+                        BranchId = b.BranchId,
+                        VoucherNo = vNo,
+                        VoucherType = VoucherType.RV,
+                        PostingDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                        Narration = "Opening Member Savings Liability Reconciliation (COA 2010)",
+                        TotalDebit = b.Total,
+                        TotalCredit = b.Total,
+                        Status = VoucherStatus.Posted,
+                        PostedBy = "system",
+                        Lines = new List<VoucherLine>
+                        {
+                            new() { TenantId = DefaultTenantId, AccountId = cash1010.Id, Debit = b.Total, Credit = 0m, Memo = "Opening savings cash balance" },
+                            new() { TenantId = DefaultTenantId, AccountId = sav2010.Id, Debit = 0m, Credit = b.Total, Memo = "Opening member savings liability (2010)" }
+                        }
+                    });
+                }
+                if (savByBranch.Count > 0) await db.SaveChangesAsync();
+            }
+        }
     }
 }

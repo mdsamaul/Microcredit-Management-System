@@ -1,0 +1,153 @@
+@model Loan
+@{
+    var tenant = ViewBag.Tenant as Tenant;
+    var m = Model.Member;
+    var nom = m?.Nominee;
+    var officerSig = ViewBag.OfficerSig as string;
+    var officerName = ViewBag.OfficerName as string ?? "";
+    var managerSig = ViewBag.ManagerSig as string;
+    var managerName = ViewBag.ManagerName as string ?? "";
+    var loanAmount = Model.ApprovedAmount > 0m ? Model.ApprovedAmount : Model.RequestedAmount;
+    var procFee = Model.ProcessingFee > 0m ? Model.ProcessingFee : Math.Round(loanAmount * (Model.LoanProduct?.ProcessingFeePercent ?? 0m) / 100m, 2);
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-file-contract text-primary me-2"></i>Loan Agreement &amp; Application Form &mdash; @Model.LoanCode</h1>
+    </div>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Agreement</button>
+        <a asp-controller="LoansMvc" asp-action="Approval" class="btn btn-outline-secondary btn-sm">Back</a>
+    </div>
+</div>
+
+<div class="receipt-paper" style="max-width:210mm;margin:0 auto;background:#fff;">
+    <div class="receipt-header">
+        <div>
+            <h4 class="mb-0">@(tenant?.NameEn ?? "Surma Microcredit Management System")</h4>
+            <small>@(tenant?.Address ?? Model.Branch?.Address ?? "")</small>
+        </div>
+        <div class="text-end">
+            <strong class="text-navy">LOAN AGREEMENT &amp; APPLICATION FORM</strong><br />
+            <small>ঋণ চুক্তিপত্র ও আবেদন ফরম</small><br />
+            <small>Loan ID: <strong>@Model.LoanCode</strong> &bull; Date: <strong>@Model.ApplicationDate.ToString("yyyy-MM-dd")</strong></small>
+        </div>
+    </div>
+
+    <h6 class="small fw-bold border-bottom pb-1">Borrower Information / ঋণগ্রহীতার তথ্য</h6>
+    <table class="table table-sm table-bordered small mb-3">
+        <tbody>
+            <tr>
+                <th style="width:22%">Name</th>
+                <td>@m?.FullName (@m?.MemberCode)</td>
+                <th style="width:22%">Father / Spouse</th>
+                <td>@(m?.FatherOrSpouseName ?? "-")</td>
+            </tr>
+            <tr>
+                <th>NID</th>
+                <td>@(m?.NidNumber ?? "-")</td>
+                <th>Mobile</th>
+                <td>@(m?.Phone ?? "-")</td>
+            </tr>
+            <tr>
+                <th>Present Address</th>
+                <td>@(m?.PresentAddress ?? "-")</td>
+                <th>Branch</th>
+                <td>@(Model.Branch?.NameEn ?? "-")</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h6 class="small fw-bold border-bottom pb-1">Nominee Information / নমিনির তথ্য</h6>
+    <table class="table table-sm table-bordered small mb-3">
+        <tbody>
+            <tr>
+                <th style="width:22%">Name</th>
+                <td>@(nom?.FullName ?? "-")</td>
+                <th style="width:22%">Relationship</th>
+                <td>@(nom?.Relation ?? "-")</td>
+            </tr>
+            <tr>
+                <th>NID</th>
+                <td>@(nom?.NidNumber ?? "-")</td>
+                <th>Mobile</th>
+                <td>@(nom?.Phone ?? "-")</td>
+            </tr>
+            <tr>
+                <th>Address</th>
+                <td colspan="3">@(nom?.Address ?? "-")</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h6 class="small fw-bold border-bottom pb-1">Loan Terms / ঋণের শর্তাবলী</h6>
+    <table class="table table-sm table-bordered small mb-3">
+        <tbody>
+            <tr>
+                <th style="width:22%">Product</th>
+                <td>@(Model.LoanProduct?.NameEn ?? "-")</td>
+                <th style="width:22%">Purpose</th>
+                <td>@Model.Purpose</td>
+            </tr>
+            <tr>
+                <th>Loan Amount</th>
+                <td class="fw-bold">&#2547; @loanAmount.ToString("N2")</td>
+                <th>Interest</th>
+                <td>@Model.AnnualInterestRate% @Model.InterestMethod / @Model.RepaymentMethod</td>
+            </tr>
+            <tr>
+                <th>Installments</th>
+                <td>@Model.InstallmentCount (@Model.Frequency)</td>
+                <th>Processing Fee</th>
+                <td>&#2547; @procFee.ToString("N2")</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <p class="small">
+        I/We, the undersigned, confirm that the information given above is true, and agree to repay the loan with interest in the installments stated above. The nominee confirms consent to be the legal nominee of the borrower.<br />
+        <span class="text-muted">আমি/আমরা নিশ্চিত করছি যে উপরোক্ত তথ্য সত্য এবং নির্ধারিত কিস্তিতে সুদসহ ঋণ পরিশোধ করতে সম্মত আছি। নমিনি ঋণগ্রহীতার আইনগত নমিনি হিসেবে সম্মতি প্রদান করেছেন।</span>
+    </p>
+
+    <div class="sig-grid">
+        <div class="sig-box">
+            <div class="sig-space"></div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Borrower / Member Signature</div>
+            <div class="sig-role-bn">সদস্য / ঋণগ্রহীতার স্বাক্ষর</div>
+            @if (!string.IsNullOrEmpty(m?.FullName)) { <div class="sig-name">@m.FullName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(nom?.SignatureBase64)) { <img src="@nom.SignatureBase64" class="sig-img" alt="Nominee Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Nominee Signature</div>
+            <div class="sig-role-bn">নমিনির স্বাক্ষর</div>
+            @if (!string.IsNullOrEmpty(nom?.FullName)) { <div class="sig-name">@nom.FullName</div> }
+            @if (!string.IsNullOrEmpty(nom?.Relation)) { <div class="sig-note">Relation: @nom.Relation</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(officerSig)) { <img src="@officerSig" class="sig-img" alt="Loan Officer Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Loan Officer</div>
+            <div class="sig-role-bn">ঋণ কর্মকর্তা</div>
+            @if (!string.IsNullOrEmpty(officerName)) { <div class="sig-name">@officerName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+        <div class="sig-box">
+            <div class="sig-space">
+                @if (!string.IsNullOrEmpty(managerSig)) { <img src="@managerSig" class="sig-img" alt="Branch Manager Signature" /> }
+            </div>
+            <div class="sig-line"></div>
+            <div class="sig-role">Branch Manager</div>
+            <div class="sig-role-bn">শাখা ব্যবস্থাপক</div>
+            @if (!string.IsNullOrEmpty(managerName)) { <div class="sig-name">@managerName</div> }
+            <div class="sig-date">Date / তারিখ: ____________</div>
+        </div>
+    </div>
+</div>

@@ -1,182 +1,837 @@
 @model List<SavingsAccount>
+@using System.Text.Json
 @{
     var members = ViewBag.Members as List<Member> ?? new();
     var withdrawals = ViewBag.Withdrawals as List<SavingsWithdrawalRequest> ?? new();
-    var totalLiability = Model.Sum(a => a.Balance);
+    var passbookTx = ViewBag.PassbookTransactions as List<SavingsTransaction> ?? new();
+    var activeTab = ViewBag.ActiveTab as string ?? "accounts";
+    var selectedAccId = ViewBag.SelectedAccountId as Guid?;
+    var totalSav = Model.Sum(a => a.Balance);
+    var avgBal = Model.Count > 0 ? totalSav / Model.Count : 0m;
+    var glSav = (decimal)(ViewBag.GlSavingsLiability ?? 0m);
+    var depTotals = ViewBag.AccountDepositTotals as Dictionary<Guid, decimal> ?? new();
+    var wdrTotals = ViewBag.AccountWithdrawalTotals as Dictionary<Guid, decimal> ?? new();
+    var recentDeposits = ViewBag.RecentDeposits as List<SavingsTransaction> ?? new();
+    var interestRuns = ViewBag.InterestRuns as List<SavingsInterestRun> ?? new();
+    var voucherNoByRef = ViewBag.VoucherNoByRef as Dictionary<string, string> ?? new();
+    var selectedAccount = Model.FirstOrDefault(a => a.Id == selectedAccId) ?? Model.FirstOrDefault();
+    var collectorName = User.FindFirst("full_name")?.Value ?? User.Identity?.Name ?? "System";
+    var pendingWdrCount = (int)(ViewBag.PendingWithdrawalsCount ?? 0);
+    var orgName = ViewBag.OrgName as string ?? "Surma Microcredit Management System";
+
+    var canCreateOrDeposit = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.LoanOfficer) || User.IsInRole(AppRoles.Cashier);
+    var canOpen = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.LoanOfficer);
+    var canApprove = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager);
+    var canDisburse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.Cashier);
+    var canPostInterest = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.Accountant);
+
+    var accountsJson = JsonSerializer.Serialize(Model.Select(a => new
+    {
+        accountNo = a.AccountNo,
+        memberName = a.Member?.FullName ?? "-",
+        branchName = a.Branch?.NameEn ?? "-",
+        balance = a.Balance
+    }));
 }
 
-<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <div>
-        <h1 class="page-title"><i class="fa-solid fa-piggy-bank text-info me-2"></i>Savings Management (COA 2010 Liability)</h1>
-        <div class="page-subtitle">Member Savings Accounts, Deposits &amp; 2-Step Approval Withdrawals (MS SQL Server)</div>
-    </div>
-    <div class="badge bg-success-subtle text-success border border-success-subtle fs-6">
-        Total Savings Liability: ৳ @totalLiability.ToString("N2")
-    </div>
-</div>
-
-<div class="row g-3 mb-4">
-    <div class="col-lg-6">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Open New Savings Account</h6></div>
-            <div class="mms-card-body">
-                <form asp-controller="SavingsMvc" asp-action="OpenAccount" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="row g-2 align-items-end">
-                        <div class="col-md-5">
-                            <label class="form-label small fw-semibold">Member *</label>
-                            <select name="memberId" class="form-select form-select-sm" required>
-                                @foreach (var m in members) { <option value="@m.Id">@m.MemberCode — @m.FullName</option> }
-                            </select>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label small fw-semibold">Type</label>
-                            <select name="accountType" class="form-select form-select-sm">
-                                <option value="0">General</option><option value="1">Daily</option><option value="2">Weekly</option><option value="3">DPS</option>
-                            </select>
-                        </div>
-                        <div class="col-md-4"><label class="form-label small fw-semibold">Initial Deposit (৳)</label><input type="number" step="0.01" name="initialDeposit" class="form-control form-control-sm" value="500" /></div>
-                    </div>
-                    <div class="mt-2 text-end"><button type="submit" class="btn btn-navy btn-sm">Open Account</button></div>
-                </form>
-            </div>
+@if (activeTab == "accounts")
+{
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-piggy-bank text-primary me-2"></i>Savings Account</h1>
+            <div class="page-subtitle">Open and manage member savings accounts (recorded strictly as Member Liabilities under COA 2010)</div>
         </div>
+        @if (canOpen)
+        {
+            <button type="button" class="btn btn-navy btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#openSavingsModal">
+                <i class="fa-solid fa-plus me-1"></i>Open Savings Account
+            </button>
+        }
     </div>
-    <div class="col-lg-6">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Quick Savings Deposit</h6></div>
-            <div class="mms-card-body">
-                <form asp-controller="SavingsMvc" asp-action="Deposit" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="row g-2 align-items-end">
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Savings Account *</label>
-                            <select name="savingsAccountId" class="form-select form-select-sm" required>
-                                @foreach (var a in Model) { <option value="@a.Id">@a.AccountNo — @a.Member?.FullName (৳ @a.Balance.ToString("N2"))</option> }
-                            </select>
-                        </div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" required /></div>
-                        <div class="col-md-3"><button type="submit" class="btn btn-success btn-sm w-100">Post Deposit</button></div>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-</div>
 
-<div class="mms-card">
-    <div class="mms-card-header"><h6>Savings Accounts (@Model.Count)</h6></div>
-    <div class="table-responsive">
-        <table class="table table-mms mb-0">
-            <thead>
-                <tr><th>Account No</th><th>Member</th><th>Branch</th><th>Type</th><th>Opened</th><th class="num-col">Balance (৳)</th><th>Statement</th></tr>
-            </thead>
-            <tbody>
-                @if (Model.Any())
-                {
-                    foreach (var a in Model)
+    <div class="alert alert-info py-2 px-3 small mb-3 d-flex align-items-center gap-2">
+        <i class="fa-solid fa-scale-balanced"></i>
+        <div><strong>Accounting Policy:</strong> All member savings deposits are posted as <strong>Liabilities (2010 &mdash; Member Savings Deposits)</strong> on the Balance Sheet, never as organizational income.</div>
+    </div>
+
+    <div class="mms-card">
+        <div class="mms-card-header"><h6>Member Savings Accounts (@Model.Count)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>ACCOUNT NO</th>
+                        <th>MEMBER</th>
+                        <th>BRANCH</th>
+                        <th>ACCOUNT TYPE</th>
+                        <th>FREQUENCY</th>
+                        <th>OPENED</th>
+                        <th class="num-col">CURRENT BALANCE</th>
+                        <th>STATUS</th>
+                        <th class="text-end">ACTIONS</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (Model.Any())
                     {
-                        <tr>
-                            <td><code>@a.AccountNo</code></td>
-                            <td class="fw-semibold">@a.Member?.FullName <span class="xsmall text-muted">(@a.Member?.MemberCode)</span></td>
-                            <td class="small">@a.Branch?.NameEn</td>
-                            <td><span class="badge bg-info-subtle text-info">@a.AccountType</span></td>
-                            <td class="small">@a.OpenedDate.ToString("yyyy-MM-dd")</td>
-                            <td class="num-col fw-semibold text-success">৳ @a.Balance.ToString("N2")</td>
-                            <td><a asp-controller="SavingsMvc" asp-action="Statement" asp-route-id="@a.Id" class="btn btn-outline-navy btn-sm">Passbook</a></td>
-                        </tr>
+                        foreach (var a in Model)
+                        {
+                            var freq = string.IsNullOrWhiteSpace(a.CollectionFrequency)
+                                ? (a.AccountType == SavingsAccountType.Daily ? "Daily" : (a.AccountType == SavingsAccountType.Dps ? "Monthly" : "Weekly"))
+                                : a.CollectionFrequency;
+                            <tr>
+                                <td><code>@a.AccountNo</code></td>
+                                <td>
+                                    <div class="fw-semibold">@a.Member?.FullName</div>
+                                    <div class="xsmall text-muted">@a.Member?.MemberCode</div>
+                                </td>
+                                <td class="small">@a.Branch?.NameEn</td>
+                                <td class="small">@a.AccountType</td>
+                                <td><span class="badge bg-light text-dark border">@freq</span></td>
+                                <td class="small">@a.OpenedDate.ToString("yyyy-MM-dd")</td>
+                                <td class="num-col fw-bold text-success">&#2547; @a.Balance.ToString("N2")</td>
+                                <td><span class="status-badge @(a.IsActive ? "badge-active" : "badge-inactive")">&bull; @(a.IsActive ? "Active" : "Inactive")</span></td>
+                                <td class="text-end">
+                                    <div class="btn-group btn-group-sm">
+                                        <a asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="deposit" asp-route-accountId="@a.Id" class="btn btn-outline-success" title="Deposit">
+                                            <i class="fa-solid fa-plus"></i>
+                                        </a>
+                                        <a asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="statement" asp-route-accountId="@a.Id" class="btn btn-outline-navy" title="Statement">
+                                            <i class="fa-solid fa-file-lines"></i>
+                                        </a>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
                     }
-                }
-                else
-                {
-                    <tr><td colspan="7" class="text-center text-muted py-3">No savings accounts opened yet.</td></tr>
-                }
-            </tbody>
-        </table>
+                    else
+                    {
+                        <tr><td colspan="9" class="text-center text-muted py-4">No savings accounts opened yet.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     </div>
-</div>
+}
+else if (activeTab == "periodic")
+{
+    <div class="page-header mb-3">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-calendar-check text-success me-2"></i>Daily/Weekly Savings</h1>
+            <div class="page-subtitle">Rapid batch collection sheet for Daily and Weekly member savings deposits</div>
+        </div>
+    </div>
 
-<div class="row g-3 mt-3">
-    <div class="col-lg-5">
-        <div class="mms-card mb-3">
-            <div class="mms-card-header"><h6>New Withdrawal Request (2-Step)</h6></div>
-            <div class="mms-card-body">
-                <form asp-controller="SavingsMvc" asp-action="RequestWithdrawal" method="post">
-                    @Html.AntiForgeryToken()
+    <form asp-controller="SavingsMvc" asp-action="PostBatchPeriodicDeposit" method="post" class="mms-card">
+        @Html.AntiForgeryToken()
+        <div class="mms-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <select id="sp-freq-filter" class="form-select form-select-sm" style="width:170px">
+                    <option value="ALL">All Frequencies</option>
+                    <option value="Daily">Daily Savings</option>
+                    <option value="Weekly">Weekly Savings</option>
+                    <option value="Monthly">Monthly / DPS</option>
+                </select>
+                <input type="date" name="depositDate" class="form-control form-control-sm" style="width:160px" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
+            </div>
+            <button class="btn btn-emerald btn-sm" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                <i class="fa-solid fa-check-double me-1"></i>Post Selected Batch Deposits
+            </button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th style="width:40px;"><input type="checkbox" id="sp-chk-all" checked /></th>
+                        <th>Account</th>
+                        <th>Member</th>
+                        <th>Frequency</th>
+                        <th class="num-col">Current Balance</th>
+                        <th class="num-col" style="width:170px;">Deposit Today (&#2547;)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (Model.Any())
+                    {
+                        foreach (var a in Model)
+                        {
+                            var freq = string.IsNullOrWhiteSpace(a.CollectionFrequency)
+                                ? (a.AccountType == SavingsAccountType.Daily ? "Daily" : (a.AccountType == SavingsAccountType.Dps ? "Monthly" : "Weekly"))
+                                : a.CollectionFrequency;
+                            var defAmt = freq == "Daily" ? 100m : 250m;
+                            <tr class="sp-row" data-type="@freq">
+                                <td>
+                                    <input type="checkbox" class="sp-row-chk" name="selectedAccountIds" value="@a.Id" checked />
+                                    <input type="hidden" name="accountIds" value="@a.Id" />
+                                </td>
+                                <td><code>@a.AccountNo</code></td>
+                                <td class="fw-semibold small">@a.Member?.FullName <div class="xsmall text-muted">@a.Member?.MemberCode</div></td>
+                                <td><span class="badge bg-light text-dark border">@freq</span></td>
+                                <td class="num-col fw-semibold">&#2547; @a.Balance.ToString("N2")</td>
+                                <td class="num-col">
+                                    <input type="number" step="0.01" min="0" name="amounts" class="form-control form-control-sm text-end fw-bold" value="@defAmt.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" />
+                                </td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="6" class="text-center text-muted py-4">No active savings accounts.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </form>
+}
+else if (activeTab == "deposit")
+{
+    <div class="page-header mb-3">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-circle-plus text-success me-2"></i>Savings Deposit</h1>
+            <div class="page-subtitle">Record individual member savings deposits and issue printable deposit receipts</div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-5">
+            <form asp-controller="SavingsMvc" asp-action="Deposit" method="post" class="mms-card">
+                @Html.AntiForgeryToken()
+                <div class="mms-card-header bg-light"><h6>New Savings Deposit</h6></div>
+                <div class="mms-card-body">
                     <div class="mb-2">
                         <label class="form-label small fw-semibold">Savings Account *</label>
                         <select name="savingsAccountId" class="form-select form-select-sm" required>
-                            @foreach (var a in Model) { <option value="@a.Id">@a.AccountNo — @a.Member?.FullName (৳ @a.Balance.ToString("N2"))</option> }
+                            @foreach (var a in Model)
+                            {
+                                <option value="@a.Id" selected="@(selectedAccId == a.Id)">@a.AccountNo &mdash; @a.Member?.FullName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
+                            }
                         </select>
                     </div>
                     <div class="row g-2 mb-2">
-                        <div class="col-5"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" required /></div>
-                        <div class="col-7"><label class="form-label small fw-semibold">Reason *</label><input name="reason" class="form-control form-control-sm" required /></div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Deposit Amount (&#2547;) *</label>
+                            <input type="number" step="0.01" min="10" name="amount" class="form-control form-control-sm fw-bold" value="500" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Date *</label>
+                            <input type="date" name="depositDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" required />
+                        </div>
                     </div>
-                    <button type="submit" class="btn btn-warning btn-sm w-100 fw-semibold">Submit Withdrawal Request</button>
-                </form>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Payment Method</label>
+                            <select name="paymentMethod" class="form-select form-select-sm">
+                                <option value="Cash">Cash</option>
+                                <option value="Bank">Bank</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Collector</label>
+                            <input type="text" name="collector" class="form-control form-control-sm" value="@collectorName" />
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Remarks</label>
+                        <input type="text" name="remarks" class="form-control form-control-sm" placeholder="e.g., Weekly voluntary savings" />
+                    </div>
+                    <div class="xsmall text-muted mb-3">
+                        <i class="fa-solid fa-book me-1"></i>Double-entry: <strong>Dr Cash/Bank | Cr 2010 Member Savings Liability</strong>
+                    </div>
+                    <button class="btn btn-emerald btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                        <i class="fa-solid fa-check me-1"></i>Confirm Deposit &amp; Post Liability
+                    </button>
+                </div>
+            </form>
+        </div>
+        <div class="col-lg-7">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Recent Savings Deposits (@recentDeposits.Count)</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0 align-middle">
+                        <thead>
+                            <tr>
+                                <th>RECEIPT</th>
+                                <th>DATE</th>
+                                <th>ACCOUNT / MEMBER</th>
+                                <th class="num-col">DEPOSIT</th>
+                                <th class="num-col">BALANCE</th>
+                                <th class="text-end">RECEIPT</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (recentDeposits.Any())
+                            {
+                                foreach (var tx in recentDeposits)
+                                {
+                                    <tr>
+                                        <td><code class="xsmall">@tx.RefNo</code></td>
+                                        <td class="small">@tx.TransactionDate.ToString("yyyy-MM-dd")</td>
+                                        <td>
+                                            <div class="fw-semibold small">@tx.Member?.FullName</div>
+                                            <div class="xsmall text-muted">@tx.SavingsAccount?.AccountNo</div>
+                                        </td>
+                                        <td class="num-col fw-bold text-success">&#2547; @tx.Amount.ToString("N2")</td>
+                                        <td class="num-col fw-semibold">&#2547; @tx.BalanceAfter.ToString("N2")</td>
+                                        <td class="text-end">
+                                            <a asp-controller="SavingsMvc" asp-action="DepositReceipt" asp-route-id="@tx.Id" target="_blank" class="btn btn-outline-navy btn-sm" title="Print Deposit Receipt">
+                                                <i class="fa-solid fa-print"></i>
+                                            </a>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                <tr><td colspan="6" class="text-center text-muted py-4">No savings deposits recorded yet.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
+    </div>
+}
+else if (activeTab == "withdraw")
+{
+    <div class="page-header mb-3">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-money-bill-transfer text-warning me-2"></i>Savings Withdrawal</h1>
+            <div class="page-subtitle">Two-step approval-gated savings withdrawal: Request &mdash; Manager Approval &mdash; Cashier Disbursement</div>
+        </div>
+    </div>
 
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Batch Savings Interest Credit</h6></div>
-            <div class="mms-card-body">
-                <form asp-controller="SavingsMvc" asp-action="PostBatchInterest" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="row g-2 align-items-end">
-                        <div class="col-4"><label class="form-label small fw-semibold">Rate (%)</label><input type="number" step="0.1" name="ratePercent" class="form-control form-control-sm" value="6.0" required /></div>
-                        <div class="col-4"><label class="form-label small fw-semibold">Months</label><input type="number" name="periodMonths" class="form-control form-control-sm" value="6" required /></div>
-                        <div class="col-4"><label class="form-label small fw-semibold">Min Bal (৳)</label><input type="number" name="minBalance" class="form-control form-control-sm" value="500" required /></div>
+    <div class="row g-3">
+        <div class="col-lg-4">
+            <form asp-controller="SavingsMvc" asp-action="RequestWithdrawal" method="post" class="mms-card">
+                @Html.AntiForgeryToken()
+                <div class="mms-card-header bg-light"><h6>New Withdrawal Request</h6></div>
+                <div class="mms-card-body">
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Savings Account *</label>
+                        <select name="savingsAccountId" class="form-select form-select-sm" required>
+                            @foreach (var a in Model)
+                            {
+                                <option value="@a.Id">@a.AccountNo &mdash; @a.Member?.FullName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
+                            }
+                        </select>
                     </div>
-                    <button type="submit" class="btn btn-outline-navy btn-sm w-100 mt-2">Post Batch Interest Credit</button>
-                </form>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Withdrawal Amount (&#2547;) *</label>
+                        <input type="number" step="0.01" min="100" name="amount" class="form-control form-control-sm fw-bold" value="2000" required />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Reason for Withdrawal *</label>
+                        <textarea name="reason" rows="2" class="form-control form-control-sm" placeholder="e.g., Household or business need" required></textarea>
+                    </div>
+                    <button class="btn btn-navy btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                        <i class="fa-solid fa-paper-plane me-1"></i>Submit Withdrawal Request
+                    </button>
+                </div>
+            </form>
+        </div>
+        <div class="col-lg-8">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Withdrawal Approval &amp; Payout Queue (@withdrawals.Count)</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0 align-middle">
+                        <thead>
+                            <tr><th>REQ ID</th><th>MEMBER / ACCOUNT</th><th class="num-col">AMOUNT</th><th>REASON</th><th>STATUS</th><th>ACTIONS</th></tr>
+                        </thead>
+                        <tbody>
+                            @if (withdrawals.Any())
+                            {
+                                foreach (var w in withdrawals)
+                                {
+                                    var badgeCls = w.Status == WithdrawalRequestStatus.Disbursed ? "badge-active"
+                                        : (w.Status == WithdrawalRequestStatus.Approved ? "badge-verified"
+                                        : (w.Status == WithdrawalRequestStatus.Rejected ? "badge-rejected" : "badge-pending"));
+                                    <tr>
+                                        <td><code class="xsmall">@w.RequestCode</code><div class="xsmall text-muted">@w.CreatedAtUtc.ToString("yyyy-MM-dd")</div></td>
+                                        <td class="small"><strong>@w.Member?.FullName</strong><div class="xsmall text-muted">@w.SavingsAccount?.AccountNo &bull; By @w.RequestedBy</div></td>
+                                        <td class="num-col fw-bold text-success">&#2547; @w.Amount.ToString("N2")</td>
+                                        <td class="xsmall">@w.Reason</td>
+                                        <td><span class="status-badge @badgeCls">@w.Status</span></td>
+                                        <td>
+                                            @if (w.Status == WithdrawalRequestStatus.Pending && canApprove)
+                                            {
+                                                <div class="d-inline-flex gap-1">
+                                                    <form asp-controller="SavingsMvc" asp-action="ApproveWithdrawal" method="post" class="d-inline">
+                                                        @Html.AntiForgeryToken()
+                                                        <input type="hidden" name="id" value="@w.Id" />
+                                                        <input type="hidden" name="approve" value="true" />
+                                                        <button type="submit" class="btn btn-xs btn-emerald py-0 px-2">Approve</button>
+                                                    </form>
+                                                    <form asp-controller="SavingsMvc" asp-action="ApproveWithdrawal" method="post" class="d-inline">
+                                                        @Html.AntiForgeryToken()
+                                                        <input type="hidden" name="id" value="@w.Id" />
+                                                        <input type="hidden" name="approve" value="false" />
+                                                        <button type="submit" class="btn btn-xs btn-outline-danger py-0 px-2">Reject</button>
+                                                    </form>
+                                                </div>
+                                            }
+                                            else if (w.Status == WithdrawalRequestStatus.Approved && canDisburse)
+                                            {
+                                                <form asp-controller="SavingsMvc" asp-action="DisburseWithdrawal" method="post" class="d-inline">
+                                                    @Html.AntiForgeryToken()
+                                                    <input type="hidden" name="id" value="@w.Id" />
+                                                    <button type="submit" class="btn btn-xs btn-navy py-0 px-2">Pay Cash</button>
+                                                </form>
+                                            }
+                                            else if (w.Status == WithdrawalRequestStatus.Disbursed)
+                                            {
+                                                <span class="xsmall text-success fw-semibold">Paid (@w.DisbursedBy)</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                <tr><td colspan="6" class="text-center text-muted py-4">No withdrawal requests yet.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+else if (activeTab == "interest")
+{
+    <div class="page-header mb-3">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-percent text-primary me-2"></i>Savings Interest Calculation</h1>
+            <div class="page-subtitle">Calculate periodic interest on member savings accounts and post batch credits (Dr 5030 Expense / Cr 2010 Savings Liability)</div>
+        </div>
+    </div>
+
+    <div class="mms-card mb-3">
+        <div class="mms-card-header bg-light"><h6>Savings Interest Calculation Parameters</h6></div>
+        <div class="mms-card-body">
+            <form asp-controller="SavingsMvc" asp-action="PostBatchInterest" method="post">
+                @Html.AntiForgeryToken()
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Annual Rate (% p.a.)</label>
+                        <input type="number" id="si-r" name="ratePercent" class="form-control form-control-sm" value="6.0" step="0.25" min="0" required />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Interest Period</label>
+                        <select id="si-m" name="periodMonths" class="form-select form-select-sm">
+                            <option value="1">Monthly (1/12 yr)</option>
+                            <option value="3" selected>Quarterly (3/12 yr)</option>
+                            <option value="6">Semi-Annual (6/12 yr)</option>
+                            <option value="12">Annual (12/12 yr)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Min Eligible Bal (&#2547;)</label>
+                        <input type="number" id="si-min" name="minBalance" class="form-control form-control-sm" value="1000" min="0" required />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Posting Date</label>
+                        <input type="date" name="postingDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-emerald btn-sm w-100 fw-semibold" disabled="@(!canPostInterest || !Model.Any())">
+                            <i class="fa-solid fa-check-double me-1"></i>Post Batch Interest Credit
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">ELIGIBLE ACCOUNTS</div>
+                    <div class="kpi-value" id="si-elig">0 / @Model.Count</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">TOTAL SAVINGS BASE</div>
+                    <div class="kpi-value text-primary" id="si-base">&#2547; 0.00</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">TOTAL INTEREST TO CREDIT</div>
+                    <div class="kpi-value text-success" id="si-tot">&#2547; 0.00</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">ACCOUNTING ENTRY</div>
+                    <div class="kpi-value" style="font-size:1.15rem;">Dr 5030 / Cr 2010</div>
+                </div>
             </div>
         </div>
     </div>
 
-    <div class="col-lg-7">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Withdrawal Approval Queue (@withdrawals.Count)</h6></div>
-            <div class="table-responsive">
-                <table class="table table-mms mb-0">
-                    <thead><tr><th>Req ID</th><th>Account</th><th class="num-col">Amount</th><th>Status</th><th>Action</th></tr></thead>
-                    <tbody>
-                        @if (withdrawals.Any())
+    <div class="mms-card">
+        <div class="mms-card-header"><h6>Interest Calculation Preview (@Model.Count Active Accounts)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>ACCOUNT NO</th>
+                        <th>MEMBER</th>
+                        <th>BRANCH</th>
+                        <th class="num-col">CURRENT BALANCE</th>
+                        <th>ELIGIBILITY</th>
+                        <th class="num-col">CALCULATED INTEREST</th>
+                        <th class="num-col">NEW BALANCE</th>
+                    </tr>
+                </thead>
+                <tbody id="si-tb"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="mms-card mt-3">
+        <div class="mms-card-header"><h6>Posted Savings Interest Runs (@interestRuns.Count)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>RUN ID</th>
+                        <th>DATE</th>
+                        <th>RATE &amp; PERIOD</th>
+                        <th class="num-col">ACCOUNTS CREDITED</th>
+                        <th class="num-col">TOTAL INTEREST POSTED</th>
+                        <th>POSTED BY</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (interestRuns.Any())
+                    {
+                        foreach (var r in interestRuns)
                         {
-                            foreach (var w in withdrawals)
+                            <tr>
+                                <td><code>@r.RunCode</code></td>
+                                <td class="small">@r.CreatedAtUtc.ToString("yyyy-MM-dd")</td>
+                                <td class="small">@r.AnnualRatePercent% p.a. &bull; @r.PeriodMonths mo</td>
+                                <td class="num-col fw-semibold">@r.AccountsCredited</td>
+                                <td class="num-col fw-bold text-success">&#2547; @r.TotalInterestPosted.ToString("N2")</td>
+                                <td class="small">@r.PostedBy</td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="6" class="text-center text-muted py-4">No interest runs posted yet. Configure parameters above and click Post Batch Interest Credit.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else if (activeTab == "balance")
+{
+    <div class="page-header mb-3">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-vault text-primary me-2"></i>Savings Balance</h1>
+            <div class="page-subtitle">Member-wise &amp; branch-wise savings balances reconciled against General Ledger Liability Account 2010</div>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-4">
+            <div class="kpi-card kpi-blue h-100">
+                <div>
+                    <div class="kpi-label">Total Member Savings Balance</div>
+                    <div class="kpi-value">&#2547; @totalSav.ToString("N2")</div>
+                    <div class="kpi-sub">@Model.Count active accounts</div>
+                </div>
+                <div class="kpi-icon"><i class="fa-solid fa-vault"></i></div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="kpi-card kpi-green h-100">
+                <div>
+                    <div class="kpi-label">GL Account 2010 Liability</div>
+                    <div class="kpi-value">&#2547; @glSav.ToString("N2")</div>
+                    <div class="kpi-sub">@(Math.Abs(totalSav - glSav) < 1m ? "Reconciled with Ledger" : "Check Ledger")</div>
+                </div>
+                <div class="kpi-icon"><i class="fa-solid fa-scale-balanced"></i></div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">Average Balance / Member</div>
+                    <div class="kpi-value">&#2547; @avgBal.ToString("N2")</div>
+                </div>
+                <div class="kpi-icon"><i class="fa-solid fa-chart-simple"></i></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mms-card">
+        <div class="mms-card-header"><h6>Member Savings Balances</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Account</th>
+                        <th>Member</th>
+                        <th>Branch</th>
+                        <th>Type</th>
+                        <th class="num-col">Total Deposits</th>
+                        <th class="num-col">Total Withdrawals</th>
+                        <th class="num-col">Current Balance</th>
+                        <th class="text-end">Statement</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (Model.Any())
+                    {
+                        foreach (var a in Model)
+                        {
+                            var deps = depTotals.GetValueOrDefault(a.Id, 0m);
+                            var wdrs = wdrTotals.GetValueOrDefault(a.Id, 0m);
+                            <tr>
+                                <td><code>@a.AccountNo</code></td>
+                                <td class="fw-semibold small">@a.Member?.FullName</td>
+                                <td class="small">@a.Branch?.NameEn</td>
+                                <td class="small">@a.AccountType</td>
+                                <td class="num-col text-success">&#2547; @deps.ToString("N2")</td>
+                                <td class="num-col text-danger">&#2547; @wdrs.ToString("N2")</td>
+                                <td class="num-col fw-bold">&#2547; @a.Balance.ToString("N2")</td>
+                                <td class="text-end">
+                                    <a asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="statement" asp-route-accountId="@a.Id" class="btn btn-outline-navy btn-sm">Passbook</a>
+                                </td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="8" class="text-center text-muted py-4">No savings accounts opened yet.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else
+{
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-book-open text-primary me-2"></i>Savings Statement</h1>
+            <div class="page-subtitle">Chronological member savings passbook statement with running balance</div>
+        </div>
+        <div class="d-flex gap-2 align-items-center">
+            <select id="st-sel" class="form-select form-select-sm" style="min-width:250px;">
+                @foreach (var a in Model)
+                {
+                    <option value="@Url.Action("Index", "SavingsMvc", new { tab = "statement", accountId = a.Id })" selected="@(selectedAccId == a.Id)">
+                        @a.AccountNo &mdash; @a.Member?.FullName
+                    </option>
+                }
+            </select>
+            <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+                <i class="fa-solid fa-print me-1"></i>Print Statement
+            </button>
+        </div>
+    </div>
+
+    <div class="mms-card">
+        @if (selectedAccount is not null)
+        {
+            <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <h6 class="mb-0">@selectedAccount.Member?.FullName (<code>@selectedAccount.AccountNo</code>)</h6>
+                    <div class="xsmall text-muted">@selectedAccount.AccountType &bull; @selectedAccount.Branch?.NameEn &bull; Opened @selectedAccount.OpenedDate.ToString("yyyy-MM-dd")</div>
+                </div>
+                <div class="text-end">
+                    <div class="xsmall text-muted">Current Balance</div>
+                    <div class="fw-bold text-success fs-5">&#2547; @selectedAccount.Balance.ToString("N2")</div>
+                </div>
+            </div>
+        }
+        <div class="receipt-paper" style="border:0;box-shadow:none;max-width:100%;padding:0;">
+            <div class="receipt-header d-none d-print-flex p-3">
+                <div>
+                    <h4 class="mb-0">@orgName</h4>
+                    <small>Member Savings Statement &mdash; @(selectedAccount?.AccountNo)</small>
+                </div>
+                <div><small>@DateTime.Now.ToString("yyyy-MM-dd")</small></div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>DATE</th>
+                            <th>RECEIPT NO</th>
+                            <th>PARTICULARS</th>
+                            <th class="num-col">DEPOSIT (+)</th>
+                            <th class="num-col">WITHDRAWAL (-)</th>
+                            <th class="num-col">RUNNING BALANCE</th>
+                            <th>VOUCHER</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (passbookTx.Any())
+                        {
+                            foreach (var tx in passbookTx)
                             {
+                                var isOut = tx.Type == SavingsTransactionType.Withdrawal;
+                                var vNo = voucherNoByRef.GetValueOrDefault(tx.RefNo, "-");
                                 <tr>
-                                    <td><code>@w.RequestCode</code></td>
-                                    <td class="small"><code>@w.SavingsAccount?.AccountNo</code> &bull; @w.Member?.FullName</td>
-                                    <td class="num-col fw-semibold">৳ @w.Amount.ToString("N2")</td>
-                                    <td><span class="badge bg-info-subtle text-info">@w.Status</span></td>
-                                    <td class="d-flex gap-1">
-                                        @if (w.Status == WithdrawalRequestStatus.Pending)
-                                        {
-                                            <form asp-controller="SavingsMvc" asp-action="ApproveWithdrawal" asp-route-id="@w.Id" method="post" class="d-inline">
-                                                @Html.AntiForgeryToken()
-                                                <input type="hidden" name="approve" value="true" />
-                                                <button type="submit" class="btn btn-primary btn-sm">Approve</button>
-                                            </form>
-                                        }
-                                        @if (w.Status == WithdrawalRequestStatus.Approved)
-                                        {
-                                            <form asp-controller="SavingsMvc" asp-action="DisburseWithdrawal" asp-route-id="@w.Id" method="post" class="d-inline">
-                                                @Html.AntiForgeryToken()
-                                                <button type="submit" class="btn btn-success btn-sm">Pay Cash</button>
-                                            </form>
-                                        }
-                                    </td>
+                                    <td class="small">@tx.TransactionDate.ToString("yyyy-MM-dd")</td>
+                                    <td><code class="xsmall">@tx.RefNo</code></td>
+                                    <td class="small">@tx.Remarks</td>
+                                    <td class="num-col text-success fw-semibold">@(!isOut ? $"৳ {tx.Amount:N2}" : "-")</td>
+                                    <td class="num-col text-danger fw-semibold">@(isOut ? $"৳ {tx.Amount:N2}" : "-")</td>
+                                    <td class="num-col fw-bold">&#2547; @tx.BalanceAfter.ToString("N2")</td>
+                                    <td><code class="xsmall">@vNo</code></td>
                                 </tr>
                             }
                         }
                         else
                         {
-                            <tr><td colspan="5" class="text-center text-muted py-3">No withdrawal requests.</td></tr>
+                            <tr><td colspan="7" class="text-center text-muted py-4">No transactions recorded for this account.</td></tr>
                         }
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
-</div>
+}
+
+@if (canOpen)
+{
+    <div class="modal fade" id="openSavingsModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <form asp-controller="SavingsMvc" asp-action="OpenAccount" method="post" class="modal-content">
+                @Html.AntiForgeryToken()
+                <div class="modal-header bg-navy text-white">
+                    <h5 class="modal-title">Open New Member Savings Account</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Select Active Member *</label>
+                            <select name="memberId" class="form-select form-select-sm" required>
+                                @foreach (var m in members)
+                                {
+                                    <option value="@m.Id">@m.MemberCode &mdash; @m.FullName (@(m.Branch?.BranchCode ?? ""))</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Account Type</label>
+                            <select name="accountType" class="form-select form-select-sm">
+                                <option value="0">Compulsory + General</option>
+                                <option value="1">Daily Savings</option>
+                                <option value="2">Weekly Savings</option>
+                                <option value="3">DPS Savings</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Collection Frequency</label>
+                            <select name="collectionFrequency" class="form-select form-select-sm">
+                                <option value="Weekly" selected>Weekly</option>
+                                <option value="Daily">Daily</option>
+                                <option value="Monthly">Monthly</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Initial Deposit (&#2547;, Optional)</label>
+                            <input type="number" step="0.01" min="0" name="initialDeposit" class="form-control form-control-sm" value="500" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Opening Date</label>
+                            <input type="date" name="openedDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm">Open Account</button>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+
+@section Scripts {
+<script>
+(function () {
+    const accounts = @Html.Raw(accountsJson);
+    const fmt = (n) => '\u09F3 ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    function calcInterestPreview() {
+        const tb = document.getElementById('si-tb');
+        if (!tb) return;
+        const r = parseFloat(document.getElementById('si-r')?.value || '0') || 0;
+        const m = parseInt(document.getElementById('si-m')?.value || '3', 10) || 3;
+        const minBal = parseFloat(document.getElementById('si-min')?.value || '0') || 0;
+        let elig = 0, base = 0, totInt = 0;
+
+        const rowsHtml = accounts.map(a => {
+            const ok = a.balance >= minBal && r > 0;
+            const intr = ok ? Math.round((a.balance * (r / 100) * (m / 12)) * 100) / 100 : 0;
+            if (ok && intr > 0) {
+                elig++;
+                base += a.balance;
+                totInt += intr;
+            }
+            const newBal = a.balance + intr;
+            const eligBadge = ok
+                ? '<span class="status-badge badge-active">&bull; Active</span>'
+                : '<span class="status-badge badge-pending">&bull; Below Min</span>';
+            return `<tr>
+                <td><code>${a.accountNo}</code></td>
+                <td class="small fw-semibold">${a.memberName}</td>
+                <td class="xsmall">${a.branchName}</td>
+                <td class="num-col">${fmt(a.balance)}</td>
+                <td>${eligBadge}</td>
+                <td class="num-col fw-bold text-success">+${fmt(intr)}</td>
+                <td class="num-col fw-semibold">${fmt(newBal)}</td>
+            </tr>`;
+        }).join('');
+
+        tb.innerHTML = rowsHtml || '<tr><td colspan="7" class="text-center text-muted py-3">No savings accounts.</td></tr>';
+        if (document.getElementById('si-elig')) document.getElementById('si-elig').textContent = `${elig} / ${accounts.length}`;
+        if (document.getElementById('si-base')) document.getElementById('si-base').textContent = fmt(base);
+        if (document.getElementById('si-tot')) document.getElementById('si-tot').textContent = fmt(totInt);
+    }
+
+    ['si-r', 'si-m', 'si-min'].forEach(id => document.getElementById(id)?.addEventListener('input', calcInterestPreview));
+    calcInterestPreview();
+
+    document.getElementById('st-sel')?.addEventListener('change', (ev) => {
+        if (ev.target.value) window.location.href = ev.target.value;
+    });
+
+    document.getElementById('sp-chk-all')?.addEventListener('change', (ev) => {
+        document.querySelectorAll('.sp-row-chk').forEach(c => {
+            if (c.closest('tr').style.display !== 'none') c.checked = ev.target.checked;
+        });
+    });
+
+    document.getElementById('sp-freq-filter')?.addEventListener('change', (ev) => {
+        const v = ev.target.value;
+        document.querySelectorAll('.sp-row').forEach(tr => {
+            const show = v === 'ALL' || tr.dataset.type === v;
+            tr.style.display = show ? '' : 'none';
+            if (!show) {
+                const chk = tr.querySelector('.sp-row-chk');
+                if (chk) chk.checked = false;
+            }
+        });
+    });
+})();
+</script>
+}

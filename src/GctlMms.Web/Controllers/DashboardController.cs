@@ -47,14 +47,27 @@ public class DashboardController : Controller
         var awaitingDisb = loans.Count(l => l.Status == LoanStatus.Approved);
         var totalDisbursed = loans.Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed).Sum(l => l.ApprovedAmount);
 
-        decimal totalOutstanding = 0m, totalOverdue = 0m;
+        decimal totalOutstanding = 0m, totalOverdue = 0m, par1Amt = 0m, par30Amt = 0m;
         foreach (var l in activeLoans)
         {
-            totalOutstanding += Math.Round(l.ScheduleItems.Sum(s => Math.Max(0m, s.PrincipalDue - s.PrincipalPaid)), 2);
-            totalOverdue += Math.Round(l.ScheduleItems
+            var loanPrincipalOut = Math.Round(l.ScheduleItems.Sum(s => Math.Max(0m, s.PrincipalDue - s.PrincipalPaid)), 2);
+            totalOutstanding += loanPrincipalOut;
+
+            var unpaidDueItems = l.ScheduleItems
                 .Where(s => s.Status != ScheduleItemStatus.Paid && s.Status != ScheduleItemStatus.Advance && s.DueDate < today)
-                .Sum(s => Math.Max(0m, s.TotalDue - s.TotalPaid)), 2);
+                .ToList();
+
+            totalOverdue += Math.Round(unpaidDueItems.Sum(s => Math.Max(0m, s.TotalDue - s.TotalPaid)), 2);
+
+            if (unpaidDueItems.Count > 0)
+            {
+                var maxDpd = unpaidDueItems.Max(s => today.DayNumber - s.DueDate.DayNumber);
+                if (maxDpd >= 1) par1Amt += loanPrincipalOut;
+                if (maxDpd > 30) par30Amt += loanPrincipalOut;
+            }
         }
+        var par1Pct = totalOutstanding > 0m ? Math.Round(par1Amt * 100m / totalOutstanding, 1) : 0m;
+        var par30Pct = totalOutstanding > 0m ? Math.Round(par30Amt * 100m / totalOutstanding, 1) : 0m;
 
         var todayCols = collections.Where(c => c.CollectionDate == today).ToList();
         var todayCollection = todayCols.Sum(c => c.TotalPaid);
@@ -84,6 +97,17 @@ public class DashboardController : Controller
                 .SumAsync(v => (decimal?)(v.Debit - v.Credit)) ?? 0m;
         }
 
+        // Net Surplus / (Deficit) & Trial Balance Check from Posted Vouchers
+        var postedLines = await _db.VoucherLines.AsNoTracking()
+            .Include(v => v.Account)
+            .Where(v => v.Voucher != null && v.Voucher.Status == VoucherStatus.Posted)
+            .Select(v => new { Category = v.Account != null ? v.Account.Category : AccountCategory.Asset, v.Debit, v.Credit })
+            .ToListAsync();
+        var totalIncome = postedLines.Where(v => v.Category == AccountCategory.Income).Sum(v => v.Credit - v.Debit);
+        var totalExpense = postedLines.Where(v => v.Category == AccountCategory.Expense).Sum(v => v.Debit - v.Credit);
+        var netSurplus = Math.Round(totalIncome - totalExpense, 2);
+        var isTrialBalanced = Math.Abs(postedLines.Sum(v => v.Debit - v.Credit)) < 0.01m;
+
         ViewBag.TotalMembers = totalMembers;
         ViewBag.ActiveMembers = activeMembers;
         ViewBag.ActiveRatio = totalMembers > 0 ? (int)Math.Round(activeMembers * 100.0 / totalMembers) : 0;
@@ -96,10 +120,15 @@ public class DashboardController : Controller
         ViewBag.TodaySavings = todaySavings;
         ViewBag.TotalSavings = totalSavingsBal;
         ViewBag.TotalOverdue = totalOverdue;
+        ViewBag.Par1Pct = par1Pct;
+        ViewBag.Par30Amt = par30Amt;
+        ViewBag.Par30Pct = par30Pct;
         ViewBag.PendingApps = pendingApps;
         ViewBag.PendingApprovals = pendingApprovals;
         ViewBag.CashBalance = cashBal;
         ViewBag.BankBalance = bankBal;
+        ViewBag.NetSurplus = netSurplus;
+        ViewBag.IsTrialBalanced = isTrialBalanced;
 
         // 4 Charts Data
         ViewBag.BranchLabelsJson = JsonSerializer.Serialize(branches.Select(b => b.NameEn));

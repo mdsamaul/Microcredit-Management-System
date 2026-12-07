@@ -1,106 +1,889 @@
 @model List<ChartOfAccount>
+@using GctlMms.Web.Controllers
 @{
-    var vouchers = ViewBag.Vouchers as List<Voucher> ?? new();
+    var activeTab = ViewBag.ActiveTab as string ?? "cashbook";
+    var balances = ViewBag.AccountBalances as Dictionary<Guid, AccountSumDto> ?? new();
+    var selectedAcc = ViewBag.SelectedAccount as ChartOfAccount ?? Model.FirstOrDefault();
+    var entries = ViewBag.LedgerEntries as List<LedgerEntryRow> ?? new();
     var branches = ViewBag.Branches as List<Branch> ?? new();
-    var balances = ViewBag.AccountBalances as dynamic;
+    var vouchers = ViewBag.Vouchers as List<Voucher> ?? new();
+    var orgName = ViewBag.OrgName as string ?? "Surma Microcredit Management System";
+
+    var canPost = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier);
+    var canAdminAcc = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+
+    decimal NetBalance(ChartOfAccount a)
+    {
+        var s = balances.GetValueOrDefault(a.Id, new AccountSumDto(0m, 0m));
+        var isDr = a.Category == AccountCategory.Asset || a.Category == AccountCategory.Expense;
+        return isDr ? (s.Dr - s.Cr) : (s.Cr - s.Dr);
+    }
+
+    var cashAcc = Model.FirstOrDefault(a => a.AccountCode == "1010");
+    var bankAcc = Model.FirstOrDefault(a => a.AccountCode == "1020");
+    var cashBal = cashAcc is not null ? NetBalance(cashAcc) : 0m;
+    var bankBal = bankAcc is not null ? NetBalance(bankAcc) : 0m;
 }
 
-<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <div>
-        <h1 class="page-title"><i class="fa-solid fa-scale-balanced text-primary me-2"></i>Double-Entry Accounting &amp; Vouchers</h1>
-        <div class="page-subtitle">Chart of Accounts (COA), Trial Balance &amp; Immutable Vouchers (MS SQL Server)</div>
-    </div>
-    <a asp-controller="AccountingMvc" asp-action="Statements" class="btn btn-outline-navy btn-sm">
-        <i class="fa-solid fa-file-invoice me-1"></i>Trial Balance, Balance Sheet &amp; Cash Book
-    </a>
-</div>
+@if (activeTab == "cashbook")
+{
+    var totIn = entries.Sum(e => e.Debit);
+    var totOut = entries.Sum(e => e.Credit);
+    decimal run = 0m;
 
-<div class="mms-card mb-4">
-    <div class="mms-card-header"><h6><i class="fa-solid fa-file-invoice-dollar me-2"></i>Post Double-Entry Voucher (Dr = Cr)</h6></div>
-    <div class="mms-card-body">
-        <form asp-controller="AccountingMvc" asp-action="PostSimpleVoucher" method="post">
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-book-open text-primary me-2"></i>Cash Book</h1>
+            <div class="page-subtitle">Daily cash receipts, cash payments &amp; running cash-in-hand balance (COA 1010)</div>
+        </div>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Cash Book</button>
+    </div>
+
+    <div class="row g-3 mb-3 d-print-none">
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100"><div><div class="kpi-label">Opening Cash Balance</div><div class="kpi-value">&#2547; 0.00</div><div class="kpi-sub">FY start</div></div><div class="kpi-icon"><i class="fa-solid fa-door-open"></i></div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card kpi-green h-100"><div><div class="kpi-label">Total Cash Received (Dr)</div><div class="kpi-value text-success">&#2547; @totIn.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-down"></i></div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card kpi-red h-100"><div><div class="kpi-label">Total Cash Paid (Cr)</div><div class="kpi-value text-danger">&#2547; @totOut.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-up"></i></div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card kpi-blue h-100"><div><div class="kpi-label">Closing Cash Balance</div><div class="kpi-value">&#2547; @cashBal.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-wallet"></i></div></div>
+        </div>
+    </div>
+
+    <div class="mms-card">
+        <div class="mms-card-header d-print-none"><h6>Cash Book Ledger (1010 &mdash; Cash in Hand)</h6></div>
+        <div class="receipt-paper" style="border:0;box-shadow:none;max-width:100%;padding:0;">
+            <div class="receipt-header d-none d-print-flex p-3">
+                <div><h4 class="mb-0">@orgName</h4><small>Cash Book (COA 1010)</small></div>
+                <div><strong>Closing: &#2547; @cashBal.ToString("N2")</strong></div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead><tr><th>Date</th><th>Voucher</th><th>Branch</th><th>Particulars / Narration</th><th class="num-col">Cash Received (Dr)</th><th class="num-col">Cash Paid (Cr)</th><th class="num-col">Running Balance</th></tr></thead>
+                    <tbody>
+                        @if (entries.Any())
+                        {
+                            foreach (var e in entries)
+                            {
+                                run += e.Debit - e.Credit;
+                                <tr>
+                                    <td class="small">@e.Date.ToString("yyyy-MM-dd")</td>
+                                    <td><code class="small">@e.VoucherNo</code></td>
+                                    <td class="xsmall">@e.BranchName</td>
+                                    <td class="small">@e.Narration</td>
+                                    <td class="num-col text-success fw-semibold">@(e.Debit > 0 ? $"৳ {e.Debit:N2}" : "-")</td>
+                                    <td class="num-col text-danger fw-semibold">@(e.Credit > 0 ? $"৳ {e.Credit:N2}" : "-")</td>
+                                    <td class="num-col fw-bold text-navy">&#2547; @run.ToString("N2")</td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="7" class="text-center text-muted py-4">No cash transactions posted yet.</td></tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="4">TOTALS / CLOSING CASH BALANCE</td>
+                            <td class="num-col text-success">&#2547; @totIn.ToString("N2")</td>
+                            <td class="num-col text-danger">&#2547; @totOut.ToString("N2")</td>
+                            <td class="num-col text-navy">&#2547; @cashBal.ToString("N2")</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+else if (activeTab == "ledger")
+{
+    var isDrNormal = selectedAcc is not null && (selectedAcc.Category == AccountCategory.Asset || selectedAcc.Category == AccountCategory.Expense);
+    decimal run = 0m;
+
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-layer-group text-primary me-2"></i>General Ledger</h1>
+            <div class="page-subtitle">Chart of Accounts (COA) &amp; Account-wise Double-Entry General Ledger</div>
+        </div>
+        @if (canAdminAcc)
+        {
+            <button type="button" class="btn btn-navy btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#addCoaModal">
+                <i class="fa-solid fa-plus me-1"></i>Add Ledger Account
+            </button>
+        }
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-4">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Chart of Accounts (@Model.Count)</h6></div>
+                <div class="list-group list-group-flush" style="max-height:560px;overflow-y:auto;">
+                    @foreach (var a in Model)
+                    {
+                        var bal = NetBalance(a);
+                        var isSel = selectedAcc is not null && a.Id == selectedAcc.Id;
+                        <a asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="ledger" asp-route-code="@a.AccountCode"
+                           class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 @(isSel ? "active" : "")">
+                            <div class="text-start">
+                                <div class="small fw-semibold"><code>@a.AccountCode</code> @a.NameEn</div>
+                                <div class="xsmall @(isSel ? "text-white-50" : "text-muted")">@a.Category</div>
+                            </div>
+                            <strong class="small">&#2547; @bal.ToString("N2")</strong>
+                        </a>
+                    }
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-8">
+            @if (selectedAcc is not null)
+            {
+                var selBal = NetBalance(selectedAcc);
+                <div class="mms-card">
+                    <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="mb-0"><code>@selectedAcc.AccountCode</code> &mdash; @selectedAcc.NameEn</h6>
+                            <small class="text-muted">Category: @selectedAcc.Category (@(isDrNormal ? "Debit Normal" : "Credit Normal"))</small>
+                        </div>
+                        <div class="text-end">
+                            <span class="xsmall text-muted d-block">Current Balance</span>
+                            <strong class="fs-5 text-navy">&#2547; @selBal.ToString("N2")</strong>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-mms mb-0 align-middle">
+                            <thead><tr><th>Date</th><th>Voucher</th><th>Branch</th><th>Narration</th><th class="num-col">Debit</th><th class="num-col">Credit</th><th class="num-col">Balance</th></tr></thead>
+                            <tbody>
+                                @if (entries.Any())
+                                {
+                                    foreach (var r in entries)
+                                    {
+                                        run += isDrNormal ? (r.Debit - r.Credit) : (r.Credit - r.Debit);
+                                        <tr>
+                                            <td class="small">@r.Date.ToString("yyyy-MM-dd")</td>
+                                            <td><code class="small">@r.VoucherNo</code></td>
+                                            <td class="xsmall">@r.BranchName</td>
+                                            <td class="small">@r.Narration</td>
+                                            <td class="num-col">@(r.Debit > 0 ? $"৳ {r.Debit:N2}" : "-")</td>
+                                            <td class="num-col">@(r.Credit > 0 ? $"৳ {r.Credit:N2}" : "-")</td>
+                                            <td class="num-col fw-bold">&#2547; @run.ToString("N2")</td>
+                                        </tr>
+                                    }
+                                }
+                                else
+                                {
+                                    <tr><td colspan="7" class="text-center text-muted py-4">No ledger postings for this account yet.</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (canAdminAcc)
+    {
+        <div class="modal fade" id="addCoaModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <form asp-controller="AccountingMvc" asp-action="CreateCoaAccount" method="post" class="modal-content">
+                    @Html.AntiForgeryToken()
+                    <div class="modal-header bg-navy text-white">
+                        <h5 class="modal-title">Add Chart of Accounts Entry</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="row g-2">
+                            <div class="col-md-4"><label class="form-label small fw-semibold">Account Code *</label><input name="accountCode" class="form-control form-control-sm" placeholder="e.g., 5060" required /></div>
+                            <div class="col-md-8"><label class="form-label small fw-semibold">Account Name *</label><input name="nameEn" class="form-control form-control-sm" placeholder="e.g., Field Conveyance Expense" required /></div>
+                            <div class="col-12">
+                                <label class="form-label small fw-semibold">Category *</label>
+                                <select name="category" class="form-select form-select-sm">
+                                    <option value="1">Asset</option>
+                                    <option value="2">Liability</option>
+                                    <option value="3">Equity</option>
+                                    <option value="4">Income</option>
+                                    <option value="5">Expense</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-navy btn-sm">Create Account</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    }
+}
+else if (activeTab == "vouchers")
+{
+    var todayVal = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
+
+    <div class="page-header mb-3 d-print-none">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-file-invoice-dollar text-primary me-2"></i>Voucher Management</h1>
+            <div class="page-subtitle">Create balanced Receipt, Payment, Journal &amp; Contra Vouchers; reverse (never delete) posted vouchers</div>
+        </div>
+    </div>
+
+    @if (canPost)
+    {
+        <form id="voucher-form" asp-controller="AccountingMvc" asp-action="PostVoucher" method="post" class="mms-card mb-3 d-print-none">
             @Html.AntiForgeryToken()
-            <div class="row g-2 align-items-end">
-                <div class="col-md-2">
-                    <label class="form-label small fw-semibold">Branch *</label>
-                    <select name="branchId" class="form-select form-select-sm" required>
-                        @foreach (var b in branches) { <option value="@b.Id">@b.BranchCode — @b.NameEn</option> }
-                    </select>
+            <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+                <h6 class="mb-0">New Double-Entry Voucher</h6>
+                <span class="badge bg-navy" id="vch-bal-status">Debit = Credit Required</span>
+            </div>
+            <div class="mms-card-body">
+                <div class="row g-2 mb-3">
+                    <div class="col-md-2">
+                        <label class="form-label xsmall fw-bold">Voucher Type</label>
+                        <select name="voucherType" id="v-type" class="form-select form-select-sm">
+                            <option value="1">Receipt Voucher (RV)</option>
+                            <option value="2">Payment Voucher (PV)</option>
+                            <option value="3">Journal Voucher (JV)</option>
+                            <option value="4">Contra Voucher (CV)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label xsmall fw-bold">Date</label>
+                        <input type="date" name="postingDate" id="v-date" class="form-control form-control-sm" value="@todayVal" required />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label xsmall fw-bold">Branch</label>
+                        <select name="branchId" id="v-branch" class="form-select form-select-sm">
+                            @foreach (var b in branches) { <option value="@b.Id">@b.NameEn</option> }
+                        </select>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label xsmall fw-bold">Narration *</label>
+                        <input type="text" name="narration" id="v-narr" class="form-control form-control-sm" placeholder="Describe transaction purpose..." required />
+                    </div>
                 </div>
-                <div class="col-md-2">
-                    <label class="form-label small fw-semibold">Type</label>
-                    <select name="voucherType" class="form-select form-select-sm">
-                        <option value="1">RV (Receipt)</option>
-                        <option value="2">PV (Payment)</option>
-                        <option value="3">JV (Journal)</option>
-                        <option value="4">CV (Contra)</option>
-                    </select>
+                <div class="table-responsive mb-2">
+                    <table class="table table-sm table-bordered mb-0 align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width:42%">Ledger Account</th>
+                                <th style="width:18%" class="num-col">Debit (&#2547;)</th>
+                                <th style="width:18%" class="num-col">Credit (&#2547;)</th>
+                                <th>Line Memo</th>
+                                <th style="width:42px"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="v-lines-body">
+                            <tr>
+                                <td>
+                                    <select name="accountIds" class="form-select form-select-sm vl-acc">
+                                        @foreach (var a in Model) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }
+                                    </select>
+                                </td>
+                                <td><input type="number" name="debits" class="form-control form-control-sm text-end vl-dr" value="0" min="0" step="0.01" /></td>
+                                <td><input type="number" name="credits" class="form-control form-control-sm text-end vl-cr" value="0" min="0" step="0.01" /></td>
+                                <td><input type="text" name="memos" class="form-control form-control-sm vl-memo" placeholder="Optional" /></td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <td>
+                                    <select name="accountIds" class="form-select form-select-sm vl-acc">
+                                        @foreach (var a in Model) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }
+                                    </select>
+                                </td>
+                                <td><input type="number" name="debits" class="form-control form-control-sm text-end vl-dr" value="0" min="0" step="0.01" /></td>
+                                <td><input type="number" name="credits" class="form-control form-control-sm text-end vl-cr" value="0" min="0" step="0.01" /></td>
+                                <td><input type="text" name="memos" class="form-control form-control-sm vl-memo" placeholder="Optional" /></td>
+                                <td></td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Debit Account (Dr) *</label>
-                    <select name="debitAccountId" class="form-select form-select-sm" required>
-                        @foreach (var c in Model) { <option value="@c.Id">@c.AccountCode — @c.NameEn</option> }
-                    </select>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="v-add-line"><i class="fa-solid fa-plus me-1"></i>Add Line</button>
+                    <div class="d-flex align-items-center gap-3 small">
+                        <span>Total Dr: <strong id="v-sum-dr">&#2547; 0.00</strong></span>
+                        <span>Total Cr: <strong id="v-sum-cr">&#2547; 0.00</strong></span>
+                        <button type="submit" class="btn btn-navy btn-sm px-3"><i class="fa-solid fa-check me-1"></i>Post Voucher</button>
+                    </div>
                 </div>
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Credit Account (Cr) *</label>
-                    <select name="creditAccountId" class="form-select form-select-sm" required>
-                        @foreach (var c in Model) { <option value="@c.Id">@c.AccountCode — @c.NameEn</option> }
-                    </select>
-                </div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" required /></div>
-                <div class="col-md-10"><label class="form-label small fw-semibold">Narration *</label><input name="narration" class="form-control form-control-sm" placeholder="Describe transaction purpose..." required /></div>
-                <div class="col-md-2"><button type="submit" class="btn btn-navy btn-sm w-100">Post Voucher</button></div>
             </div>
         </form>
-    </div>
-</div>
+    }
 
-<div class="row g-3">
-    <div class="col-lg-6">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Chart of Accounts (@Model.Count)</h6></div>
-            <div class="table-responsive">
-                <table class="table table-mms mb-0">
-                    <thead><tr><th>Code</th><th>Account Name</th><th>Category</th><th class="num-col">Dr</th><th class="num-col">Cr</th></tr></thead>
-                    <tbody>
-                        @foreach (var a in Model)
+    <div class="mms-card">
+        <div class="mms-card-header"><h6>Posted Vouchers Register (@vouchers.Count)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Voucher No</th>
+                        <th>Date</th>
+                        <th>Type</th>
+                        <th>Branch</th>
+                        <th>Narration</th>
+                        <th class="num-col">Amount</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (vouchers.Any())
+                    {
+                        foreach (var v in vouchers)
                         {
-                            decimal dr = 0m, cr = 0m;
-                            if (balances != null && balances.ContainsKey(a.Id)) { dr = balances[a.Id].Dr; cr = balances[a.Id].Cr; }
-                            <tr>
-                                <td><code>@a.AccountCode</code></td>
-                                <td><div class="fw-semibold small">@a.NameEn</div><div class="xsmall text-muted">@a.NameBn</div></td>
-                                <td><span class="badge bg-light text-dark border">@a.Category</span></td>
-                                <td class="num-col small">৳ @dr.ToString("N2")</td>
-                                <td class="num-col small">৳ @cr.ToString("N2")</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-    <div class="col-lg-6">
-        <div class="mms-card">
-            <div class="mms-card-header"><h6>Posted Vouchers (@vouchers.Count)</h6></div>
-            <div class="table-responsive">
-                <table class="table table-mms mb-0">
-                    <thead><tr><th>Voucher No</th><th>Date</th><th>Narration</th><th class="num-col">Amount</th><th>Status</th></tr></thead>
-                    <tbody>
-                        @foreach (var v in vouchers)
-                        {
-                            <tr>
+                            var isReversed = v.Status == VoucherStatus.Reversed;
+                            var vPayload = System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                no = v.VoucherNo,
+                                type = v.VoucherType.ToString(),
+                                date = v.PostingDate.ToString("yyyy-MM-dd"),
+                                branch = v.Branch?.NameEn ?? v.Branch?.BranchCode ?? "-",
+                                status = v.Status.ToString(),
+                                narration = v.Narration,
+                                total = v.TotalDebit,
+                                lines = v.Lines.Select(l => new
+                                {
+                                    code = l.Account?.AccountCode ?? "",
+                                    name = l.Account?.NameEn ?? "",
+                                    memo = string.IsNullOrWhiteSpace(l.Memo) ? "-" : l.Memo,
+                                    debit = l.Debit,
+                                    credit = l.Credit
+                                })
+                            });
+                            <tr class="@(isReversed ? "table-secondary text-muted" : "")">
                                 <td><code>@v.VoucherNo</code></td>
                                 <td class="small">@v.PostingDate.ToString("yyyy-MM-dd")</td>
+                                <td><span class="badge bg-light text-navy border">@v.VoucherType</span></td>
+                                <td class="xsmall">@(v.Branch?.BranchCode ?? v.Branch?.NameEn ?? "-")</td>
                                 <td class="small">@v.Narration</td>
-                                <td class="num-col fw-semibold">৳ @v.TotalDebit.ToString("N2")</td>
-                                <td><span class="badge @(v.Status == VoucherStatus.Posted ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger")">@v.Status</span></td>
+                                <td class="num-col fw-bold">&#2547; @v.TotalDebit.ToString("N2")</td>
+                                <td><span class="status-badge @(v.Status == VoucherStatus.Posted ? "badge-active" : "badge-rejected")">@v.Status</span></td>
+                                <td>
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-navy view-v-btn" data-vch="@vPayload" title="View / Print"><i class="fa-solid fa-eye"></i></button>
+                                        @if (v.Status == VoucherStatus.Posted && v.ReversedVoucherId == null && canAdminAcc)
+                                        {
+                                            <button type="button" class="btn btn-outline-danger rev-v-btn" data-id="@v.Id" data-no="@v.VoucherNo" title="Reverse Voucher"><i class="fa-solid fa-rotate-left"></i></button>
+                                        }
+                                    </div>
+                                </td>
                             </tr>
                         }
-                    </tbody>
+                    }
+                    else
+                    {
+                        <tr><td colspan="8" class="text-center text-muted py-4">No vouchers posted yet.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="modal fade" id="viewVchModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header bg-navy text-white">
+                    <h5 class="modal-title" id="vv-title">Voucher</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body" id="vv-body"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-outline-navy btn-sm" id="mdl-prt-vch"><i class="fa-solid fa-print me-1"></i>Print Voucher</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="revVchModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form asp-controller="AccountingMvc" asp-action="ReverseVoucher" method="post" class="modal-content">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" id="rv-id" />
+                <input type="hidden" name="reason" value="Manual accounting reversal" />
+                <div class="modal-header">
+                    <h5 class="modal-title">Reverse Accounting Voucher</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-0">Financial records are never deleted. Create an equal-and-opposite reversing Journal Voucher for <strong id="rv-no"></strong>?</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm">Confirm</button>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+else if (activeTab == "income-expense")
+{
+    var incAccounts = Model.Where(a => a.Category == AccountCategory.Income).ToList();
+    var expAccounts = Model.Where(a => a.Category == AccountCategory.Expense).ToList();
+    var totalInc = incAccounts.Sum(NetBalance);
+    var totalExp = expAccounts.Sum(NetBalance);
+    var netSurplus = totalInc - totalExp;
+
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-chart-line text-primary me-2"></i>Income &amp; Expense</h1>
+            <div class="page-subtitle">Record operational income &amp; expenses and view live Net Surplus / Deficit statement</div>
+        </div>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Statement</button>
+    </div>
+
+    <div class="row g-3 mb-3 d-print-none">
+        <div class="col-md-4"><div class="kpi-card kpi-green h-100"><div><div class="kpi-label">Total Income</div><div class="kpi-value text-success">&#2547; @totalInc.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-trend-up"></i></div></div></div>
+        <div class="col-md-4"><div class="kpi-card kpi-red h-100"><div><div class="kpi-label">Total Expenses</div><div class="kpi-value text-danger">&#2547; @totalExp.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-trend-down"></i></div></div></div>
+        <div class="col-md-4"><div class="kpi-card @(netSurplus >= 0 ? "kpi-blue" : "kpi-red") h-100"><div><div class="kpi-label">Net Surplus / (Deficit)</div><div class="kpi-value">&#2547; @netSurplus.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-scale-balanced"></i></div></div></div>
+    </div>
+
+    @if (canPost)
+    {
+        <div class="row g-3 mb-3 d-print-none">
+            <div class="col-lg-6">
+                <form asp-controller="AccountingMvc" asp-action="PostIncomeOrExpense" method="post" class="mms-card">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="entryType" value="Income" />
+                    <div class="mms-card-header bg-success-subtle"><h6 class="text-success mb-0">Record Income Entry (Auto Receipt Voucher)</h6></div>
+                    <div class="mms-card-body">
+                        <div class="row g-2">
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Income Category</label><select name="categoryAccountId" class="form-select form-select-sm">@foreach (var a in incAccounts) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }</select></div>
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Amount (&#2547;)</label><input type="number" step="0.01" min="1" name="amount" class="form-control form-control-sm" required /></div>
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Received Into</label><select name="cashBankAccountId" class="form-select form-select-sm">@if (cashAcc is not null) { <option value="@cashAcc.Id">Cash in Hand (1010)</option> } @if (bankAcc is not null) { <option value="@bankAcc.Id">Cash at Bank (1020)</option> }</select></div>
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Branch</label><select name="branchId" class="form-select form-select-sm">@foreach (var b in branches) { <option value="@b.Id">@b.NameEn</option> }</select></div>
+                            <div class="col-12"><label class="form-label xsmall fw-bold">Description</label><input type="text" name="description" class="form-control form-control-sm" required /></div>
+                        </div>
+                        <button class="btn btn-emerald btn-sm w-100 mt-3" type="submit">Post Income Entry</button>
+                    </div>
+                </form>
+            </div>
+            <div class="col-lg-6">
+                <form asp-controller="AccountingMvc" asp-action="PostIncomeOrExpense" method="post" class="mms-card">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="entryType" value="Expense" />
+                    <div class="mms-card-header bg-danger-subtle"><h6 class="text-danger mb-0">Record Expense Entry (Auto Payment Voucher)</h6></div>
+                    <div class="mms-card-body">
+                        <div class="row g-2">
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Expense Category</label><select name="categoryAccountId" class="form-select form-select-sm">@foreach (var a in expAccounts) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }</select></div>
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Amount (&#2547;)</label><input type="number" step="0.01" min="1" name="amount" class="form-control form-control-sm" required /></div>
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Paid From</label><select name="cashBankAccountId" class="form-select form-select-sm">@if (cashAcc is not null) { <option value="@cashAcc.Id">Cash in Hand (1010)</option> } @if (bankAcc is not null) { <option value="@bankAcc.Id">Cash at Bank (1020)</option> }</select></div>
+                            <div class="col-md-6"><label class="form-label xsmall fw-bold">Branch</label><select name="branchId" class="form-select form-select-sm">@foreach (var b in branches) { <option value="@b.Id">@b.NameEn</option> }</select></div>
+                            <div class="col-12"><label class="form-label xsmall fw-bold">Description</label><input type="text" name="description" class="form-control form-control-sm" required /></div>
+                        </div>
+                        <button class="btn btn-danger btn-sm w-100 mt-3" type="submit">Post Expense Entry</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    }
+
+    <div class="row g-3">
+        <div class="col-md-6">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Income Categories</h6></div>
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Code</th><th>Income Head</th><th class="num-col">Amount</th></tr></thead>
+                    <tbody>@foreach (var a in incAccounts) { <tr><td><code>@a.AccountCode</code></td><td>@a.NameEn</td><td class="num-col fw-semibold text-success">&#2547; @NetBalance(a).ToString("N2")</td></tr> }</tbody>
+                    <tfoot><tr class="table-light fw-bold"><th colspan="2">TOTAL INCOME</th><th class="num-col text-success">&#2547; @totalInc.ToString("N2")</th></tr></tfoot>
+                </table>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Expense Categories</h6></div>
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Code</th><th>Expense Head</th><th class="num-col">Amount</th></tr></thead>
+                    <tbody>@foreach (var a in expAccounts) { <tr><td><code>@a.AccountCode</code></td><td>@a.NameEn</td><td class="num-col fw-semibold text-danger">&#2547; @NetBalance(a).ToString("N2")</td></tr> }</tbody>
+                    <tfoot><tr class="table-light fw-bold"><th colspan="2">TOTAL EXPENSES</th><th class="num-col text-danger">&#2547; @totalExp.ToString("N2")</th></tr></tfoot>
                 </table>
             </div>
         </div>
     </div>
-</div>
+}
+else if (activeTab == "bank")
+{
+    var bankAccounts = ViewBag.BankAccounts as List<BankAccountDto> ?? new();
+    var bankTxs = ViewBag.BankTransactions as List<BankTxRow> ?? new();
+
+    <div class="page-header mb-3">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-building-columns text-primary me-2"></i>Bank Transactions</h1>
+            <div class="page-subtitle">Manage institutional bank accounts, cash-to-bank deposits, withdrawals &amp; inter-bank transfers</div>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        @foreach (var b in bankAccounts)
+        {
+            <div class="col-md-4">
+                <div class="kpi-card kpi-blue h-100">
+                    <div>
+                        <div class="kpi-label">@b.BankName</div>
+                        <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
+                        <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub</div>
+                    </div>
+                    <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-4">
+            <form asp-controller="AccountingMvc" asp-action="PostBankTransaction" method="post" class="mms-card">
+                @Html.AntiForgeryToken()
+                <div class="mms-card-header bg-light"><h6>Post Bank Transaction (Contra Voucher)</h6></div>
+                <div class="mms-card-body">
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Transaction Type</label>
+                        <select name="txType" id="bt-type" class="form-select form-select-sm">
+                            <option value="Deposit">Bank Deposit (Cash &rarr; Bank)</option>
+                            <option value="Withdrawal">Bank Withdrawal (Bank &rarr; Cash)</option>
+                            <option value="Transfer">Inter-Bank Transfer</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Primary Bank Account</label>
+                        <select name="primaryBankCode" id="bt-acct" class="form-select form-select-sm">
+                            @foreach (var b in bankAccounts) { <option value="@b.Code">@b.BankName (@b.BranchCode)</option> }
+                        </select>
+                    </div>
+                    <div class="mb-2 d-none" id="bt-to-wrap">
+                        <label class="form-label small fw-semibold">Destination Bank Account</label>
+                        <select name="destBankCode" id="bt-to" class="form-select form-select-sm">
+                            @foreach (var b in bankAccounts) { <option value="@b.Code">@b.BankName (@b.BranchCode)</option> }
+                        </select>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6"><label class="form-label small fw-semibold">Amount (&#2547;) *</label><input type="number" step="0.01" min="1" name="amount" class="form-control form-control-sm" required /></div>
+                        <div class="col-6"><label class="form-label small fw-semibold">Date</label><input type="date" name="txDate" class="form-control form-control-sm" value="@DateTime.Now.ToString("yyyy-MM-dd")" /></div>
+                    </div>
+                    <div class="mb-3"><label class="form-label small fw-semibold">Reference / Remarks</label><input type="text" name="remarks" class="form-control form-control-sm" placeholder="Cheque / Deposit Slip No" required /></div>
+                    <button type="submit" class="btn btn-navy btn-sm w-100" disabled="@(!canPost)">Post Bank Transaction</button>
+                </div>
+            </form>
+        </div>
+        <div class="col-lg-8">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Bank Transaction History (@bankTxs.Count)</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0 align-middle">
+                        <thead><tr><th>Date</th><th>Ref</th><th>Bank Account</th><th>Type</th><th class="num-col">Amount</th><th>Remarks</th></tr></thead>
+                        <tbody>
+                            @if (bankTxs.Any())
+                            {
+                                foreach (var tx in bankTxs)
+                                {
+                                    var badgeCls = tx.TxType == "Deposit"
+                                        ? "bg-success-subtle text-success"
+                                        : (tx.TxType == "Withdrawal" ? "bg-warning-subtle text-warning" : "bg-info-subtle text-info");
+                                    <tr>
+                                        <td class="small">@tx.Date.ToString("yyyy-MM-dd")</td>
+                                        <td><code class="small">@tx.RefNo</code></td>
+                                        <td class="small fw-semibold">@tx.BankName</td>
+                                        <td><span class="badge @badgeCls">@tx.TxType</span></td>
+                                        <td class="num-col fw-bold">&#2547; @tx.Amount.ToString("N2")</td>
+                                        <td class="small text-muted">@tx.Remarks</td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                <tr><td colspan="6" class="text-center text-muted py-4">No bank transactions posted yet.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+else if (activeTab == "trial-balance")
+{
+    decimal tbDr = 0m, tbCr = 0m;
+    var tbRows = Model.Where(a =>
+    {
+        var s = balances.GetValueOrDefault(a.Id, new AccountSumDto(0m, 0m));
+        return s.Dr > 0m || s.Cr > 0m;
+    }).Select(a =>
+    {
+        var s = balances.GetValueOrDefault(a.Id, new AccountSumDto(0m, 0m));
+        var net = s.Dr - s.Cr;
+        var dr = net >= 0m ? net : 0m;
+        var cr = net < 0m ? -net : 0m;
+        tbDr += dr;
+        tbCr += cr;
+        return new { a.AccountCode, a.NameEn, a.Category, Dr = dr, Cr = cr };
+    }).ToList();
+    var balanced = Math.Abs(tbDr - tbCr) < 0.01m;
+
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-scale-balanced text-primary me-2"></i>Trial Balance</h1>
+            <div class="page-subtitle">Live double-entry Trial Balance computed from all posted ledger vouchers</div>
+        </div>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Trial Balance</button>
+    </div>
+
+    <div class="balance-check-banner @(balanced ? "balance-ok" : "balance-err") mb-3">
+        <div><i class="fa-solid @(balanced ? "fa-circle-check" : "fa-triangle-exclamation") me-2"></i>@(balanced ? "TRIAL BALANCE VERIFIED: Total Debits strictly equal Total Credits." : "IMBALANCE DETECTED: Please inspect journal postings.")</div>
+        <div>Dr &#2547; @tbDr.ToString("N2") = Cr &#2547; @tbCr.ToString("N2")</div>
+    </div>
+
+    <div class="mms-card">
+        <div class="mms-card-header"><h6>Trial Balance as of @DateTime.UtcNow.ToString("yyyy-MM-dd")</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0">
+                <thead><tr><th>Account Code</th><th>Account Name</th><th>Category</th><th class="num-col">Debit Balance (&#2547;)</th><th class="num-col">Credit Balance (&#2547;)</th></tr></thead>
+                <tbody>
+                    @foreach (var r in tbRows)
+                    {
+                        <tr>
+                            <td><code>@r.AccountCode</code></td>
+                            <td class="fw-semibold">@r.NameEn</td>
+                            <td><span class="badge bg-light text-dark border">@r.Category</span></td>
+                            <td class="num-col">@(r.Dr > 0 ? $"৳ {r.Dr:N2}" : "-")</td>
+                            <td class="num-col">@(r.Cr > 0 ? $"৳ {r.Cr:N2}" : "-")</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr class="table-light fw-bold">
+                        <th colspan="3">TOTAL TRIAL BALANCE</th>
+                        <th class="num-col text-navy">&#2547; @tbDr.ToString("N2")</th>
+                        <th class="num-col text-navy">&#2547; @tbCr.ToString("N2")</th>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+else
+{
+    var assets = Model.Where(a => a.Category == AccountCategory.Asset).ToList();
+    var liabilities = Model.Where(a => a.Category == AccountCategory.Liability).ToList();
+    var equities = Model.Where(a => a.Category == AccountCategory.Equity).ToList();
+    var totAsset = assets.Sum(NetBalance);
+    var totLiab = liabilities.Sum(NetBalance);
+    var netSurplus = Model.Where(a => a.Category == AccountCategory.Income).Sum(NetBalance)
+                   - Model.Where(a => a.Category == AccountCategory.Expense).Sum(NetBalance);
+    var totEq = equities.Sum(NetBalance) + netSurplus;
+    var totLiabEq = totLiab + totEq;
+
+    var bsBalanced = Math.Abs(totAsset - totLiabEq) < 0.01m;
+
+    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+        <div>
+            <h1 class="page-title"><i class="fa-solid fa-landmark text-primary me-2"></i>Balance Sheet</h1>
+            <div class="page-subtitle">Statement of Financial Position &mdash; Assets, Member Savings Liabilities &amp; Institutional Equity</div>
+        </div>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Balance Sheet</button>
+    </div>
+
+    <div class="balance-check-banner @(bsBalanced ? "balance-ok" : "balance-err") mb-3">
+        <div><i class="fa-solid @(bsBalanced ? "fa-circle-check" : "fa-triangle-exclamation") me-2"></i>@(bsBalanced ? "BALANCE SHEET BALANCED: Total Assets = Total Liabilities + Equity" : "BALANCE SHEET OUT OF BALANCE")</div>
+        <div>Assets &#2547; @totAsset.ToString("N2") = Liab &amp; Equity &#2547; @totLiabEq.ToString("N2")</div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-6">
+            <div class="mms-card h-100">
+                <div class="mms-card-header"><h6>ASSETS</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Asset Account</th><th class="num-col">Balance (&#2547;)</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in assets)
+                            {
+                                <tr>
+                                    <td><code>@a.AccountCode</code></td>
+                                    <td>@a.NameEn</td>
+                                    <td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL ASSETS</th>
+                                <th class="num-col text-navy">&#2547; @totAsset.ToString("N2")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="mms-card mb-3">
+                <div class="mms-card-header"><h6>LIABILITIES (Includes Member Savings)</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Liability Account</th><th class="num-col">Balance (&#2547;)</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in liabilities)
+                            {
+                                <tr class="@(a.AccountCode == "2010" ? "table-info" : "")">
+                                    <td><code>@a.AccountCode</code></td>
+                                    <td>@a.NameEn</td>
+                                    <td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL LIABILITIES</th>
+                                <th class="num-col">&#2547; @totLiab.ToString("N2")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>EQUITY &amp; RESERVES</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Equity Account</th><th class="num-col">Balance (&#2547;)</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in equities)
+                            {
+                                <tr>
+                                    <td><code>@a.AccountCode</code></td>
+                                    <td>@a.NameEn</td>
+                                    <td class="num-col fw-semibold">&#2547; @NetBalance(a).ToString("N2")</td>
+                                </tr>
+                            }
+                            <tr>
+                                <td><code>SURP</code></td>
+                                <td>Current Period Net Surplus / (Deficit)</td>
+                                <td class="num-col fw-semibold @(netSurplus >= 0 ? "text-success" : "text-danger")">@(netSurplus < 0 ? $"-৳ {Math.Abs(netSurplus):N2}" : $"৳ {netSurplus:N2}")</td>
+                            </tr>
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL EQUITY</th>
+                                <th class="num-col">&#2547; @totEq.ToString("N2")</th>
+                            </tr>
+                            <tr class="table-light fw-bold">
+                                <th colspan="2">TOTAL LIABILITIES &amp; EQUITY</th>
+                                <th class="num-col text-navy">&#2547; @totLiabEq.ToString("N2")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@section Scripts {
+<script>
+(() => {
+    const fmtMoney = v => '৳ ' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+
+    const linesBody = document.getElementById('v-lines-body');
+    const recalcVoucher = () => {
+        if (!linesBody) return;
+        let dr = 0, cr = 0;
+        linesBody.querySelectorAll('tr').forEach(tr => {
+            dr = round2(dr + (Number(tr.querySelector('.vl-dr')?.value) || 0));
+            cr = round2(cr + (Number(tr.querySelector('.vl-cr')?.value) || 0));
+        });
+        const sumDrEl = document.getElementById('v-sum-dr');
+        const sumCrEl = document.getElementById('v-sum-cr');
+        const stEl = document.getElementById('vch-bal-status');
+        if (sumDrEl) sumDrEl.textContent = fmtMoney(dr);
+        if (sumCrEl) sumCrEl.textContent = fmtMoney(cr);
+        if (stEl) {
+            const ok = dr > 0 && Math.abs(dr - cr) < 0.01;
+            stEl.className = `badge ${ok ? 'bg-success' : 'bg-warning text-dark'}`;
+            stEl.textContent = ok ? 'Balanced (Ready to Post)' : `Diff: ${fmtMoney(Math.abs(dr - cr))}`;
+        }
+    };
+
+    linesBody?.addEventListener('input', recalcVoucher);
+    document.getElementById('v-add-line')?.addEventListener('click', () => {
+        const firstSel = linesBody?.querySelector('.vl-acc');
+        if (!firstSel) return;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><select name="accountIds" class="form-select form-select-sm vl-acc">${firstSel.innerHTML}</select></td>
+            <td><input type="number" name="debits" class="form-control form-control-sm text-end vl-dr" value="0" min="0" step="0.01" /></td>
+            <td><input type="number" name="credits" class="form-control form-control-sm text-end vl-cr" value="0" min="0" step="0.01" /></td>
+            <td><input type="text" name="memos" class="form-control form-control-sm vl-memo" placeholder="Optional" /></td>
+            <td><button type="button" class="btn btn-xs btn-outline-danger py-0 px-1 rm-vl">&times;</button></td>`;
+        tr.querySelector('.rm-vl').addEventListener('click', () => { tr.remove(); recalcVoucher(); });
+        linesBody.appendChild(tr);
+    });
+
+    document.getElementById('voucher-form')?.addEventListener('submit', ev => {
+        let dr = 0, cr = 0;
+        linesBody?.querySelectorAll('tr').forEach(tr => {
+            dr = round2(dr + (Number(tr.querySelector('.vl-dr')?.value) || 0));
+            cr = round2(cr + (Number(tr.querySelector('.vl-cr')?.value) || 0));
+        });
+        if (dr <= 0 || Math.abs(dr - cr) >= 0.01) {
+            ev.preventDefault();
+            alert(`Double-entry rule: Total Debit (${fmtMoney(dr)}) must equal Total Credit (${fmtMoney(cr)}) and be greater than zero.`);
+        }
+    });
+
+    let currentVoucherHtml = '';
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    const orgNameJs = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(orgName));
+
+    function printHtml(htmlContent) {
+        const area = document.getElementById('print-area');
+        if (!area) { window.print(); return; }
+        area.innerHTML = htmlContent;
+        document.body.classList.add('printing-area');
+        const cleanup = () => {
+            document.body.classList.remove('printing-area');
+            area.innerHTML = '';
+        };
+        window.addEventListener('afterprint', cleanup, { once: true });
+        setTimeout(() => window.print(), 120);
+    }
+
+    document.addEventListener('click', ev => {
+        const viewBtn = ev.target.closest('.view-v-btn');
+        if (viewBtn) {
+            const v = JSON.parse(viewBtn.dataset.vch);
+            document.getElementById('vv-title').textContent = `${v.type} Voucher — ${v.no}`;
+            const rowsHtml = (v.lines || []).map(l =>
+                `<tr><td><code>${esc(l.code)}</code> ${esc(l.name)}</td><td class="small">${esc(l.memo)}</td><td class="num-col">${l.debit ? fmtMoney(l.debit) : '-'}</td><td class="num-col">${l.credit ? fmtMoney(l.credit) : '-'}</td></tr>`
+            ).join('');
+            const tableHtml = `<table class="table table-sm table-bordered small">
+                <thead class="table-light"><tr><th>Account</th><th>Memo</th><th class="num-col">Debit</th><th class="num-col">Credit</th></tr></thead>
+                <tbody>${rowsHtml}</tbody>
+                <tfoot><tr><th colspan="2">TOTAL</th><th class="num-col">${fmtMoney(v.total)}</th><th class="num-col">${fmtMoney(v.total)}</th></tr></tfoot>
+            </table>`;
+            document.getElementById('vv-body').innerHTML =
+                `<div class="small mb-3"><strong>Date:</strong> ${esc(v.date)} &bull; <strong>Branch:</strong> ${esc(v.branch)} &bull; <strong>Status:</strong> <span class="status-badge ${v.status === 'Posted' ? 'badge-active' : 'badge-rejected'}">${esc(v.status)}</span><br/><strong>Narration:</strong> ${esc(v.narration)}</div>${tableHtml}`;
+            currentVoucherHtml = `<div class="receipt-paper"><div class="receipt-header"><div><h4>${esc(orgNameJs)}</h4><small>${esc(v.type)} Voucher (${esc(v.branch)})</small></div><div class="text-end"><strong>${esc(v.no)}</strong><br/><small>${esc(v.date)}</small></div></div><p class="small"><strong>Narration:</strong> ${esc(v.narration)}</p>${tableHtml}</div>`;
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('viewVchModal')).show();
+            return;
+        }
+
+        const revBtn = ev.target.closest('.rev-v-btn');
+        if (revBtn) {
+            document.getElementById('rv-id').value = revBtn.dataset.id;
+            document.getElementById('rv-no').textContent = revBtn.dataset.no;
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('revVchModal')).show();
+        }
+    });
+
+    document.getElementById('mdl-prt-vch')?.addEventListener('click', () => {
+        if (!currentVoucherHtml) return;
+        printHtml(currentVoucherHtml);
+    });
+    document.getElementById('bt-type')?.addEventListener('change', ev => {
+        document.getElementById('bt-to-wrap')?.classList.toggle('d-none', ev.target.value !== 'Transfer');
+    });
+})();
+</script>
+}

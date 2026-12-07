@@ -9,6 +9,7 @@ public class SavingsAccount : TenantBaseEntity
     public Guid MemberId { get; set; }
     public string AccountNo { get; set; } = string.Empty; // e.g., SAV-2026-0001
     public SavingsAccountType AccountType { get; set; } = SavingsAccountType.General;
+    public string CollectionFrequency { get; set; } = "Weekly";
     public decimal Balance { get; set; }
     public DateOnly OpenedDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
     public bool IsActive { get; set; } = true;
