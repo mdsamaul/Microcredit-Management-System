@@ -66,6 +66,8 @@ a{color:var(--brand-700)}
 .dashboard-hero{background:radial-gradient(520px 260px at 100% 0,rgba(45,212,191,.4),transparent 60%),linear-gradient(120deg,#052e2b,#0f766e);border:0;border-radius:var(--radius-lg);box-shadow:var(--shadow-md)}
 .mms-card,.kpi-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-md);box-shadow:var(--shadow-sm)}
 .mms-card-header{background:#fff;border-bottom:1px solid var(--line);border-radius:var(--radius-md) var(--radius-md) 0 0;font-weight:700;color:var(--brand-900)}
+.kpi-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+@media (max-width:575.98px){.kpi-grid{grid-template-columns:1fr 1fr}}
 .kpi-card{position:relative;overflow:hidden;transition:.2s}
 .kpi-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
 .kpi-card::before{width:100%;height:3px;inset:0 0 auto 0;background:linear-gradient(90deg,#14b8a6,#0f766e)}
