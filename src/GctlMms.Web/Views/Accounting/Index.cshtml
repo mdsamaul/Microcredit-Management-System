@@ -507,26 +507,30 @@ else if (activeTab == "income-expense")
 }
 else if (activeTab == "bank")
 {
+    var bankAccounts = ViewBag.BankAccounts as List<BankAccountDto> ?? new();
+    var bankTxs = ViewBag.BankTransactions as List<BankTxRow> ?? new();
+
     <div class="page-header mb-3">
         <div>
             <h1 class="page-title"><i class="fa-solid fa-building-columns text-primary me-2"></i>Bank Transactions</h1>
-            <div class="page-subtitle">Manage cash-to-bank deposits &amp; bank-to-cash withdrawals (Contra Vouchers on COA 1020)</div>
+            <div class="page-subtitle">Manage institutional bank accounts, cash-to-bank deposits, withdrawals &amp; inter-bank transfers</div>
         </div>
     </div>
 
     <div class="row g-3 mb-3">
-        <div class="col-md-6">
-            <div class="kpi-card kpi-blue h-100">
-                <div><div class="kpi-label">Cash at Bank (COA 1020)</div><div class="kpi-value">&#2547; @bankBal.ToString("N2")</div><div class="kpi-sub">Live GL 1020 Balance</div></div>
-                <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
+        @foreach (var b in bankAccounts)
+        {
+            <div class="col-md-4">
+                <div class="kpi-card kpi-blue h-100">
+                    <div>
+                        <div class="kpi-label">@b.BankName</div>
+                        <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
+                        <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub</div>
+                    </div>
+                    <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
+                </div>
             </div>
-        </div>
-        <div class="col-md-6">
-            <div class="kpi-card kpi-green h-100">
-                <div><div class="kpi-label">Cash in Hand (COA 1010)</div><div class="kpi-value">&#2547; @cashBal.ToString("N2")</div><div class="kpi-sub">Live GL 1010 Balance</div></div>
-                <div class="kpi-icon"><i class="fa-solid fa-wallet"></i></div>
-            </div>
-        </div>
+        }
     </div>
 
     <div class="row g-3">
@@ -537,42 +541,54 @@ else if (activeTab == "bank")
                 <div class="mms-card-body">
                     <div class="mb-2">
                         <label class="form-label small fw-semibold">Transaction Type</label>
-                        <select name="txType" class="form-select form-select-sm">
+                        <select name="txType" id="bt-type" class="form-select form-select-sm">
                             <option value="Deposit">Bank Deposit (Cash &rarr; Bank)</option>
                             <option value="Withdrawal">Bank Withdrawal (Bank &rarr; Cash)</option>
+                            <option value="Transfer">Inter-Bank Transfer</option>
                         </select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label small fw-semibold">Branch</label>
-                        <select name="branchId" class="form-select form-select-sm">@foreach (var b in branches) { <option value="@b.Id">@b.NameEn</option> }</select>
+                        <label class="form-label small fw-semibold">Primary Bank Account</label>
+                        <select name="primaryBankCode" id="bt-acct" class="form-select form-select-sm">
+                            @foreach (var b in bankAccounts) { <option value="@b.Code">@b.BankName (@b.BranchCode)</option> }
+                        </select>
+                    </div>
+                    <div class="mb-2 d-none" id="bt-to-wrap">
+                        <label class="form-label small fw-semibold">Destination Bank Account</label>
+                        <select name="destBankCode" id="bt-to" class="form-select form-select-sm">
+                            @foreach (var b in bankAccounts) { <option value="@b.Code">@b.BankName (@b.BranchCode)</option> }
+                        </select>
                     </div>
                     <div class="row g-2 mb-2">
                         <div class="col-6"><label class="form-label small fw-semibold">Amount (&#2547;) *</label><input type="number" step="0.01" min="1" name="amount" class="form-control form-control-sm" required /></div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Date</label><input type="date" name="txDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" /></div>
+                        <div class="col-6"><label class="form-label small fw-semibold">Date</label><input type="date" name="txDate" class="form-control form-control-sm" value="@DateTime.Now.ToString("yyyy-MM-dd")" /></div>
                     </div>
-                    <div class="mb-3"><label class="form-label small fw-semibold">Reference / Remarks *</label><input type="text" name="remarks" class="form-control form-control-sm" placeholder="Cheque / Deposit Slip No" required /></div>
+                    <div class="mb-3"><label class="form-label small fw-semibold">Reference / Remarks</label><input type="text" name="remarks" class="form-control form-control-sm" placeholder="Cheque / Deposit Slip No" required /></div>
                     <button type="submit" class="btn btn-navy btn-sm w-100" disabled="@(!canPost)">Post Bank Transaction</button>
                 </div>
             </form>
         </div>
         <div class="col-lg-8">
             <div class="mms-card">
-                <div class="mms-card-header"><h6>Bank Transaction History (@entries.Count)</h6></div>
+                <div class="mms-card-header"><h6>Bank Transaction History (@bankTxs.Count)</h6></div>
                 <div class="table-responsive">
                     <table class="table table-mms mb-0 align-middle">
-                        <thead><tr><th>Date</th><th>Voucher</th><th>Branch</th><th>Remarks</th><th class="num-col">Deposit (Dr)</th><th class="num-col">Withdrawal (Cr)</th></tr></thead>
+                        <thead><tr><th>Date</th><th>Ref</th><th>Bank Account</th><th>Type</th><th class="num-col">Amount</th><th>Remarks</th></tr></thead>
                         <tbody>
-                            @if (entries.Any())
+                            @if (bankTxs.Any())
                             {
-                                foreach (var e in entries.OrderByDescending(x => x.Date))
+                                foreach (var tx in bankTxs)
                                 {
+                                    var badgeCls = tx.TxType == "Deposit"
+                                        ? "bg-success-subtle text-success"
+                                        : (tx.TxType == "Withdrawal" ? "bg-warning-subtle text-warning" : "bg-info-subtle text-info");
                                     <tr>
-                                        <td class="small">@e.Date.ToString("yyyy-MM-dd")</td>
-                                        <td><code class="small">@e.VoucherNo</code></td>
-                                        <td class="xsmall">@e.BranchName</td>
-                                        <td class="small">@e.Narration</td>
-                                        <td class="num-col text-success fw-semibold">@(e.Debit > 0 ? $"৳ {e.Debit:N2}" : "-")</td>
-                                        <td class="num-col text-danger fw-semibold">@(e.Credit > 0 ? $"৳ {e.Credit:N2}" : "-")</td>
+                                        <td class="small">@tx.Date.ToString("yyyy-MM-dd")</td>
+                                        <td><code class="small">@tx.RefNo</code></td>
+                                        <td class="small fw-semibold">@tx.BankName</td>
+                                        <td><span class="badge @badgeCls">@tx.TxType</span></td>
+                                        <td class="num-col fw-bold">&#2547; @tx.Amount.ToString("N2")</td>
+                                        <td class="small text-muted">@tx.Remarks</td>
                                     </tr>
                                 }
                             }
@@ -795,6 +811,9 @@ else
     document.getElementById('mdl-prt-vch')?.addEventListener('click', () => {
         if (!currentVoucherHtml) return;
         printHtml(currentVoucherHtml);
+    });
+    document.getElementById('bt-type')?.addEventListener('change', ev => {
+        document.getElementById('bt-to-wrap')?.classList.toggle('d-none', ev.target.value !== 'Transfer');
     });
 })();
 </script>

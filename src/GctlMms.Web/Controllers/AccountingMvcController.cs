@@ -63,7 +63,78 @@ public class AccountingMvcController : Controller
                 .ToListAsync();
         ViewBag.LedgerEntries = entries;
 
-        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+        var activeBranches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+        ViewBag.Branches = activeBranches;
+
+        if (activeTab == "bank")
+        {
+            var bankDefs = BuildBankDefs(activeBranches);
+            var bankAcc = coa.FirstOrDefault(a => a.AccountCode == "1020");
+            var bankBalances = bankDefs.ToDictionary(b => b.Code, _ => 0m);
+            var bankTxs = new List<BankTxRow>();
+
+            if (bankAcc is not null)
+            {
+                var bLines = await _db.VoucherLines.AsNoTracking()
+                    .Include(l => l.Voucher!).ThenInclude(v => v.Branch)
+                    .Where(l => l.AccountId == bankAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
+                    .OrderBy(l => l.Voucher!.PostingDate).ThenBy(l => l.CreatedAtUtc)
+                    .ToListAsync();
+
+                var seenTransfers = new HashSet<Guid>();
+                foreach (var l in bLines)
+                {
+                    var v = l.Voucher!;
+                    var narr = string.IsNullOrWhiteSpace(l.Memo) ? v.Narration : l.Memo;
+                    var brCode = v.Branch?.BranchCode ?? "";
+
+                    if (narr.StartsWith("Inter-Bank Transfer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var arrowIdx = narr.IndexOf("->", StringComparison.Ordinal);
+                        var colonIdx = narr.IndexOf(':', Math.Max(0, arrowIdx));
+                        var srcName = arrowIdx > 20 ? narr[20..arrowIdx].Trim() : "";
+                        var dstName = (arrowIdx > 0 && colonIdx > arrowIdx) ? narr[(arrowIdx + 2)..colonIdx].Trim() : "";
+                        var srcBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, srcName, StringComparison.OrdinalIgnoreCase));
+                        var dstBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, dstName, StringComparison.OrdinalIgnoreCase));
+                        if (l.Credit > 0 && srcBank != null) bankBalances[srcBank.Code] -= l.Credit;
+                        if (l.Debit > 0 && dstBank != null) bankBalances[dstBank.Code] += l.Debit;
+
+                        if (seenTransfers.Add(v.Id))
+                        {
+                            var rem = colonIdx > 0 ? narr[(colonIdx + 1)..].Trim() : narr;
+                            bankTxs.Add(new BankTxRow(v.PostingDate, v.VoucherNo, $"{srcBank?.BankName ?? srcName} → {dstBank?.BankName ?? dstName}", "Transfer", l.Debit > 0 ? l.Debit : l.Credit, rem));
+                        }
+                    }
+                    else
+                    {
+                        var matched = bankDefs.FirstOrDefault(b => narr.Contains(b.BankName, StringComparison.OrdinalIgnoreCase))
+                                      ?? bankDefs.FirstOrDefault(b => string.Equals(b.BranchCode, brCode, StringComparison.OrdinalIgnoreCase))
+                                      ?? bankDefs.FirstOrDefault();
+                        if (matched != null)
+                        {
+                            bankBalances[matched.Code] += (l.Debit - l.Credit);
+                        }
+
+                        var isDep = l.Debit > 0;
+                        var amt = isDep ? l.Debit : l.Credit;
+                        var cleanRem = narr;
+                        var cIdx = narr.IndexOf(':');
+                        if (cIdx > 0 && (narr.StartsWith("Bank Deposit", StringComparison.OrdinalIgnoreCase) || narr.StartsWith("Bank Withdrawal", StringComparison.OrdinalIgnoreCase)))
+                            cleanRem = narr[(cIdx + 1)..].Trim();
+
+                        bankTxs.Add(new BankTxRow(v.PostingDate, v.VoucherNo, matched?.BankName ?? "Cash at Bank", isDep ? "Deposit" : "Withdrawal", amt, cleanRem));
+                    }
+                }
+            }
+
+            ViewBag.BankAccounts = bankDefs.Select(b => b with { Balance = bankBalances[b.Code] }).ToList();
+            ViewBag.BankTransactions = bankTxs.OrderByDescending(t => t.Date).ToList();
+        }
+        else
+        {
+            ViewBag.BankAccounts = new List<BankAccountDto>();
+            ViewBag.BankTransactions = new List<BankTxRow>();
+        }
         ViewBag.Vouchers = await _db.Vouchers.AsNoTracking()
             .Include(v => v.Branch)
             .Include(v => v.Lines).ThenInclude(l => l.Account)
@@ -348,11 +419,20 @@ public class AccountingMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
-    public async Task<IActionResult> PostBankTransaction(string txType, Guid branchId, decimal amount, DateOnly? txDate, string remarks)
+    public async Task<IActionResult> PostBankTransaction(string txType, string primaryBankCode, string? destBankCode, decimal amount, DateOnly? txDate, string remarks)
     {
         if (amount <= 0m || string.IsNullOrWhiteSpace(remarks))
         {
             TempData["Error"] = "Enter a positive amount and remarks.";
+            return RedirectToAction(nameof(Index), new { tab = "bank" });
+        }
+
+        var activeBranches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+        var bankDefs = BuildBankDefs(activeBranches);
+        var srcBank = bankDefs.FirstOrDefault(b => b.Code == primaryBankCode) ?? bankDefs.FirstOrDefault();
+        if (srcBank is null)
+        {
+            TempData["Error"] = "Bank account not found.";
             return RedirectToAction(nameof(Index), new { tab = "bank" });
         }
 
@@ -365,17 +445,39 @@ public class AccountingMvcController : Controller
         }
 
         var amt = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
-        var isDeposit = string.Equals(txType, "Deposit", StringComparison.OrdinalIgnoreCase);
-        var drId = isDeposit ? bankAcc.Id : cashAcc.Id;
-        var crId = isDeposit ? cashAcc.Id : bankAcc.Id;
         var vNo = await NextVoucherNoAsync(VoucherType.CV);
         var dt = txDate.HasValue && txDate.Value != default ? txDate.Value : DateOnly.FromDateTime(DateTime.UtcNow);
-        var desc = $"Bank {(isDeposit ? "Deposit" : "Withdrawal")}: {remarks.Trim()}";
+        var cleanRemarks = remarks.Trim();
+
+        Guid drId, crId;
+        string desc, actionLabel;
+
+        if (string.Equals(txType, "Transfer", StringComparison.OrdinalIgnoreCase))
+        {
+            var dstBank = bankDefs.FirstOrDefault(b => b.Code == destBankCode);
+            if (dstBank is null || dstBank.Code == srcBank.Code)
+            {
+                TempData["Error"] = "Select a different destination bank account for Inter-Bank Transfer.";
+                return RedirectToAction(nameof(Index), new { tab = "bank" });
+            }
+            drId = bankAcc.Id;
+            crId = bankAcc.Id;
+            desc = $"Inter-Bank Transfer {srcBank.BankName} -> {dstBank.BankName}: {cleanRemarks}";
+            actionLabel = "Inter-Bank Transfer (Contra)";
+        }
+        else
+        {
+            var isDeposit = string.Equals(txType, "Deposit", StringComparison.OrdinalIgnoreCase);
+            drId = isDeposit ? bankAcc.Id : cashAcc.Id;
+            crId = isDeposit ? cashAcc.Id : bankAcc.Id;
+            desc = isDeposit ? $"Bank Deposit to {srcBank.BankName}: {cleanRemarks}" : $"Bank Withdrawal from {srcBank.BankName}: {cleanRemarks}";
+            actionLabel = isDeposit ? "Bank Deposit (Contra)" : "Bank Withdrawal (Contra)";
+        }
 
         _db.Vouchers.Add(new Voucher
         {
             TenantId = _tenant.TenantId,
-            BranchId = branchId,
+            BranchId = srcBank.BranchId,
             VoucherNo = vNo,
             VoucherType = VoucherType.CV,
             PostingDate = dt,
@@ -392,14 +494,14 @@ public class AccountingMvcController : Controller
         });
         _db.AuditLogs.Add(new AuditLog
         {
-            TenantId = _tenant.TenantId, BranchId = branchId, Module = "Accounts & Finance",
-            Action = isDeposit ? "Bank Deposit (Contra)" : "Bank Withdrawal (Contra)", RefId = vNo,
+            TenantId = _tenant.TenantId, BranchId = srcBank.BranchId, Module = "Accounts & Finance",
+            Action = actionLabel, RefId = vNo,
             ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
-            Details = $"{vNo}: {amt:N2} — {remarks.Trim()}"
+            Details = $"{vNo}: {amt:N2} — {desc}"
         });
         await _db.SaveChangesAsync();
 
-        TempData["Success"] = $"Bank {(isDeposit ? "Deposit" : "Withdrawal")} posted ({vNo}: ৳ {amt:N2}).";
+        TempData["Success"] = $"{actionLabel} posted ({vNo}: ৳ {amt:N2}).";
         return RedirectToAction(nameof(Index), new { tab = "bank" });
     }
 
@@ -426,6 +528,22 @@ public class AccountingMvcController : Controller
         return View("~/Views/Accounting/Statements.cshtml", accounts);
     }
 
+    private static List<BankAccountDto> BuildBankDefs(List<Branch> branches)
+    {
+        var presets = new (string Code, string BankName, string AccountNo, string BranchSub, string BranchCode)[]
+        {
+            ("BNK-01", "Sonali Bank PLC", "0104200018492", "Mirpur Corporate", "BR-01"),
+            ("BNK-02", "Dutch-Bangla Bank PLC", "1151100049381", "Agrabad Branch", "BR-02"),
+            ("BNK-03", "Islami Bank Bangladesh PLC", "2050142010039", "Zindabazar Branch", "BR-03")
+        };
+        var fallbackId = branches.FirstOrDefault()?.Id ?? Guid.Empty;
+        return presets.Select(p =>
+        {
+            var br = branches.FirstOrDefault(b => string.Equals(b.BranchCode, p.BranchCode, StringComparison.OrdinalIgnoreCase));
+            return new BankAccountDto(p.Code, p.BankName, p.AccountNo, p.BranchSub, p.BranchCode, br?.Id ?? fallbackId, 0m);
+        }).ToList();
+    }
+
     private async Task<string> NextVoucherNoAsync(VoucherType type)
     {
         var prefix = $"{type}-{DateTime.UtcNow.Year}-";
@@ -442,3 +560,5 @@ public class AccountingMvcController : Controller
 
 public record AccountSumDto(decimal Dr, decimal Cr);
 public record LedgerEntryRow(DateOnly Date, string VoucherNo, string BranchName, string Narration, decimal Debit, decimal Credit);
+public record BankAccountDto(string Code, string BankName, string AccountNo, string BranchSub, string BranchCode, Guid BranchId, decimal Balance);
+public record BankTxRow(DateOnly Date, string RefNo, string BankName, string TxType, decimal Amount, string Remarks);
