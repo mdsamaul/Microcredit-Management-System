@@ -141,10 +141,13 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Index" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index">Chart of Accounts &amp; Vouchers</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Statements" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Statements">Cash Book (1010)</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Statements" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Statements">Trial Balance</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && act == "Statements" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Statements">Balance Sheet</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && (Context.Request.Query["tab"].ToString() == "" || Context.Request.Query["tab"].ToString() == "cashbook") ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="cashbook">Cash Book</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "ledger" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="ledger">General Ledger</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "vouchers" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="vouchers">Voucher Management</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "income-expense" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="income-expense">Income &amp; Expense</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "bank" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="bank">Bank Transactions</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "trial-balance" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="trial-balance">Trial Balance</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "balance-sheet" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="balance-sheet">Balance Sheet</a>
                         </div>
                     </div>
 

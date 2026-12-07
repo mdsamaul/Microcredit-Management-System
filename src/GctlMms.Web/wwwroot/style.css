@@ -1377,11 +1377,20 @@ h1, h2, h3, h4, h5, h6, .kpi-value, .page-title, .brand-pill-card {
     color: #000 !important;
   }
   #login-screen,
-  #app-shell,
+  .sidebar,
+  .topbar,
+  .sidebar-backdrop,
+  .d-print-none,
   .modal,
   .modal-backdrop,
   #toast-container {
     display: none !important;
+  }
+  .main-wrapper {
+    margin-left: 0 !important;
+  }
+  .main-content {
+    padding: 0 !important;
   }
   #print-area {
     display: block !important;
