@@ -94,7 +94,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> Apply(Guid memberId, Guid loanProductId, string purpose, decimal requestedAmount, decimal annualInterestRate, InterestMethod interestMethod, RepaymentMethod repaymentMethod, InstallmentFrequency frequency, int installmentCount, DateOnly firstInstallmentDate)
+    public async Task<IActionResult> Apply(Guid memberId, Guid loanProductId, string purpose, decimal requestedAmount, decimal annualInterestRate, InterestMethod interestMethod, RepaymentMethod repaymentMethod, InstallmentFrequency frequency, int installmentCount, DateOnly firstInstallmentDate, int gracePeriodDays = 0, HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay, string? guarantorContact = null)
     {
         var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == memberId && m.Status == MemberStatus.Active);
         var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == loanProductId && p.IsActive);
@@ -127,6 +127,9 @@ public class LoansMvcController : Controller
             Frequency = frequency,
             InstallmentCount = Math.Max(1, installmentCount),
             FirstInstallmentDate = firstInstallmentDate == default ? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)) : firstInstallmentDate,
+            GracePeriodDays = Math.Max(0, gracePeriodDays),
+            HolidayRule = holidayRule,
+            GuarantorContact = string.IsNullOrWhiteSpace(guarantorContact) ? null : guarantorContact.Trim(),
             Status = LoanStatus.Pending
         });
 
