@@ -162,14 +162,6 @@
             </nav>
 
             <div class="sidebar-footer">
-                <div class="sidebar-theme-switch mb-2" role="group" aria-label="Theme Switch">
-                    <button type="button" class="sidebar-theme-btn" data-theme="dark">
-                        <i class="fa-solid fa-moon"></i><span>Dark</span>
-                    </button>
-                    <button type="button" class="sidebar-theme-btn active" data-theme="light">
-                        <i class="fa-solid fa-sun"></i><span>Light</span>
-                    </button>
-                </div>
                 <div class="small text-white-50 d-flex justify-content-between align-items-center sidebar-footer-meta">
                     <span>FY 2026-27</span>
                     <span class="badge bg-success-subtle text-success border border-success-subtle">ASP.NET 10</span>
@@ -198,10 +190,11 @@
                         </form>
                     }
 
-                    <div class="btn-group btn-group-sm" role="group" aria-label="Language Selector">
-                        <button type="button" class="btn btn-outline-navy lang-btn active" data-lang="en">EN</button>
-                        <button type="button" class="btn btn-outline-navy lang-btn" data-lang="bn">বাং</button>
-                    </div>
+                    <button type="button" id="theme-toggle-btn" class="btn btn-outline-navy btn-sm d-inline-flex align-items-center gap-1" title="Toggle Theme">
+                        <i class="fa-solid fa-moon"></i><span>Dark</span>
+                    </button>
+
+                    <button type="button" id="lang-toggle-btn" class="btn btn-outline-navy btn-sm fw-semibold" title="Switch Language">বাং</button>
 
                     <a asp-controller="AdminMvc" asp-action="Reports" class="btn btn-icon position-relative" title="Notifications &amp; Audit Log">
                         <i class="fa-regular fa-bell"></i>
@@ -256,27 +249,40 @@
     <script>
         (function () {
             const THEME_KEY = 'gctl_app_theme';
+            const themeBtn = document.getElementById('theme-toggle-btn');
             function applyTheme(mode) {
                 const m = mode === 'dark' ? 'dark' : 'light';
                 document.documentElement.setAttribute('data-theme', m);
                 const sb = document.getElementById('sidebar');
                 if (sb) sb.classList.toggle('sidebar-light', m === 'light');
-                document.querySelectorAll('.sidebar-theme-btn').forEach(b => b.classList.toggle('active', b.dataset.theme === m));
+                if (themeBtn) {
+                    const nextLabel = m === 'dark' ? 'Light' : 'Dark';
+                    const iconCls = m === 'dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+                    themeBtn.innerHTML = `<i class="${iconCls}"></i><span>${nextLabel}</span>`;
+                }
                 try { localStorage.setItem(THEME_KEY, m); } catch (e) {}
+                if (window.GCTL_I18N && document.documentElement.lang === 'bn') window.GCTL_I18N.apply('bn');
             }
             applyTheme(localStorage.getItem(THEME_KEY) || 'light');
-            document.querySelectorAll('.sidebar-theme-btn').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.theme)));
+            themeBtn?.addEventListener('click', () => {
+                const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+                applyTheme(cur === 'dark' ? 'light' : 'dark');
+            });
 
             const LANG_KEY = 'gctl_mms_lang';
+            const langBtn = document.getElementById('lang-toggle-btn');
             function setLang(lang) {
                 const l = lang === 'bn' ? 'bn' : 'en';
                 document.documentElement.lang = l;
-                document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === l));
                 try { localStorage.setItem(LANG_KEY, l); } catch (e) {}
                 if (window.GCTL_I18N) window.GCTL_I18N.apply(l);
+                if (langBtn) langBtn.textContent = l === 'bn' ? 'EN' : 'বাং';
             }
             setLang(localStorage.getItem(LANG_KEY) || 'en');
-            document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+            langBtn?.addEventListener('click', () => {
+                const cur = document.documentElement.lang === 'bn' ? 'bn' : 'en';
+                setLang(cur === 'bn' ? 'en' : 'bn');
+            });
 
             document.getElementById('sidebar-toggle-btn')?.addEventListener('click', () => {
                 const sb = document.getElementById('sidebar');
