@@ -56,13 +56,30 @@ public class SavingsMvcController : Controller
 
         var selectedAccId = accountId ?? accounts.FirstOrDefault()?.Id;
         ViewBag.SelectedAccountId = selectedAccId;
-        ViewBag.PassbookTransactions = selectedAccId.HasValue
+        var passbookList = selectedAccId.HasValue
             ? await _db.SavingsTransactions.AsNoTracking()
                 .Where(t => t.SavingsAccountId == selectedAccId.Value)
-                .OrderByDescending(t => t.TransactionDate)
-                .ThenByDescending(t => t.CreatedAtUtc)
+                .OrderBy(t => t.TransactionDate)
+                .ThenBy(t => t.CreatedAtUtc)
                 .ToListAsync()
             : new List<SavingsTransaction>();
+        ViewBag.PassbookTransactions = passbookList;
+
+        var vchByRef = new Dictionary<string, string>();
+        if (passbookList.Count > 0)
+        {
+            var accNo = accounts.FirstOrDefault(a => a.Id == selectedAccId)?.AccountNo ?? "";
+            var vchs = await _db.Vouchers.AsNoTracking()
+                .Where(v => v.Narration.Contains(accNo))
+                .Select(v => new { v.VoucherNo, v.Narration })
+                .ToListAsync();
+            foreach (var tx in passbookList)
+            {
+                var match = vchs.FirstOrDefault(v => v.Narration.Contains(tx.RefNo));
+                if (match is not null) vchByRef[tx.RefNo] = match.VoucherNo;
+            }
+        }
+        ViewBag.VoucherNoByRef = vchByRef;
 
         var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
         ViewBag.OrgName = tenant?.NameEn ?? "Surma Microcredit Management System";
