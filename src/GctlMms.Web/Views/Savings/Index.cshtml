@@ -12,6 +12,7 @@
     var depTotals = ViewBag.AccountDepositTotals as Dictionary<Guid, decimal> ?? new();
     var wdrTotals = ViewBag.AccountWithdrawalTotals as Dictionary<Guid, decimal> ?? new();
     var recentDeposits = ViewBag.RecentDeposits as List<SavingsTransaction> ?? new();
+    var interestRuns = ViewBag.InterestRuns as List<SavingsInterestRun> ?? new();
     var collectorName = User.FindFirst("full_name")?.Value ?? User.Identity?.Name ?? "System";
     var pendingWdrCount = (int)(ViewBag.PendingWithdrawalsCount ?? 0);
     var orgName = ViewBag.OrgName as string ?? "Surma Microcredit Management System";
@@ -398,55 +399,137 @@ else if (activeTab == "interest")
     <div class="page-header mb-3">
         <div>
             <h1 class="page-title"><i class="fa-solid fa-percent text-primary me-2"></i>Savings Interest Calculation</h1>
-            <div class="page-subtitle">Calculate and post batch savings interest credit (Dr 5030 Expense / Cr 2010 Liability)</div>
+            <div class="page-subtitle">Calculate periodic interest on member savings accounts and post batch credits (Dr 5030 Expense / Cr 2010 Savings Liability)</div>
         </div>
     </div>
 
     <div class="mms-card mb-3">
-        <div class="mms-card-header bg-light"><h6>Savings Interest Calculation Engine (Dr 5030 / Cr 2010)</h6></div>
+        <div class="mms-card-header bg-light"><h6>Savings Interest Calculation Parameters</h6></div>
         <div class="mms-card-body">
             <form asp-controller="SavingsMvc" asp-action="PostBatchInterest" method="post">
                 @Html.AntiForgeryToken()
-                <div class="row g-2 align-items-end mb-3">
-                    <div class="col-md-3">
-                        <label class="form-label xsmall fw-bold">Annual Rate (% p.a.)</label>
-                        <input type="number" id="si-r" name="ratePercent" class="form-control form-control-sm" value="6" step="0.25" min="0" required />
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Annual Rate (% p.a.)</label>
+                        <input type="number" id="si-r" name="ratePercent" class="form-control form-control-sm" value="6.0" step="0.25" min="0" required />
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label xsmall fw-bold">Period</label>
+                        <label class="form-label small fw-semibold">Interest Period</label>
                         <select id="si-m" name="periodMonths" class="form-select form-select-sm">
-                            <option value="1">Monthly (1 mo)</option>
-                            <option value="3" selected>Quarterly (3 mo)</option>
-                            <option value="6">Semi-Annual (6 mo)</option>
-                            <option value="12">Annual (12 mo)</option>
+                            <option value="1">Monthly (1/12 yr)</option>
+                            <option value="3" selected>Quarterly (3/12 yr)</option>
+                            <option value="6">Semi-Annual (6/12 yr)</option>
+                            <option value="12">Annual (12/12 yr)</option>
                         </select>
                     </div>
-                    <div class="col-md-3">
-                        <label class="form-label xsmall fw-bold">Min Eligible Balance (&#2547;)</label>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Min Eligible Bal (&#2547;)</label>
                         <input type="number" id="si-min" name="minBalance" class="form-control form-control-sm" value="1000" min="0" required />
                     </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Posting Date</label>
+                        <input type="date" name="postingDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
+                    </div>
                     <div class="col-md-3">
-                        <button type="submit" class="btn btn-emerald btn-sm w-100" disabled="@(!canPostInterest || !Model.Any())">
-                            Post Batch Interest Credit
+                        <button type="submit" class="btn btn-emerald btn-sm w-100 fw-semibold" disabled="@(!canPostInterest || !Model.Any())">
+                            <i class="fa-solid fa-check-double me-1"></i>Post Batch Interest Credit
                         </button>
                     </div>
                 </div>
             </form>
+        </div>
+    </div>
 
-            <div class="calc-summary-strip mb-3" id="si-sum">
-                <div class="calc-metric"><div class="label">Eligible</div><div class="val" id="si-elig">0 / @Model.Count</div></div>
-                <div class="calc-metric"><div class="label">Savings Base</div><div class="val" id="si-base">&#2547; 0.00</div></div>
-                <div class="calc-metric"><div class="label">Total Interest</div><div class="val text-success" id="si-tot">&#2547; 0.00</div></div>
+    <div class="row g-3 mb-3">
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">ELIGIBLE ACCOUNTS</div>
+                    <div class="kpi-value" id="si-elig">0 / @Model.Count</div>
+                </div>
             </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">TOTAL SAVINGS BASE</div>
+                    <div class="kpi-value text-primary" id="si-base">&#2547; 0.00</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">TOTAL INTEREST TO CREDIT</div>
+                    <div class="kpi-value text-success" id="si-tot">&#2547; 0.00</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">ACCOUNTING ENTRY</div>
+                    <div class="kpi-value" style="font-size:1.15rem;">Dr 5030 / Cr 2010</div>
+                </div>
+            </div>
+        </div>
+    </div>
 
-            <div class="table-responsive">
-                <table class="table table-mms mb-0">
-                    <thead>
-                        <tr><th>Account</th><th>Member</th><th>Branch</th><th class="num-col">Balance</th><th class="num-col">Interest</th><th class="num-col">New Balance</th></tr>
-                    </thead>
-                    <tbody id="si-tb"></tbody>
-                </table>
-            </div>
+    <div class="mms-card">
+        <div class="mms-card-header"><h6>Interest Calculation Preview (@Model.Count Active Accounts)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>ACCOUNT NO</th>
+                        <th>MEMBER</th>
+                        <th>BRANCH</th>
+                        <th class="num-col">CURRENT BALANCE</th>
+                        <th>ELIGIBILITY</th>
+                        <th class="num-col">CALCULATED INTEREST</th>
+                        <th class="num-col">NEW BALANCE</th>
+                    </tr>
+                </thead>
+                <tbody id="si-tb"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="mms-card mt-3">
+        <div class="mms-card-header"><h6>Posted Savings Interest Runs (@interestRuns.Count)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>RUN ID</th>
+                        <th>DATE</th>
+                        <th>RATE &amp; PERIOD</th>
+                        <th class="num-col">ACCOUNTS CREDITED</th>
+                        <th class="num-col">TOTAL INTEREST POSTED</th>
+                        <th>POSTED BY</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (interestRuns.Any())
+                    {
+                        foreach (var r in interestRuns)
+                        {
+                            <tr>
+                                <td><code>@r.RunCode</code></td>
+                                <td class="small">@r.CreatedAtUtc.ToString("yyyy-MM-dd")</td>
+                                <td class="small">@r.AnnualRatePercent% p.a. &bull; @r.PeriodMonths mo</td>
+                                <td class="num-col fw-semibold">@r.AccountsCredited</td>
+                                <td class="num-col fw-bold text-success">&#2547; @r.TotalInterestPosted.ToString("N2")</td>
+                                <td class="small">@r.PostedBy</td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="6" class="text-center text-muted py-4">No interest runs posted yet. Configure parameters above and click Post Batch Interest Credit.</td></tr>
+                    }
+                </tbody>
+            </table>
         </div>
     </div>
 }
@@ -683,17 +766,21 @@ else
                 totInt += intr;
             }
             const newBal = a.balance + intr;
+            const eligBadge = ok
+                ? '<span class="status-badge badge-active">&bull; Active</span>'
+                : '<span class="status-badge badge-pending">&bull; Below Min</span>';
             return `<tr>
                 <td><code>${a.accountNo}</code></td>
                 <td class="small fw-semibold">${a.memberName}</td>
                 <td class="xsmall">${a.branchName}</td>
                 <td class="num-col">${fmt(a.balance)}</td>
+                <td>${eligBadge}</td>
                 <td class="num-col fw-bold text-success">+${fmt(intr)}</td>
                 <td class="num-col fw-semibold">${fmt(newBal)}</td>
             </tr>`;
         }).join('');
 
-        tb.innerHTML = rowsHtml || '<tr><td colspan="6" class="text-center text-muted py-3">No savings accounts.</td></tr>';
+        tb.innerHTML = rowsHtml || '<tr><td colspan="7" class="text-center text-muted py-3">No savings accounts.</td></tr>';
         if (document.getElementById('si-elig')) document.getElementById('si-elig').textContent = `${elig} / ${accounts.length}`;
         if (document.getElementById('si-base')) document.getElementById('si-base').textContent = fmt(base);
         if (document.getElementById('si-tot')) document.getElementById('si-tot').textContent = fmt(totInt);

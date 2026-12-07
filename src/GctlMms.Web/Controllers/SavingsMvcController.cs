@@ -92,6 +92,11 @@ public class SavingsMvcController : Controller
             .Take(25)
             .ToListAsync();
 
+        ViewBag.InterestRuns = await _db.SavingsInterestRuns.AsNoTracking()
+            .OrderByDescending(r => r.CreatedAtUtc)
+            .Take(20)
+            .ToListAsync();
+
         return View("~/Views/Savings/Index.cshtml", accounts);
     }
 
@@ -382,15 +387,16 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
-    public async Task<IActionResult> PostBatchInterest(decimal ratePercent, int periodMonths, decimal minBalance)
+    public async Task<IActionResult> PostBatchInterest(decimal ratePercent, int periodMonths, decimal minBalance, DateOnly? postingDate = null)
     {
         var eligible = await _db.SavingsAccounts.Where(a => a.IsActive && a.Balance >= minBalance).ToListAsync();
         if (!eligible.Any() || ratePercent <= 0 || periodMonths <= 0)
         {
             TempData["Error"] = "No eligible accounts or invalid rate/period.";
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(nameof(Index), new { tab = "interest" });
         }
 
+        var postDate = postingDate.HasValue && postingDate.Value != default ? postingDate.Value : DateOnly.FromDateTime(DateTime.UtcNow);
         var runSeq = await _db.SavingsInterestRuns.CountAsync() + 1;
         var runCode = $"SINT-{DateTime.UtcNow.Year}-{runSeq:D4}";
         var txSeq = await _db.SavingsTransactions.CountAsync() + 1;
@@ -410,6 +416,7 @@ public class SavingsMvcController : Controller
             _db.SavingsTransactions.Add(new SavingsTransaction
             {
                 TenantId = _tenant.TenantId, BranchId = acc.BranchId, SavingsAccountId = acc.Id, MemberId = acc.MemberId,
+                TransactionDate = postDate,
                 RefNo = $"SINT-RCP-{txSeq++:D4}", Type = SavingsTransactionType.InterestCredit,
                 Amount = interest, BalanceAfter = acc.Balance, PaymentMethod = "Interest Credit",
                 PerformedBy = _tenant.UserName ?? "system", Remarks = $"Savings interest ({runCode})"
@@ -418,7 +425,7 @@ public class SavingsMvcController : Controller
 
         foreach (var kv in byBranch)
         {
-            await PostGlVoucherAsync(kv.Key, VoucherType.JV, "5030", "2010", kv.Value, $"Savings Interest Credit ({runCode})");
+            await PostGlVoucherAsync(kv.Key, VoucherType.JV, "5030", "2010", kv.Value, $"Savings Interest Credit ({runCode})", postDate);
         }
 
         _db.SavingsInterestRuns.Add(new SavingsInterestRun
@@ -465,7 +472,7 @@ public class SavingsMvcController : Controller
         return View("~/Views/Savings/DepositReceipt.cshtml", tx);
     }
 
-    private async Task PostGlVoucherAsync(Guid branchId, VoucherType type, string debitCode, string creditCode, decimal amount, string narration)
+    private async Task PostGlVoucherAsync(Guid branchId, VoucherType type, string debitCode, string creditCode, decimal amount, string narration, DateOnly? postingDate = null)
     {
         if (amount <= 0m) return;
         var coa = await _db.ChartOfAccounts.AsNoTracking()
@@ -489,7 +496,7 @@ public class SavingsMvcController : Controller
             BranchId = branchId,
             VoucherNo = vNo,
             VoucherType = type,
-            PostingDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            PostingDate = postingDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
             Narration = narration,
             TotalDebit = amount,
             TotalCredit = amount,
