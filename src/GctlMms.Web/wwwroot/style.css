@@ -1852,6 +1852,20 @@ body {
 .progress-bar { background-image: var(--grad-brand); }
 .alert { border-radius: 12px; border-width: 1px; }
 .list-group-item { border-color: var(--border-subtle); }
+.list-group-item.active {
+  background: #eef4ff !important;
+  color: #0a2a6b !important;
+  border-color: #dbe7fe !important;
+  border-left: 3px solid #2563eb !important;
+}
+.list-group-item.active .text-muted { color: #5b6b85 !important; }
+html[data-theme="dark"] .list-group-item.active {
+  background: rgba(37, 99, 235, 0.18) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(96, 165, 250, 0.3) !important;
+  border-left: 3px solid #60a5fa !important;
+}
+html[data-theme="dark"] .list-group-item.active .text-muted { color: #94a3b8 !important; }
 
 /* ==================== RESPONSIVE TUNING ==================== */
 @media (max-width: 991.98px) {
