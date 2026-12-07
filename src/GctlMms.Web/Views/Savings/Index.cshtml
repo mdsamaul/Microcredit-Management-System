@@ -11,6 +11,8 @@
     var glSav = (decimal)(ViewBag.GlSavingsLiability ?? 0m);
     var depTotals = ViewBag.AccountDepositTotals as Dictionary<Guid, decimal> ?? new();
     var wdrTotals = ViewBag.AccountWithdrawalTotals as Dictionary<Guid, decimal> ?? new();
+    var recentDeposits = ViewBag.RecentDeposits as List<SavingsTransaction> ?? new();
+    var collectorName = User.FindFirst("full_name")?.Value ?? User.Identity?.Name ?? "System";
     var pendingWdrCount = (int)(ViewBag.PendingWithdrawalsCount ?? 0);
     var orgName = ViewBag.OrgName as string ?? "Surma Microcredit Management System";
 
@@ -181,7 +183,7 @@ else if (activeTab == "deposit")
     <div class="page-header mb-3">
         <div>
             <h1 class="page-title"><i class="fa-solid fa-circle-plus text-success me-2"></i>Savings Deposit</h1>
-            <div class="page-subtitle">Post member savings deposits directly to Liability Account 2010 (Cr 2010 / Dr Cash or Bank)</div>
+            <div class="page-subtitle">Record individual member savings deposits and issue printable deposit receipts</div>
         </div>
     </div>
 
@@ -189,55 +191,93 @@ else if (activeTab == "deposit")
         <div class="col-lg-5">
             <form asp-controller="SavingsMvc" asp-action="Deposit" method="post" class="mms-card">
                 @Html.AntiForgeryToken()
-                <div class="mms-card-header bg-light"><h6>Quick Savings Deposit (Cr 2010)</h6></div>
+                <div class="mms-card-header bg-light"><h6>New Savings Deposit</h6></div>
                 <div class="mms-card-body">
                     <div class="mb-2">
-                        <label class="form-label xsmall fw-bold">Savings Account</label>
+                        <label class="form-label small fw-semibold">Savings Account *</label>
                         <select name="savingsAccountId" class="form-select form-select-sm" required>
                             @foreach (var a in Model)
                             {
-                                <option value="@a.Id" selected="@(selectedAccId == a.Id)">@a.AccountNo &mdash; @a.Member?.FullName (&#2547; @a.Balance.ToString("N2"))</option>
+                                <option value="@a.Id" selected="@(selectedAccId == a.Id)">@a.AccountNo &mdash; @a.Member?.FullName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
                             }
                         </select>
                     </div>
                     <div class="row g-2 mb-2">
                         <div class="col-6">
-                            <label class="form-label xsmall fw-bold">Amount (&#2547;) *</label>
+                            <label class="form-label small fw-semibold">Deposit Amount (&#2547;) *</label>
                             <input type="number" step="0.01" min="10" name="amount" class="form-control form-control-sm fw-bold" value="500" required />
                         </div>
                         <div class="col-6">
-                            <label class="form-label xsmall fw-bold">Method</label>
+                            <label class="form-label small fw-semibold">Date *</label>
+                            <input type="date" name="depositDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" required />
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Payment Method</label>
                             <select name="paymentMethod" class="form-select form-select-sm">
                                 <option value="Cash">Cash</option>
                                 <option value="Bank">Bank</option>
                             </select>
                         </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Collector</label>
+                            <input type="text" name="collector" class="form-control form-control-sm" value="@collectorName" />
+                        </div>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label xsmall fw-bold">Remarks</label>
-                        <input type="text" name="remarks" class="form-control form-control-sm" value="Regular savings deposit" />
+                        <label class="form-label small fw-semibold">Remarks</label>
+                        <input type="text" name="remarks" class="form-control form-control-sm" placeholder="e.g., Weekly voluntary savings" />
                     </div>
-                    <button class="btn btn-emerald btn-sm w-100 mt-1" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
-                        Post Deposit (Liability 2010)
+                    <div class="xsmall text-muted mb-3">
+                        <i class="fa-solid fa-book me-1"></i>Double-entry: <strong>Dr Cash/Bank | Cr 2010 Member Savings Liability</strong>
+                    </div>
+                    <button class="btn btn-emerald btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                        <i class="fa-solid fa-check me-1"></i>Confirm Deposit &amp; Post Liability
                     </button>
                 </div>
             </form>
         </div>
         <div class="col-lg-7">
             <div class="mms-card">
-                <div class="mms-card-header"><h6>Member Savings Accounts (@Model.Count)</h6></div>
+                <div class="mms-card-header"><h6>Recent Savings Deposits (@recentDeposits.Count)</h6></div>
                 <div class="table-responsive">
                     <table class="table table-mms mb-0 align-middle">
-                        <thead><tr><th>Account</th><th>Member</th><th>Branch</th><th class="num-col">Balance</th></tr></thead>
+                        <thead>
+                            <tr>
+                                <th>RECEIPT</th>
+                                <th>DATE</th>
+                                <th>ACCOUNT / MEMBER</th>
+                                <th class="num-col">DEPOSIT</th>
+                                <th class="num-col">BALANCE</th>
+                                <th class="text-end">RECEIPT</th>
+                            </tr>
+                        </thead>
                         <tbody>
-                            @foreach (var a in Model)
+                            @if (recentDeposits.Any())
                             {
-                                <tr>
-                                    <td><code>@a.AccountNo</code></td>
-                                    <td class="fw-semibold small">@a.Member?.FullName</td>
-                                    <td class="xsmall">@a.Branch?.NameEn</td>
-                                    <td class="num-col fw-bold text-success">&#2547; @a.Balance.ToString("N2")</td>
-                                </tr>
+                                foreach (var tx in recentDeposits)
+                                {
+                                    <tr>
+                                        <td><code class="xsmall">@tx.RefNo</code></td>
+                                        <td class="small">@tx.TransactionDate.ToString("yyyy-MM-dd")</td>
+                                        <td>
+                                            <div class="fw-semibold small">@tx.Member?.FullName</div>
+                                            <div class="xsmall text-muted">@tx.SavingsAccount?.AccountNo</div>
+                                        </td>
+                                        <td class="num-col fw-bold text-success">&#2547; @tx.Amount.ToString("N2")</td>
+                                        <td class="num-col fw-semibold">&#2547; @tx.BalanceAfter.ToString("N2")</td>
+                                        <td class="text-end">
+                                            <a asp-controller="SavingsMvc" asp-action="DepositReceipt" asp-route-id="@tx.Id" target="_blank" class="btn btn-outline-navy btn-sm" title="Print Deposit Receipt">
+                                                <i class="fa-solid fa-print"></i>
+                                            </a>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                <tr><td colspan="6" class="text-center text-muted py-4">No savings deposits recorded yet.</td></tr>
                             }
                         </tbody>
                     </table>

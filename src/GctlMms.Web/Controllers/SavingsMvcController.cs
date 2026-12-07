@@ -83,6 +83,15 @@ public class SavingsMvcController : Controller
         ViewBag.AccountDepositTotals = depTotals;
         ViewBag.AccountWithdrawalTotals = wdrTotals;
 
+        ViewBag.RecentDeposits = await _db.SavingsTransactions.AsNoTracking()
+            .Include(t => t.Member)
+            .Include(t => t.SavingsAccount)
+            .Where(t => t.Type == SavingsTransactionType.Deposit)
+            .OrderByDescending(t => t.TransactionDate)
+            .ThenByDescending(t => t.CreatedAtUtc)
+            .Take(25)
+            .ToListAsync();
+
         return View("~/Views/Savings/Index.cshtml", accounts);
     }
 
@@ -144,23 +153,26 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
-    public async Task<IActionResult> Deposit(Guid savingsAccountId, decimal amount, string paymentMethod = "Cash", string? remarks = null)
+    public async Task<IActionResult> Deposit(Guid savingsAccountId, decimal amount, string paymentMethod = "Cash", DateOnly? depositDate = null, string? collector = null, string? remarks = null)
     {
         var acc = await _db.SavingsAccounts.FirstOrDefaultAsync(a => a.Id == savingsAccountId && a.IsActive);
-        if (acc is null || amount <= 0) { TempData["Error"] = "Invalid account or amount."; return RedirectToAction(nameof(Index), new { tab = "accounts" }); }
+        if (acc is null || amount <= 0) { TempData["Error"] = "Invalid account or amount."; return RedirectToAction(nameof(Index), new { tab = "deposit" }); }
 
         var amt = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
         var method = string.Equals(paymentMethod, "Bank", StringComparison.OrdinalIgnoreCase) ? "Bank" : "Cash";
+        var txDate = depositDate.HasValue && depositDate.Value != default ? depositDate.Value : DateOnly.FromDateTime(DateTime.UtcNow);
+        var performer = string.IsNullOrWhiteSpace(collector) ? (_tenant.UserName ?? "system") : collector.Trim();
         acc.Balance += amt;
         var seq = await _db.SavingsTransactions.CountAsync() + 1;
-        var refNo = $"STX-{DateTime.UtcNow.Year}-{seq:D4}";
-        while (await _db.SavingsTransactions.AnyAsync(t => t.RefNo == refNo)) { seq++; refNo = $"STX-{DateTime.UtcNow.Year}-{seq:D4}"; }
+        var refNo = $"SRP-{DateTime.UtcNow.Year}-{seq:D4}";
+        while (await _db.SavingsTransactions.AnyAsync(t => t.RefNo == refNo)) { seq++; refNo = $"SRP-{DateTime.UtcNow.Year}-{seq:D4}"; }
 
         _db.SavingsTransactions.Add(new SavingsTransaction
         {
             TenantId = _tenant.TenantId, BranchId = acc.BranchId, SavingsAccountId = acc.Id, MemberId = acc.MemberId,
+            TransactionDate = txDate,
             RefNo = refNo, Type = SavingsTransactionType.Deposit, Amount = amt, BalanceAfter = acc.Balance,
-            PaymentMethod = method, PerformedBy = _tenant.UserName ?? "system",
+            PaymentMethod = method, PerformedBy = performer,
             Remarks = string.IsNullOrWhiteSpace(remarks) ? "Regular savings deposit" : remarks.Trim()
         });
         await PostGlVoucherAsync(acc.BranchId, VoucherType.RV, method == "Bank" ? "1020" : "1010", "2010", amt, $"Savings Deposit ({refNo}) - {acc.AccountNo}");
@@ -438,6 +450,19 @@ public class SavingsMvcController : Controller
 
         ViewData["Title"] = $"Passbook Statement — {acc.AccountNo}";
         return View("~/Views/Savings/Statement.cshtml", acc);
+    }
+
+    public async Task<IActionResult> DepositReceipt(Guid id)
+    {
+        var tx = await _db.SavingsTransactions.AsNoTracking()
+            .Include(t => t.Member)
+            .Include(t => t.SavingsAccount!).ThenInclude(a => a.Branch)
+            .FirstOrDefaultAsync(t => t.Id == id);
+        if (tx is null) return NotFound();
+
+        ViewData["Title"] = $"Savings Deposit Receipt — {tx.RefNo}";
+        ViewBag.Tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
+        return View("~/Views/Savings/DepositReceipt.cshtml", tx);
     }
 
     private async Task PostGlVoucherAsync(Guid branchId, VoucherType type, string debitCode, string creditCode, decimal amount, string narration)
