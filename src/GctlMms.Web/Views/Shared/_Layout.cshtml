@@ -124,10 +124,13 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && act == "Index" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index">Savings Accounts &amp; Deposit</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="SavingsMvc" asp-action="Index">2-Step Withdrawals</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="SavingsMvc" asp-action="Index">Batch Interest Credit</a>
-                            <a class="nav-sub-btn text-decoration-none" asp-controller="SavingsMvc" asp-action="Index">Passbook Statement</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && (Context.Request.Query["tab"].ToString() == "" || Context.Request.Query["tab"].ToString() == "accounts") ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="accounts">Savings Account</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "periodic" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="periodic">Daily/Weekly Savings</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "deposit" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="deposit">Savings Deposit</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "withdraw" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="withdraw">Savings Withdrawal</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "interest" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="interest">Savings Interest Calculation</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "balance" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="balance">Savings Balance</a>
+                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "statement" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="statement">Savings Statement</a>
                         </div>
                     </div>
 
