@@ -3,11 +3,14 @@
     var branches = ViewBag.Branches as List<Branch> ?? new();
 }
 
-<div class="page-header mb-3">
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
         <h1 class="page-title"><i class="fa-solid fa-user-shield text-primary me-2"></i>User Management (RBAC)</h1>
-        <div class="page-subtitle">Manage System Staff Users, Branch Assignments &amp; Active Status (MS SQL Identity)</div>
+        <div class="page-subtitle">Manage System Staff Users, Role Assignments, Branch Assignments &amp; Active Status (MS SQL Identity)</div>
     </div>
+    <a asp-controller="AdminMvc" asp-action="AccessControl" class="btn btn-navy btn-sm">
+        <i class="fa-solid fa-shield-halved me-1"></i>Access Control (Permissions)
+    </a>
 </div>
 
 <div class="row g-3">
@@ -23,7 +26,26 @@
                             <tr>
                                 <td><code>@u.Username</code></td>
                                 <td class="fw-semibold">@u.FullName <div class="xsmall text-muted">@u.Email</div></td>
-                                <td><span class="badge bg-info-subtle text-info">@u.Role</span></td>
+                                <td>
+                                    @if (u.Username != "admin")
+                                    {
+                                        <form asp-controller="AdminMvc" asp-action="ChangeUserRole" method="post" class="d-flex gap-1 align-items-center">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@u.Id" />
+                                            <select name="role" class="form-select form-select-sm py-0" style="min-width:120px;">
+                                                @foreach (var rName in new[] { "Admin", "Manager", "Accountant", "LoanOfficer", "Cashier", "Member" })
+                                                {
+                                                    <option value="@rName" selected="@(u.Role == rName)">@rName</option>
+                                                }
+                                            </select>
+                                            <button type="submit" class="btn btn-outline-primary btn-xs py-0 px-2" title="Save Role">Save</button>
+                                        </form>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-info-subtle text-info">@u.Role</span>
+                                    }
+                                </td>
                                 <td>
                                     @if (!string.IsNullOrEmpty(u.SignatureBase64))
                                     {

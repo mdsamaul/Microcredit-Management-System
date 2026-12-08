@@ -36,6 +36,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<ChartOfAccount> ChartOfAccounts => Set<ChartOfAccount>();
     public DbSet<Voucher> Vouchers => Set<Voucher>();
     public DbSet<VoucherLine> VoucherLines => Set<VoucherLine>();
+    public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -386,6 +387,18 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.HasIndex(x => new { x.AccountId, x.VoucherId });
             e.HasOne(x => x.Voucher).WithMany(v => v.Lines).HasForeignKey(x => x.VoucherId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Account).WithMany(a => a.VoucherLines).HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // RolePermission Configuration
+        builder.Entity<RolePermission>(e =>
+        {
+            e.ToTable("RolePermissions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RoleName).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ModuleKey).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ModuleTitle).HasMaxLength(120).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.RoleName, x.ModuleKey }).IsUnique();
         });
 
         // ApplicationUser Multi-Tenant Index

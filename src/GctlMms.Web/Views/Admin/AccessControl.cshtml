@@ -1,0 +1,324 @@
+@model List<RolePermission>
+@using GctlMms.Web.Controllers
+@{
+    var selectedScope = ViewBag.SelectedScope as string ?? "Role";
+    var selectedKey = ViewBag.SelectedKey as string ?? "Admin";
+    var storageKey = ViewBag.StorageKey as string ?? "Admin";
+    var displayId = ViewBag.DisplayId as string ?? "Admin [Role]";
+    var displayName = ViewBag.DisplayName as string ?? "Admin";
+    var records = ViewBag.AcRecords as List<AcTargetRow> ?? new();
+    var catalog = ViewBag.ModuleCatalog as (string Key, string Title, string Kind)[] ?? Array.Empty<(string, string, string)>();
+    var kindMap = catalog.ToDictionary(x => x.Key, x => x.Kind);
+    var parentModules = catalog.Where(m => !m.Key.Contains('.')).ToList();
+    var delTitle = selectedScope == "Role" ? "Reset to default permissions" : "Remove user override";
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-key text-primary me-2"></i>Access Control</h1>
+        <div class="page-subtitle">Choose which screens and actions each role or individual user can use</div>
+    </div>
+    <a asp-controller="AdminMvc" asp-action="Users" class="btn btn-outline-navy btn-sm">
+        <i class="fa-solid fa-users-gear me-1"></i>User Management
+    </a>
+</div>
+
+<div class="row g-3 ac-wrap">
+    <div class="col-xl-8">
+        <div class="mms-card">
+            <form id="ac-save-form" asp-controller="AdminMvc" asp-action="SaveAccessControl" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="storageKey" value="@storageKey" />
+                <input type="hidden" name="scope" value="@selectedScope" />
+                <input type="hidden" name="key" value="@selectedKey" />
+
+                <div class="mms-card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <h6 class="mb-0">Access Code</h6>
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-outline-success btn-sm"><i class="fa-solid fa-floppy-disk me-1"></i>Save</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" id="ac-del" title="@delTitle"><i class="fa-solid fa-trash me-1"></i>Delete</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="ac-clear"><i class="fa-solid fa-rotate-right me-1"></i>Clear</button>
+                    </div>
+                </div>
+
+                <div class="p-3">
+                    <div class="row g-2 align-items-center mb-2">
+                        <label class="col-md-3 col-form-label text-md-end small">Access Code Id<span class="text-danger">*</span></label>
+                        <div class="col-md-5"><input class="form-control form-control-sm" id="ac-id" value="@displayId" readonly /></div>
+                        <div class="col-md-1"><a asp-controller="AdminMvc" asp-action="Users" class="ac-plus text-decoration-none" title="Create User / Role in User Management"><i class="fa-solid fa-plus"></i></a></div>
+                    </div>
+                    <div class="row g-2 align-items-center mb-2">
+                        <label class="col-md-3 col-form-label text-md-end small">Access Code Name<span class="text-danger">*</span></label>
+                        <div class="col-md-5"><input class="form-control form-control-sm" id="ac-name" value="@displayName" readonly /></div>
+                    </div>
+                    <div class="row g-2 align-items-center mb-3">
+                        <label class="col-md-3 col-form-label text-md-end small">Module<span class="text-danger">*</span></label>
+                        <div class="col-md-5">
+                            <select class="form-select form-select-sm" id="ac-module">
+                                <option value="ALL">All Modules</option>
+                                @foreach (var pm in parentModules)
+                                {
+                                    <option value="@pm.Key">@pm.Title</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-mms ac-tree mb-0" id="ac-tree">
+                            <thead>
+                                <tr>
+                                    <th class="text-center" style="width:90px">Select<br /><input type="checkbox" class="form-check-input ac-col-all" data-col="view" /></th>
+                                    <th class="text-center">Title</th>
+                                    <th class="text-center" style="width:90px">Add<br /><input type="checkbox" class="form-check-input ac-col-all" data-col="add" /></th>
+                                    <th class="text-center" style="width:90px">Edit<br /><input type="checkbox" class="form-check-input ac-col-all" data-col="edit" /></th>
+                                    <th class="text-center" style="width:90px">Delete<br /><input type="checkbox" class="form-check-input ac-col-all" data-col="delete" /></th>
+                                    <th class="text-center" style="width:90px">Print<br /><input type="checkbox" class="form-check-input ac-col-all" data-col="print" /></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in Model)
+                                {
+                                    var isChild = row.ModuleKey.Contains('.');
+                                    var parentKey = isChild ? row.ModuleKey.Split('.')[0] : row.ModuleKey;
+                                    var hasChildren = !isChild && Model.Any(x => x.ModuleKey.StartsWith(parentKey + "."));
+                                    var isLockedAdmin = selectedScope == "Role" && selectedKey == "Admin" && row.ModuleKey is "users" or "access-control" or "settings";
+                                    <tr class="@(hasChildren ? "ac-group-row ac-parent-row" : (isChild ? "ac-child-row" : "ac-single-row"))" data-parent="@parentKey" data-key="@row.ModuleKey" style="@(isChild ? "display:none;" : "")">
+                                        <td class="text-center">
+                                            <input type="checkbox" class="form-check-input ac-chk ac-view" data-col="view" data-parent="@parentKey" data-is-parent="@(hasChildren ? "1" : "0")" name="viewKeys" value="@row.ModuleKey" checked="@row.CanView" data-locked="@(isLockedAdmin ? "1" : "0")" />
+                                        </td>
+                                        <td class="@(isChild ? "ps-4" : "")">
+                                            @if (hasChildren)
+                                            {
+                                                <button type="button" class="ac-caret ac-toggle" data-target="@parentKey" title="Expand / Collapse"><i class="fa-solid fa-caret-right"></i></button>
+                                                <span class="ac-title fw-semibold"><i class="fa-solid fa-layer-group me-2 text-muted"></i>@row.ModuleTitle</span>
+                                                <span class="ac-badge ac-badge-mod ms-1">Module</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="ac-title"><i class="fa-regular fa-file-lines me-2 text-muted"></i>@row.ModuleTitle</span>
+                                                <span class="ac-badge ac-badge-page ms-1">Page</span>
+                                            }
+                                        </td>
+                                        <td class="text-center"><input type="checkbox" class="form-check-input ac-chk ac-add" data-col="add" data-parent="@parentKey" data-is-parent="@(hasChildren ? "1" : "0")" name="addKeys" value="@row.ModuleKey" checked="@row.CanAdd" /></td>
+                                        <td class="text-center"><input type="checkbox" class="form-check-input ac-chk ac-edit" data-col="edit" data-parent="@parentKey" data-is-parent="@(hasChildren ? "1" : "0")" name="editKeys" value="@row.ModuleKey" checked="@row.CanEdit" /></td>
+                                        <td class="text-center"><input type="checkbox" class="form-check-input ac-chk ac-delete" data-col="delete" data-parent="@parentKey" data-is-parent="@(hasChildren ? "1" : "0")" name="deleteKeys" value="@row.ModuleKey" checked="@row.CanDelete" /></td>
+                                        <td class="text-center"><input type="checkbox" class="form-check-input ac-chk ac-print" data-col="print" data-parent="@parentKey" data-is-parent="@(hasChildren ? "1" : "0")" name="printKeys" value="@row.ModuleKey" checked="@row.CanPrint" /></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </form>
+            <form id="ac-reset-form" asp-controller="AdminMvc" asp-action="ResetAccessControl" method="post" class="d-none">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="storageKey" value="@storageKey" />
+                <input type="hidden" name="scope" value="@selectedScope" />
+                <input type="hidden" name="key" value="@selectedKey" />
+            </form>
+        </div>
+    </div>
+
+    <div class="col-xl-4">
+        <div class="mms-card">
+            <div class="p-2">
+                <div class="ac-tabs">
+                    <button type="button" class="ac-tab active" data-tab="all"><i class="fa-solid fa-list me-1"></i>All</button>
+                    <button type="button" class="ac-tab" data-tab="role"><i class="fa-solid fa-user-gear me-1"></i>Role</button>
+                    <button type="button" class="ac-tab" data-tab="user"><i class="fa-solid fa-user me-1"></i>User</button>
+                </div>
+            </div>
+            <div class="px-3 pb-3">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                    <div class="d-flex align-items-center gap-2 small">
+                        Show
+                        <select class="form-select form-select-sm" id="ac-size" style="width:auto">
+                            <option value="10" selected>10</option>
+                            <option value="25">25</option>
+                            <option value="50">50</option>
+                        </select>
+                        entries
+                    </div>
+                    <input class="form-control form-control-sm" id="ac-q" style="max-width:180px" placeholder="Search records..." />
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-mms table-sm mb-2" id="ac-list-table">
+                        <thead><tr><th style="width:44px">Sel.</th><th>Id</th><th>Name</th><th class="text-center">Scope</th></tr></thead>
+                        <tbody id="ac-list-tbody"></tbody>
+                    </table>
+                </div>
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 small text-muted">
+                    <span id="ac-paging-info"></span>
+                    <div class="ac-pager" id="ac-pager"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const records = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(records.Select(r => new { scope = r.Scope, key = r.Key, id = r.DisplayId, name = r.Name, sub = r.Sub })));
+    const selectedScope = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(selectedScope));
+    const selectedKey = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(selectedKey));
+    const baseUrl = '@Url.Action("AccessControl", "AdminMvc")';
+
+    let acTab = 'all', acSize = 10, acPage = 1, acQuery = '';
+    const closedGroups = new Set(@Html.Raw(System.Text.Json.JsonSerializer.Serialize(parentModules.Select(p => p.Key))));
+
+    const syncTreeState = () => {
+        const modFilter = document.getElementById('ac-module')?.value || 'ALL';
+        document.querySelectorAll('#ac-tree tbody tr').forEach(tr => {
+            const p = tr.dataset.parent;
+            const isChild = tr.classList.contains('ac-child-row');
+            const matchesMod = modFilter === 'ALL' || modFilter === p;
+            if (!matchesMod) {
+                tr.style.display = 'none';
+            } else if (isChild) {
+                tr.style.display = closedGroups.has(p) ? 'none' : '';
+            } else {
+                tr.style.display = '';
+            }
+        });
+
+        ['view', 'add', 'edit', 'delete', 'print'].forEach(col => {
+            document.querySelectorAll(`.ac-parent-row .ac-${col}`).forEach(pBox => {
+                const p = pBox.dataset.parent;
+                const kids = Array.from(document.querySelectorAll(`.ac-child-row[data-parent="${p}"] .ac-${col}`));
+                if (kids.length) {
+                    const all = kids.every(k => k.checked);
+                    const some = kids.some(k => k.checked);
+                    pBox.checked = all;
+                    pBox.indeterminate = !all && some;
+                }
+            });
+
+            const visBoxes = Array.from(document.querySelectorAll(`#ac-tree tbody tr:not([style*="display: none"]) .ac-${col}`)).filter(b => b.dataset.isParent !== '1');
+            const hdr = document.querySelector(`.ac-col-all[data-col="${col}"]`);
+            if (hdr && visBoxes.length) {
+                const all = visBoxes.every(b => b.checked);
+                const some = visBoxes.some(b => b.checked);
+                hdr.checked = all;
+                hdr.indeterminate = !all && some;
+            }
+        });
+    };
+
+    document.querySelectorAll('.ac-col-all').forEach(hdr => {
+        hdr.addEventListener('change', () => {
+            const col = hdr.dataset.col;
+            const modFilter = document.getElementById('ac-module')?.value || 'ALL';
+            document.querySelectorAll(`#ac-tree tbody tr .ac-${col}`).forEach(c => {
+                const p = c.dataset.parent;
+                if (modFilter === 'ALL' || modFilter === p) c.checked = hdr.checked;
+            });
+            syncTreeState();
+        });
+    });
+
+    document.querySelectorAll('.ac-chk').forEach(c => c.addEventListener('change', () => {
+        const col = c.dataset.col;
+        const p = c.dataset.parent;
+        if (c.dataset.isParent === '1') {
+            document.querySelectorAll(`.ac-child-row[data-parent="${p}"] .ac-${col}`).forEach(ch => { ch.checked = c.checked; });
+        }
+        syncTreeState();
+    }));
+
+    document.querySelectorAll('.ac-toggle').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const p = btn.dataset.target;
+            const icon = btn.querySelector('i');
+            if (closedGroups.has(p)) {
+                closedGroups.delete(p);
+                icon.classList.remove('fa-caret-right');
+                icon.classList.add('fa-caret-down');
+            } else {
+                closedGroups.add(p);
+                icon.classList.remove('fa-caret-down');
+                icon.classList.add('fa-caret-right');
+            }
+            syncTreeState();
+        });
+    });
+
+    document.getElementById('ac-module')?.addEventListener('change', () => {
+        const val = document.getElementById('ac-module').value;
+        if (val !== 'ALL') {
+            closedGroups.delete(val);
+            const icon = document.querySelector(`.ac-toggle[data-target="${val}"] i`);
+            if (icon) { icon.classList.remove('fa-caret-right'); icon.classList.add('fa-caret-down'); }
+        }
+        syncTreeState();
+    });
+
+    document.getElementById('ac-clear')?.addEventListener('click', () => location.reload());
+    document.getElementById('ac-del')?.addEventListener('click', () => {
+        if (confirm('@delTitle?')) document.getElementById('ac-reset-form').submit();
+    });
+
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    const renderList = () => {
+        const q = acQuery.trim().toLowerCase();
+        const filtered = records.filter(r => {
+            if (acTab === 'role' && r.scope !== 'Role') return false;
+            if (acTab === 'user' && r.scope !== 'User') return false;
+            if (!q) return true;
+            return `${r.id} ${r.name} ${r.sub} ${r.scope}`.toLowerCase().includes(q);
+        });
+        const total = filtered.length;
+        const pages = Math.max(1, Math.ceil(total / acSize));
+        acPage = Math.min(Math.max(1, acPage), pages);
+        const start = (acPage - 1) * acSize;
+        const slice = filtered.slice(start, start + acSize);
+        const from = total ? start + 1 : 0;
+        const to = Math.min(start + acSize, total);
+
+        const tbody = document.getElementById('ac-list-tbody');
+        tbody.innerHTML = slice.length ? slice.map(r => {
+            const on = r.scope === selectedScope && r.key.toLowerCase() === selectedKey.toLowerCase();
+            return `<tr class="ac-row ${on ? 'table-active' : ''}" data-scope="${esc(r.scope)}" data-key="${esc(r.key)}">
+                <td><input type="checkbox" class="form-check-input" ${on ? 'checked' : ''} tabindex="-1" /></td>
+                <td><a href="#" class="ac-id-link">${esc(r.id)}</a></td>
+                <td>${esc(r.name)}${r.sub ? ` <span class="text-muted small">(${esc(r.sub)})</span>` : ''}</td>
+                <td class="text-center"><span class="ac-scope ${r.scope === 'Role' ? '' : 'ac-scope-user'}"><i class="fa-solid ${r.scope === 'Role' ? 'fa-user-gear' : 'fa-user'} me-1"></i>${esc(r.scope)}</span></td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="4" class="text-center text-muted py-3">No records found.</td></tr>';
+
+        document.getElementById('ac-paging-info').textContent = `Showing ${from} to ${to} of ${total} entries`;
+        const nums = [];
+        for (let p = Math.max(1, acPage - 2); p <= Math.min(pages, Math.max(1, acPage - 2) + 4); p++) nums.push(p);
+        document.getElementById('ac-pager').innerHTML = `
+            <button type="button" data-pg="1" ${acPage === 1 ? 'disabled' : ''}>&laquo;</button>
+            <button type="button" data-pg="${acPage - 1}" ${acPage === 1 ? 'disabled' : ''}>&lsaquo;</button>
+            ${nums.map(p => `<button type="button" data-pg="${p}" class="${p === acPage ? 'active' : ''}">${p}</button>`).join('')}
+            <button type="button" data-pg="${acPage + 1}" ${acPage === pages ? 'disabled' : ''}>&rsaquo;</button>
+            <button type="button" data-pg="${pages}" ${acPage === pages ? 'disabled' : ''}>&raquo;</button>`;
+
+        tbody.querySelectorAll('.ac-row').forEach(tr => tr.addEventListener('click', ev => {
+            ev.preventDefault();
+            location.href = `${baseUrl}?scope=${encodeURIComponent(tr.dataset.scope)}&key=${encodeURIComponent(tr.dataset.key)}`;
+        }));
+        document.querySelectorAll('#ac-pager button').forEach(b => b.addEventListener('click', () => {
+            acPage = Number(b.dataset.pg);
+            renderList();
+        }));
+    };
+
+    document.querySelectorAll('.ac-tab').forEach(btn => btn.addEventListener('click', () => {
+        document.querySelectorAll('.ac-tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        acTab = btn.dataset.tab;
+        acPage = 1;
+        renderList();
+    }));
+    document.getElementById('ac-size')?.addEventListener('change', e => { acSize = Number(e.target.value) || 10; acPage = 1; renderList(); });
+    document.getElementById('ac-q')?.addEventListener('input', e => { acQuery = e.target.value; acPage = 1; renderList(); });
+
+    syncTreeState();
+    renderList();
+})();
+</script>
+}

@@ -2400,3 +2400,26 @@ html[data-theme="dark"] .badge.bg-light {
 .sig-date { margin-top: 6px; font-size: 10.5px; color: #444; }
 .sig-img { max-height: 48px; max-width: 100%; object-fit: contain; }
 .sig-thumb { max-height: 34px; max-width: 120px; background: #fff; border: 1px solid var(--slate-300, #ccc); border-radius: 4px; padding: 2px; }
+
+/* ==================== ACCESS CONTROL (RBAC TREE) ==================== */
+.ac-plus { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--brand-600, #0d9488); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.ac-plus:hover { filter: brightness(1.08); }
+.ac-tree thead th { vertical-align: middle; font-size: .78rem; }
+.ac-tree td { vertical-align: middle; }
+.ac-group-row td { background: rgba(13, 148, 136, .05); }
+.ac-caret { border: 0; background: transparent; padding: 0 6px 0 0; color: var(--brand-700, #0f766e); }
+.ac-badge { font-size: .62rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; vertical-align: middle; }
+.ac-badge-mod { background: #dbeafe; color: #1d4ed8; }
+.ac-badge-page { background: #fef3c7; color: #b45309; }
+.ac-tabs { display: flex; gap: 4px; background: #f1f5f4; border-radius: 10px; padding: 3px; }
+.ac-tab { flex: 1; border: 0; background: transparent; padding: 6px 8px; border-radius: 8px; font-weight: 600; font-size: .82rem; color: #4b605d; }
+.ac-tab.active { background: var(--brand-600, #0d9488); color: #fff; }
+.ac-row { cursor: pointer; }
+.ac-id-link { text-decoration: none; font-weight: 600; }
+.ac-scope { display: inline-block; font-size: .68rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: #dbeafe; color: #1d4ed8; }
+.ac-scope-user { background: #dcfce7; color: #15803d; }
+.ac-pager { display: inline-flex; gap: 3px; }
+.ac-pager button { min-width: 28px; height: 28px; border: 1px solid #dfe8e6; background: #fff; border-radius: 6px; font-size: .78rem; }
+.ac-pager button.active { background: var(--brand-600, #0d9488); color: #fff; border-color: transparent; }
+.ac-pager button:disabled { opacity: .45; }
+html[data-theme="dark"] .ac-pager button, html[data-theme="dark"] .ac-tabs { background: transparent; color: inherit; }

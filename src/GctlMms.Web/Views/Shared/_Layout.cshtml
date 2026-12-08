@@ -1,4 +1,6 @@
 @using System.Security.Claims
+@using Microsoft.EntityFrameworkCore
+@inject GctlMms.Infrastructure.Persistence.AppDbContext LayoutDb
 @{
     var userName = User.FindFirstValue("full_name") ?? User.Identity?.Name ?? "User";
     var userRole = User.FindFirstValue(ClaimTypes.Role) ?? "Staff";
@@ -7,6 +9,23 @@
     var ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
     var act = ViewContext.RouteData.Values["action"]?.ToString() ?? "";
     var isMember = userRole == AppRoles.Member;
+    var loginName = User.Identity?.Name ?? "";
+    var userOverrideKey = $"User:{loginName}";
+    var userPermMap = await LayoutDb.RolePermissions.AsNoTracking()
+        .Where(r => r.RoleName == userOverrideKey)
+        .ToDictionaryAsync(r => r.ModuleKey, r => r.CanView);
+    var rolePermMap = userPermMap.Count > 0
+        ? userPermMap
+        : await LayoutDb.RolePermissions.AsNoTracking()
+            .Where(r => r.RoleName == userRole)
+            .ToDictionaryAsync(r => r.ModuleKey, r => r.CanView);
+    bool CanViewMod(string key)
+    {
+        if (userRole == AppRoles.Admin || rolePermMap.Count == 0) return true;
+        if (rolePermMap.TryGetValue(key, out var can) && can) return true;
+        if (!key.Contains('.')) return rolePermMap.Any(kv => kv.Key.StartsWith(key + ".") && kv.Value);
+        return !rolePermMap.ContainsKey(key);
+    }
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -59,12 +78,17 @@
                     <a class="nav-item-btn text-decoration-none @(ctrl == "Dashboard" ? "active" : "")" asp-controller="Dashboard" asp-action="Index">
                         <i class="fa-solid fa-gauge-high"></i><span>Dashboard</span>
                     </a>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "BranchesMvc" ? "active" : "")" asp-controller="BranchesMvc" asp-action="Index">
-                        <i class="fa-solid fa-code-branch"></i><span>Branch Management</span>
-                    </a>
+                    @if (CanViewMod("branches"))
+                    {
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "BranchesMvc" ? "active" : "")" asp-controller="BranchesMvc" asp-action="Index">
+                            <i class="fa-solid fa-code-branch"></i><span>Branch Management</span>
+                        </a>
+                    }
 
                     <div class="nav-section-label">Core Modules</div>
 
+                    @if (CanViewMod("members"))
+                    {
                     <!-- Member Management (7 exact sub-items) -->
                     <div class="nav-group @(ctrl == "MembersMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
@@ -72,16 +96,19 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Register" ? "active" : "")" asp-controller="MembersMvc" asp-action="Register">Member Registration</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Index" ? "active" : "")" asp-controller="MembersMvc" asp-action="Index">Member List</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && (act == "Details" || act == "Profile") ? "active" : "")" asp-controller="MembersMvc" asp-action="Profile">Member Profile</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nid" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nid">NID Information</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nominee" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nominee">Nominee Information</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Verification" ? "active" : "")" asp-controller="MembersMvc" asp-action="Verification">Member Verification</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Status" ? "active" : "")" asp-controller="MembersMvc" asp-action="Status">Member Status</a>
+                            @if (CanViewMod("members.register")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Register" ? "active" : "")" asp-controller="MembersMvc" asp-action="Register">Member Registration</a> }
+                            @if (CanViewMod("members.list")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Index" ? "active" : "")" asp-controller="MembersMvc" asp-action="Index">Member List</a> }
+                            @if (CanViewMod("members.profile")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && (act == "Details" || act == "Profile") ? "active" : "")" asp-controller="MembersMvc" asp-action="Profile">Member Profile</a> }
+                            @if (CanViewMod("members.nid")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nid" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nid">NID Information</a> }
+                            @if (CanViewMod("members.nominee")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Nominee" ? "active" : "")" asp-controller="MembersMvc" asp-action="Nominee">Nominee Information</a> }
+                            @if (CanViewMod("members.verification")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Verification" ? "active" : "")" asp-controller="MembersMvc" asp-action="Verification">Member Verification</a> }
+                            @if (CanViewMod("members.status")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "MembersMvc" && act == "Status" ? "active" : "")" asp-controller="MembersMvc" asp-action="Status">Member Status</a> }
                         </div>
                     </div>
+                    }
 
+                    @if (CanViewMod("loans"))
+                    {
                     <!-- Loan Management (7 exact sub-items) -->
                     <div class="nav-group @(ctrl == "LoansMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
@@ -89,16 +116,19 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Application" ? "active" : "")" asp-controller="LoansMvc" asp-action="Application">Loan Application</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Verification" ? "active" : "")" asp-controller="LoansMvc" asp-action="Verification">Loan Verification</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Approval" ? "active" : "")" asp-controller="LoansMvc" asp-action="Approval">Loan Approval</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Disbursement" ? "active" : "")" asp-controller="LoansMvc" asp-action="Disbursement">Loan Disbursement</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Schedule" || act == "Simulator") ? "active" : "")" asp-controller="LoansMvc" asp-action="Schedule">Loan Schedule</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Renewal" ? "active" : "")" asp-controller="LoansMvc" asp-action="Renewal">Loan Renewal</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Closing" || act == "Certificate") ? "active" : "")" asp-controller="LoansMvc" asp-action="Closing">Loan Settlement &amp; Closure</a>
+                            @if (CanViewMod("loans.application")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Application" ? "active" : "")" asp-controller="LoansMvc" asp-action="Application">Loan Application</a> }
+                            @if (CanViewMod("loans.verification")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Verification" ? "active" : "")" asp-controller="LoansMvc" asp-action="Verification">Loan Verification</a> }
+                            @if (CanViewMod("loans.approval")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Approval" ? "active" : "")" asp-controller="LoansMvc" asp-action="Approval">Loan Approval</a> }
+                            @if (CanViewMod("loans.disbursement")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Disbursement" ? "active" : "")" asp-controller="LoansMvc" asp-action="Disbursement">Loan Disbursement</a> }
+                            @if (CanViewMod("loans.schedule")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Schedule" || act == "Simulator") ? "active" : "")" asp-controller="LoansMvc" asp-action="Schedule">Loan Schedule</a> }
+                            @if (CanViewMod("loans.renewal")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Renewal" ? "active" : "")" asp-controller="LoansMvc" asp-action="Renewal">Loan Renewal</a> }
+                            @if (CanViewMod("loans.closing")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Closing" || act == "Certificate") ? "active" : "")" asp-controller="LoansMvc" asp-action="Closing">Loan Settlement &amp; Closure</a> }
                         </div>
                     </div>
+                    }
 
+                    @if (CanViewMod("collections"))
+                    {
                     <!-- Collection Management (8 exact sub-items) -->
                     <div class="nav-group @(ctrl == "CollectionsMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
@@ -106,17 +136,20 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Index" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">Daily Installment Collection</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Weekly" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Weekly">Weekly Collection</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Monthly" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Monthly">Monthly Collection</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Due" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Due">Due Collection</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Advance" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Advance">Advance Collection</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "OverduePar" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="OverduePar">Overdue, DPD &amp; PAR</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Recovery" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Recovery">Recovery Management</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Receipts" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Receipts">Collection Receipt</a>
+                            @if (CanViewMod("collections.daily")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Index" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Index">Daily Installment Collection</a> }
+                            @if (CanViewMod("collections.weekly")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Weekly" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Weekly">Weekly Collection</a> }
+                            @if (CanViewMod("collections.monthly")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Monthly" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Monthly">Monthly Collection</a> }
+                            @if (CanViewMod("collections.due")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Due" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Due">Due Collection</a> }
+                            @if (CanViewMod("collections.advance")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Advance" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Advance">Advance Collection</a> }
+                            @if (CanViewMod("collections.overdue")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "OverduePar" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="OverduePar">Overdue, DPD &amp; PAR</a> }
+                            @if (CanViewMod("collections.recovery")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Recovery" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Recovery">Recovery Management</a> }
+                            @if (CanViewMod("collections.receipts")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "CollectionsMvc" && act == "Receipts" ? "active" : "")" asp-controller="CollectionsMvc" asp-action="Receipts">Collection Receipt</a> }
                         </div>
                     </div>
+                    }
 
+                    @if (CanViewMod("savings"))
+                    {
                     <!-- Savings Management -->
                     <div class="nav-group @(ctrl == "SavingsMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
@@ -124,16 +157,19 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && (Context.Request.Query["tab"].ToString() == "" || Context.Request.Query["tab"].ToString() == "accounts") ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="accounts">Savings Account</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "periodic" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="periodic">Daily/Weekly Savings</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "deposit" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="deposit">Savings Deposit</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "withdraw" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="withdraw">Savings Withdrawal</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "interest" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="interest">Savings Interest Calculation</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "balance" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="balance">Savings Balance</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "statement" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="statement">Savings Statement</a>
+                            @if (CanViewMod("savings.accounts")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && (Context.Request.Query["tab"].ToString() == "" || Context.Request.Query["tab"].ToString() == "accounts") ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="accounts">Savings Account</a> }
+                            @if (CanViewMod("savings.periodic")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "periodic" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="periodic">Daily/Weekly Savings</a> }
+                            @if (CanViewMod("savings.deposit")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "deposit" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="deposit">Savings Deposit</a> }
+                            @if (CanViewMod("savings.withdraw")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "withdraw" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="withdraw">Savings Withdrawal</a> }
+                            @if (CanViewMod("savings.interest")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "interest" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="interest">Savings Interest Calculation</a> }
+                            @if (CanViewMod("savings.balance")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "balance" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="balance">Savings Balance</a> }
+                            @if (CanViewMod("savings.statement")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "SavingsMvc" && Context.Request.Query["tab"].ToString() == "statement" ? "active" : "")" asp-controller="SavingsMvc" asp-action="Index" asp-route-tab="statement">Savings Statement</a> }
                         </div>
                     </div>
+                    }
 
+                    @if (CanViewMod("accounting"))
+                    {
                     <!-- Accounts & Finance -->
                     <div class="nav-group @(ctrl == "AccountingMvc" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
@@ -141,24 +177,31 @@
                             <i class="fa-solid fa-chevron-right chevron"></i>
                         </button>
                         <div class="nav-submenu">
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && (Context.Request.Query["tab"].ToString() == "" || Context.Request.Query["tab"].ToString() == "cashbook") ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="cashbook">Cash Book</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "ledger" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="ledger">General Ledger</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "vouchers" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="vouchers">Voucher Management</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "income-expense" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="income-expense">Income &amp; Expense</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "bank" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="bank">Bank Transactions</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "trial-balance" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="trial-balance">Trial Balance</a>
-                            <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "balance-sheet" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="balance-sheet">Balance Sheet</a>
+                            @if (CanViewMod("accounting.cashbook")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && (Context.Request.Query["tab"].ToString() == "" || Context.Request.Query["tab"].ToString() == "cashbook") ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="cashbook">Cash Book</a> }
+                            @if (CanViewMod("accounting.ledger")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "ledger" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="ledger">General Ledger</a> }
+                            @if (CanViewMod("accounting.vouchers")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "vouchers" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="vouchers">Voucher Management</a> }
+                            @if (CanViewMod("accounting.income-expense")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "income-expense" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="income-expense">Income &amp; Expense</a> }
+                            @if (CanViewMod("accounting.bank")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "bank" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="bank">Bank Transactions</a> }
+                            @if (CanViewMod("accounting.trial-balance")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "trial-balance" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="trial-balance">Trial Balance</a> }
+                            @if (CanViewMod("accounting.balance-sheet")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "balance-sheet" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="balance-sheet">Balance Sheet</a> }
                         </div>
                     </div>
+                    }
 
                     <div class="nav-section-label">Reports &amp; Admin</div>
-                    <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Reports" ? "active" : "")" asp-controller="AdminMvc" asp-action="Reports">
-                        <i class="fa-solid fa-chart-pie"></i><span>Reports</span>
-                    </a>
+                    @if (CanViewMod("reports"))
+                    {
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Reports" ? "active" : "")" asp-controller="AdminMvc" asp-action="Reports">
+                            <i class="fa-solid fa-chart-pie"></i><span>Reports</span>
+                        </a>
+                    }
                     @if (userRole == AppRoles.Admin)
                     {
                         <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Users" ? "active" : "")" asp-controller="AdminMvc" asp-action="Users">
                             <i class="fa-solid fa-user-shield"></i><span>User Management</span>
+                        </a>
+                        <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "AccessControl" ? "active" : "")" asp-controller="AdminMvc" asp-action="AccessControl">
+                            <i class="fa-solid fa-key"></i><span>Access Control</span>
                         </a>
                         <a class="nav-item-btn text-decoration-none @(ctrl == "AdminMvc" && act == "Settings" ? "active" : "")" asp-controller="AdminMvc" asp-action="Settings">
                             <i class="fa-solid fa-sliders"></i><span>System Settings</span>
