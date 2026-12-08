@@ -35,7 +35,7 @@
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
             <thead>
-                <tr><th>ID</th><th>Samity / Center</th><th>Branch</th><th>Leader</th><th>Meeting</th><th class="num-col">Members</th><th class="num-col">Due</th><th>Status</th><th>Actions</th></tr>
+                <tr><th>ID</th><th>Samity / Center</th><th>Branch</th><th>Leader</th><th>Meeting</th><th class="num-col">Members</th><th class="num-col">Due</th><th>Status</th><th class="text-end">Actions</th></tr>
             </thead>
             <tbody>
                 @if (Model.Any())
@@ -72,7 +72,7 @@
                             <td class="num-col">@s.Members.Count</td>
                             <td class="num-col @(d > 0 ? "text-danger fw-semibold" : "")">&#2547; @d.ToString("N2")</td>
                             <td><span class="status-badge @(s.Status == "Active" ? "badge-active" : "badge-rejected")">@s.Status</span></td>
-                            <td class="text-nowrap">
+                            <td class="text-nowrap text-end">
                                 <button type="button" class="btn btn-outline-navy btn-xs smt-view-btn" data-name="@s.Name" data-members="@memJson">Members</button>
                                 @if (canManage)
                                 {

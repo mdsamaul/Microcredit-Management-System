@@ -45,7 +45,7 @@
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
             <thead>
-                <tr><th>ID</th><th>Product</th><th>Amount range</th><th>Rate</th><th>Method</th><th>Term</th><th>Fee / Ins.</th><th class="num-col">Sample installment</th><th>Status</th><th>Actions</th></tr>
+                <tr><th>ID</th><th>Product</th><th>Amount range</th><th>Rate</th><th>Method</th><th>Term</th><th>Fee / Ins.</th><th class="num-col">Sample installment</th><th>Status</th><th class="text-end">Actions</th></tr>
             </thead>
             <tbody>
                 @foreach (var p in Model)
@@ -76,7 +76,7 @@
                         <td class="small">@p.ProcessingFeePercent.ToString("0.##")% / @p.InsurancePercent.ToString("0.##")%</td>
                         <td class="num-col">&#2547; @sample.ToString("N2")<div class="xsmall text-muted">on &#2547; @p.MinAmount.ToString("N0")</div></td>
                         <td><span class="status-badge @(p.IsActive ? "badge-active" : "badge-rejected")">@(p.IsActive ? "Active" : "Inactive")</span></td>
-                        <td class="text-nowrap">
+                        <td class="text-nowrap text-end">
                             @if (canManage)
                             {
                                 <button type="button" class="btn btn-outline-navy btn-xs prd-edit-btn" data-prod="@pJson">Edit</button>

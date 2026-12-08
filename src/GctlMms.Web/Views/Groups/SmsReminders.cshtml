@@ -20,20 +20,17 @@
 </div>
 
 <div class="row g-3 mb-3">
-    <div class="col-6 col-md-4"><div class="kpi-card kpi-amber"><div><div class="kpi-label">Members to remind</div><div class="kpi-value">@Model.Count</div></div></div></div>
-    <div class="col-6 col-md-4"><div class="kpi-card kpi-red"><div><div class="kpi-label">Amount due</div><div class="kpi-value">&#2547; @Model.Sum(r => r.DueAmount).ToString("N2")</div></div></div></div>
-    <div class="col-12 col-md-4"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Messages logged</div><div class="kpi-value">@logs.Count</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-amber"><div><div class="kpi-label">Members to remind</div><div class="kpi-value">@Model.Count</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-red"><div><div class="kpi-label">Amount due</div><div class="kpi-value">&#2547; @Model.Sum(r => r.DueAmount).ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Messages logged</div><div class="kpi-value">@logs.Count</div></div></div></div>
 </div>
 
 <form asp-controller="GroupsMvc" asp-action="SaveSmsTemplate" method="post" class="mms-card mb-3">
     @Html.AntiForgeryToken()
     <input type="hidden" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" />
-    <div class="mms-card-header d-flex justify-content-between align-items-center">
-        <h6 class="mb-0">Message Template</h6>
-        @if (canSend) { <button type="submit" class="btn btn-outline-navy btn-xs">Save Template</button> }
-    </div>
+    <div class="mms-card-header"><h6 class="mb-0">Message Template</h6></div>
     <div class="p-3">
-        <textarea class="form-control" rows="3" name="template" id="x-tpl" disabled="@(!canSend)">@tpl</textarea>
+        <textarea class="form-control" rows="3" name="template" id="x-tpl" disabled="@(!canSend)" onchange="this.form.submit()">@tpl</textarea>
         <div class="xsmall text-muted mt-1">Placeholders: {name} {amount} {samity} {date} <span id="x-len"></span></div>
     </div>
 </form>
@@ -46,19 +43,19 @@
                 <label class="small mb-0">Due up to</label>
                 <input type="date" class="form-control form-control-sm" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" onchange="this.form.submit()" style="width:auto" />
             </form>
-            @if (canSend && Model.Any())
+            @if (canSend)
             {
                 <form asp-controller="GroupsMvc" asp-action="SendAllSmsReminders" method="post" class="d-inline" onsubmit="return confirm('Log reminders for @Model.Count members?');">
                     @Html.AntiForgeryToken()
                     <input type="hidden" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" />
-                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-paper-plane me-1"></i>Send to all (@Model.Count)</button>
+                    <button type="submit" class="btn btn-navy btn-sm" disabled="@(!Model.Any())"><i class="fa-solid fa-paper-plane me-1"></i>Send to all (@Model.Count)</button>
                 </form>
             }
         </div>
     </div>
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
-            <thead><tr><th>Member</th><th>Samity</th><th>Phone</th><th class="num-col">Due</th><th>Message</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Member</th><th>Samity</th><th>Phone</th><th class="num-col">Due</th><th>Message</th><th class="text-end">Actions</th></tr></thead>
             <tbody>
                 @if (Model.Any())
                 {
@@ -70,7 +67,7 @@
                             <td class="small">@r.Phone</td>
                             <td class="num-col text-danger fw-semibold">&#2547; @r.DueAmount.ToString("N2")</td>
                             <td class="xsmall text-muted">@r.Message</td>
-                            <td>
+                            <td class="text-end">
                                 @if (canSend)
                                 {
                                     <form asp-controller="GroupsMvc" asp-action="SendSmsReminder" method="post" class="d-inline">
