@@ -1,0 +1,142 @@
+@model List<GctlMms.Web.Controllers.SmsDueRow>
+@using System.Security.Claims
+@{
+    var dueUpTo = (DateOnly)(ViewBag.DueUpTo ?? DateOnly.FromDateTime(DateTime.Now.AddDays(1)));
+    var tpl = ViewBag.SmsTemplate as string ?? "";
+    var logs = ViewBag.SmsLogs as List<SmsReminderLog> ?? new();
+    var role = User.FindFirstValue(ClaimTypes.Role) ?? "";
+    var canSend = role is AppRoles.Admin or AppRoles.Manager or AppRoles.LoanOfficer;
+}
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-comment-sms text-primary me-2"></i>SMS Reminders</h1>
+        <div class="page-subtitle">Reminders for group members with installments due up to the selected date</div>
+    </div>
+</div>
+
+<div class="alert alert-warning small">
+    <i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Simulation:</strong> messages are logged to the database below. Real SMS delivery requires an external SMS gateway.
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md-4"><div class="kpi-card kpi-amber"><div><div class="kpi-label">Members to remind</div><div class="kpi-value">@Model.Count</div></div></div></div>
+    <div class="col-6 col-md-4"><div class="kpi-card kpi-red"><div><div class="kpi-label">Amount due</div><div class="kpi-value">&#2547; @Model.Sum(r => r.DueAmount).ToString("N2")</div></div></div></div>
+    <div class="col-12 col-md-4"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Messages logged</div><div class="kpi-value">@logs.Count</div></div></div></div>
+</div>
+
+<form asp-controller="GroupsMvc" asp-action="SaveSmsTemplate" method="post" class="mms-card mb-3">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" />
+    <div class="mms-card-header d-flex justify-content-between align-items-center">
+        <h6 class="mb-0">Message Template</h6>
+        @if (canSend) { <button type="submit" class="btn btn-outline-navy btn-xs">Save Template</button> }
+    </div>
+    <div class="p-3">
+        <textarea class="form-control" rows="3" name="template" id="x-tpl" disabled="@(!canSend)">@tpl</textarea>
+        <div class="xsmall text-muted mt-1">Placeholders: {name} {amount} {samity} {date} <span id="x-len"></span></div>
+    </div>
+</form>
+
+<div class="mms-card mb-3">
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0">Due Reminders</h6>
+        <div class="d-flex gap-2 align-items-center">
+            <form method="get" asp-controller="GroupsMvc" asp-action="SmsReminders" class="d-flex gap-2 align-items-center">
+                <label class="small mb-0">Due up to</label>
+                <input type="date" class="form-control form-control-sm" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" onchange="this.form.submit()" style="width:auto" />
+            </form>
+            @if (canSend && Model.Any())
+            {
+                <form asp-controller="GroupsMvc" asp-action="SendAllSmsReminders" method="post" class="d-inline" onsubmit="return confirm('Log reminders for @Model.Count members?');">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" />
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-paper-plane me-1"></i>Send to all (@Model.Count)</button>
+                </form>
+            }
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead><tr><th>Member</th><th>Samity</th><th>Phone</th><th class="num-col">Due</th><th>Message</th><th></th></tr></thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var r in Model)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@r.MemberName</td>
+                            <td class="small">@r.SamityName</td>
+                            <td class="small">@r.Phone</td>
+                            <td class="num-col text-danger fw-semibold">&#2547; @r.DueAmount.ToString("N2")</td>
+                            <td class="xsmall text-muted">@r.Message</td>
+                            <td>
+                                @if (canSend)
+                                {
+                                    <form asp-controller="GroupsMvc" asp-action="SendSmsReminder" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="memberId" value="@r.MemberId" />
+                                        <input type="hidden" name="memberName" value="@r.MemberName" />
+                                        <input type="hidden" name="phone" value="@r.Phone" />
+                                        <input type="hidden" name="samityName" value="@r.SamityName" />
+                                        <input type="hidden" name="message" value="@r.Message" />
+                                        <input type="hidden" name="dueUpTo" value="@dueUpTo.ToString("yyyy-MM-dd")" />
+                                        <button type="submit" class="btn btn-outline-navy btn-xs">Send</button>
+                                    </form>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="6" class="text-center text-muted py-4">No group member has a due amount for this date.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header d-flex justify-content-between align-items-center">
+        <h6 class="mb-0">SMS Log (latest 20)</h6>
+        @if (canSend && logs.Any())
+        {
+            <form asp-controller="GroupsMvc" asp-action="ClearSmsLog" method="post" class="d-inline">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="btn btn-outline-secondary btn-xs">Clear</button>
+            </form>
+        }
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead><tr><th>Time</th><th>To</th><th>Message</th><th>Status</th></tr></thead>
+            <tbody>
+                @if (logs.Any())
+                {
+                    foreach (var l in logs)
+                    {
+                        <tr>
+                            <td class="small">@l.SentAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                            <td class="small">@l.MemberName<div class="xsmall text-muted">@l.Phone</div></td>
+                            <td class="xsmall">@l.Message</td>
+                            <td><span class="badge bg-warning text-dark">Simulated</span></td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="4" class="text-center text-muted py-4">No messages yet.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const tpl = document.getElementById('x-tpl'), len = document.getElementById('x-len');
+const upd = () => { if (tpl && len) len.textContent = ` • ${tpl.value.length} characters`; };
+tpl?.addEventListener('input', upd); upd();
+</script>
+}

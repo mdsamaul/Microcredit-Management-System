@@ -37,6 +37,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<Voucher> Vouchers => Set<Voucher>();
     public DbSet<VoucherLine> VoucherLines => Set<VoucherLine>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<Samity> Samities => Set<Samity>();
+    public DbSet<SamityMember> SamityMembers => Set<SamityMember>();
+    public DbSet<SmsReminderLog> SmsReminderLogs => Set<SmsReminderLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -399,6 +402,44 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.ModuleTitle).HasMaxLength(120).IsRequired();
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.RoleName, x.ModuleKey }).IsUnique();
+        });
+
+        builder.Entity<Samity>(e =>
+        {
+            e.ToTable("Samities");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SamityCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            e.Property(x => x.CenterName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.MeetingDay).HasMaxLength(20);
+            e.Property(x => x.MeetingTime).HasMaxLength(16);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.SamityCode }).IsUnique();
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.LeaderMember).WithMany().HasForeignKey(x => x.LeaderMemberId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        builder.Entity<SamityMember>(e =>
+        {
+            e.ToTable("SamityMembers");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.SamityId, x.MemberId }).IsUnique();
+            e.HasOne(x => x.Samity).WithMany(s => s.Members).HasForeignKey(x => x.SamityId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<SmsReminderLog>(e =>
+        {
+            e.ToTable("SmsReminderLogs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.LogCode).HasMaxLength(40).IsRequired();
+            e.Property(x => x.MemberName).HasMaxLength(150);
+            e.Property(x => x.Phone).HasMaxLength(32);
+            e.Property(x => x.SamityName).HasMaxLength(160);
+            e.Property(x => x.Message).HasMaxLength(600);
+            e.Property(x => x.RowVersion).IsRowVersion();
         });
 
         // ApplicationUser Multi-Tenant Index

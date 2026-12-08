@@ -286,6 +286,11 @@ public class AdminMvcController : Controller
         ("accounting.trial-balance", "Trial Balance", "Tab"),
         ("accounting.balance-sheet", "Balance Sheet", "Tab"),
 
+        ("groups", "Group Lending", "Page"),
+        ("groups.samity", "Samity / Group", "Tab"),
+        ("groups.products", "Loan Products", "Tab"),
+        ("groups.sms", "SMS Reminders", "Tab"),
+
         ("reports", "Reports", "Page"),
         ("users", "User Management", "Page"),
         ("access-control", "Access Control", "Page"),

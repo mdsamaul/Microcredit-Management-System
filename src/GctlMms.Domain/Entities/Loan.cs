@@ -16,6 +16,7 @@ public class LoanProduct : TenantBaseEntity
     public InstallmentFrequency DefaultFrequency { get; set; } = InstallmentFrequency.Monthly;
     public int DefaultInstallments { get; set; } = 12;
     public decimal ProcessingFeePercent { get; set; } = 1.0m;
+    public decimal InsurancePercent { get; set; } = 0.5m;
     public bool IsActive { get; set; } = true;
 }
 

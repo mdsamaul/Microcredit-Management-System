@@ -188,6 +188,22 @@
                     </div>
                     }
 
+                    @if (CanViewMod("groups"))
+                    {
+                    <!-- Group Lending -->
+                    <div class="nav-group @(ctrl == "GroupsMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-people-group nav-icon"></i><span>Group Lending</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            @if (CanViewMod("groups.samity")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "Samity" ? "active" : "")" asp-controller="GroupsMvc" asp-action="Samity">Samity / Group</a> }
+                            @if (CanViewMod("groups.products")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "LoanProducts" ? "active" : "")" asp-controller="GroupsMvc" asp-action="LoanProducts">Loan Products</a> }
+                            @if (CanViewMod("groups.sms")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "SmsReminders" ? "active" : "")" asp-controller="GroupsMvc" asp-action="SmsReminders">SMS Reminders</a> }
+                        </div>
+                    </div>
+                    }
+
                     <div class="nav-section-label">Reports &amp; Admin</div>
                     @if (CanViewMod("reports"))
                     {
