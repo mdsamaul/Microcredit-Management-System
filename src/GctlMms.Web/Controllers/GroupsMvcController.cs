@@ -339,7 +339,8 @@ public class GroupsMvcController : Controller
             .OrderBy(s => s.SamityCode)
             .ToListAsync();
 
-        var tpl = HttpContext.Session.GetString("sms_template") ?? DefaultSmsTemplate;
+        var tpl = Request.Cookies["gctl_sms_tpl"];
+        if (string.IsNullOrWhiteSpace(tpl)) tpl = DefaultSmsTemplate;
         var rows = new List<SmsDueRow>();
         foreach (var s in samities)
         {
@@ -363,9 +364,10 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> SaveSmsTemplate(string template, DateOnly? dueUpTo)
+    public IActionResult SaveSmsTemplate(string template, DateOnly? dueUpTo)
     {
-        HttpContext.Session.SetString("sms_template", string.IsNullOrWhiteSpace(template) ? DefaultSmsTemplate : template.Trim());
+        var val = string.IsNullOrWhiteSpace(template) ? DefaultSmsTemplate : template.Trim();
+        Response.Cookies.Append("gctl_sms_tpl", val, new CookieOptions { HttpOnly = true, IsEssential = true, Expires = DateTimeOffset.UtcNow.AddDays(90) });
         TempData["Success"] = "SMS template updated.";
         return RedirectToAction(nameof(SmsReminders), new { dueUpTo = dueUpTo?.ToString("yyyy-MM-dd") });
     }
@@ -397,9 +399,9 @@ public class GroupsMvcController : Controller
     public async Task<IActionResult> SendAllSmsReminders(DateOnly dueUpTo, string? template)
     {
         var tpl = string.IsNullOrWhiteSpace(template)
-            ? (HttpContext.Session.GetString("sms_template") ?? DefaultSmsTemplate)
+            ? (Request.Cookies["gctl_sms_tpl"] ?? DefaultSmsTemplate)
             : template.Trim();
-        HttpContext.Session.SetString("sms_template", tpl);
+        Response.Cookies.Append("gctl_sms_tpl", tpl, new CookieOptions { HttpOnly = true, IsEssential = true, Expires = DateTimeOffset.UtcNow.AddDays(90) });
 
         var dues = await GetMemberDuesAsOfAsync(dueUpTo);
         var samities = await _db.Samities.AsNoTracking()
