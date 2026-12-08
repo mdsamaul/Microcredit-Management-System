@@ -33,7 +33,8 @@ public static class LoanScheduleCalculator
         RepaymentMethod repaymentMethod,
         InstallmentFrequency frequency,
         DateOnly firstInstallmentDate,
-        HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay)
+        HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay,
+        string monthEndRule = "clamp")
     {
         if (principal <= 0) throw new ArgumentException("Principal must be positive.");
         if (installments <= 0) throw new ArgumentException("Installments must be positive.");
@@ -66,7 +67,7 @@ public static class LoanScheduleCalculator
                 decimal iDue = isLast ? remInterest : baseInterest;
                 remInterest = Math.Max(0m, R2(remInterest - iDue));
                 decimal closing = R2(balance - pDue);
-                var dueDate = AdjustHoliday(AdvanceDate(firstInstallmentDate, frequency, i - 1), holidayRule);
+                var dueDate = AdjustHoliday(AdvanceDate(firstInstallmentDate, frequency, i - 1, monthEndRule), holidayRule);
 
                 rows.Add(new ScheduleRowResult(i, dueDate, balance, pDue, iDue, R2(pDue + iDue), closing));
                 balance = closing;
@@ -107,7 +108,7 @@ public static class LoanScheduleCalculator
                 }
 
                 decimal closing = R2(balance - pDue);
-                var dueDate = AdjustHoliday(AdvanceDate(firstInstallmentDate, frequency, i - 1), holidayRule);
+                var dueDate = AdjustHoliday(AdvanceDate(firstInstallmentDate, frequency, i - 1, monthEndRule), holidayRule);
                 rows.Add(new ScheduleRowResult(i, dueDate, balance, pDue, iDue, R2(pDue + iDue), closing));
                 balance = closing;
             }
@@ -125,15 +126,19 @@ public static class LoanScheduleCalculator
         );
     }
 
-    private static DateOnly AdvanceDate(DateOnly start, InstallmentFrequency freq, int stepIndex)
+    private static DateOnly AdvanceDate(DateOnly start, InstallmentFrequency freq, int stepIndex, string monthEndRule = "clamp")
     {
         if (stepIndex == 0) return start;
-        return freq switch
+        if (freq == InstallmentFrequency.Weekly) return start.AddDays(stepIndex * 7);
+        if (freq == InstallmentFrequency.Daily) return start.AddDays(stepIndex);
+
+        var target = start.AddMonths(stepIndex);
+        if (string.Equals(monthEndRule, "clamp", StringComparison.OrdinalIgnoreCase)
+            && start.Day == DateTime.DaysInMonth(start.Year, start.Month))
         {
-            InstallmentFrequency.Weekly => start.AddDays(stepIndex * 7),
-            InstallmentFrequency.Daily => start.AddDays(stepIndex),
-            _ => start.AddMonths(stepIndex)
-        };
+            return new DateOnly(target.Year, target.Month, DateTime.DaysInMonth(target.Year, target.Month));
+        }
+        return target;
     }
 
     private static DateOnly AdjustHoliday(DateOnly date, HolidayAdjustmentRule rule)

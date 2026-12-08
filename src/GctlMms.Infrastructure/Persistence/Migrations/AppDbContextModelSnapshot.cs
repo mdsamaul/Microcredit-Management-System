@@ -321,6 +321,10 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("MemberId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("MonthEndRule")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<decimal>("NetDisbursedAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");

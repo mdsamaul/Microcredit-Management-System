@@ -41,6 +41,7 @@ public class Loan : TenantBaseEntity
     public int InstallmentCount { get; set; }
     public int GracePeriodDays { get; set; }
     public HolidayAdjustmentRule HolidayRule { get; set; } = HolidayAdjustmentRule.NextBusinessDay;
+    public string MonthEndRule { get; set; } = "clamp"; // clamp / actual
     public DateOnly FirstInstallmentDate { get; set; }
 
     public string? GuarantorContact { get; set; }

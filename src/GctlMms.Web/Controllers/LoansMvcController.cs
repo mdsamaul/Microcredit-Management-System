@@ -94,7 +94,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> Apply(Guid memberId, Guid loanProductId, string purpose, decimal requestedAmount, decimal annualInterestRate, InterestMethod interestMethod, RepaymentMethod repaymentMethod, InstallmentFrequency frequency, int installmentCount, DateOnly firstInstallmentDate, int gracePeriodDays = 0, HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay, string? guarantorContact = null)
+    public async Task<IActionResult> Apply(Guid memberId, Guid loanProductId, string purpose, decimal requestedAmount, decimal annualInterestRate, InterestMethod interestMethod, RepaymentMethod repaymentMethod, InstallmentFrequency frequency, int installmentCount, DateOnly firstInstallmentDate, int gracePeriodDays = 0, HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay, string monthEndRule = "clamp", string? guarantorContact = null)
     {
         var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == memberId && m.Status == MemberStatus.Active);
         var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == loanProductId && p.IsActive);
@@ -129,6 +129,7 @@ public class LoansMvcController : Controller
             FirstInstallmentDate = firstInstallmentDate == default ? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)) : firstInstallmentDate,
             GracePeriodDays = Math.Max(0, gracePeriodDays),
             HolidayRule = holidayRule,
+            MonthEndRule = string.Equals(monthEndRule, "actual", StringComparison.OrdinalIgnoreCase) ? "actual" : "clamp",
             GuarantorContact = string.IsNullOrWhiteSpace(guarantorContact) ? null : guarantorContact.Trim(),
             Status = LoanStatus.Pending
         });
@@ -227,7 +228,9 @@ public class LoansMvcController : Controller
 
         var sched = LoanScheduleCalculator.Generate(
             loan.ApprovedAmount, loan.AnnualInterestRate, loan.InstallmentCount,
-            loan.InterestMethod, loan.RepaymentMethod, loan.Frequency, loan.FirstInstallmentDate, loan.HolidayRule);
+            loan.InterestMethod, loan.RepaymentMethod, loan.Frequency,
+            loan.FirstInstallmentDate.AddDays(Math.Max(0, loan.GracePeriodDays)),
+            loan.HolidayRule, loan.MonthEndRule);
 
         loan.DisbursementMethod = string.IsNullOrWhiteSpace(disbursementMethod) ? "Cash" : disbursementMethod.Trim();
         loan.ProcessingFee = Math.Round(Math.Max(0m, processingFee), 2, MidpointRounding.AwayFromZero);
