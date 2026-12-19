@@ -1,0 +1,145 @@
+using Microsoft.Playwright;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace GctlMms.Tests;
+
+public class AccountingBrowserQaTests
+{
+    private readonly ITestOutputHelper _output;
+    private static readonly string BaseUrl = Environment.GetEnvironmentVariable("ACCOUNTING_QA_URL") ?? "http://localhost:5099";
+    private static readonly string ScreenshotDir = Environment.GetEnvironmentVariable("ACCOUNTING_QA_SHOTS")
+        ?? Path.Combine(Path.GetTempPath(), "GctlMms_AccountingPhase1QA");
+
+    public AccountingBrowserQaTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    private static async Task<bool> IsServerReachableAsync()
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            var res = await http.GetAsync($"{BaseUrl}/Account/Login");
+            return res.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task LoginAsync(IPage page)
+    {
+        await page.GotoAsync($"{BaseUrl}/Account/Login", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.ClickAsync("#lg-submit");
+        await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
+            new PageWaitForURLOptions { Timeout = 15000 });
+        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
+    }
+
+    [Theory]
+    [InlineData(1440, 900)]
+    [InlineData(1366, 768)]
+    [InlineData(768, 1024)]
+    [InlineData(390, 844)]
+    public async Task Accounting_CashBook_ViewportQa_PassWithoutOverflowOrErrors(int width, int height)
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        Directory.CreateDirectory(ScreenshotDir);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
+        var page = await context.NewPageAsync();
+
+        var consoleErrors = new List<string>();
+        var pageErrors = new List<string>();
+        var failedRequests = new List<string>();
+        page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
+        page.PageError += (_, err) => pageErrors.Add(err);
+        page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
+
+        await LoginAsync(page);
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=cashbook", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#cbOpeningBalance", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync(".table-mms", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(overflow, $"Horizontal overflow detected on Cash Book at {width}x{height}");
+
+        await page.ScreenshotAsync(new PageScreenshotOptions
+        {
+            Path = Path.Combine(ScreenshotDir, $"cashbook-{width}x{height}.png"),
+            FullPage = false
+        });
+
+        Assert.Empty(consoleErrors);
+        Assert.Empty(pageErrors);
+        Assert.Empty(failedRequests);
+    }
+
+    [Fact]
+    public async Task Accounting_CashBook_InteractiveFilters_And_ApiWork()
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = 1440, Height = 900 } });
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync($"{BaseUrl}/Account/Login", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        var uname = await page.InputValueAsync("#login-username");
+        var pwd = await page.InputValueAsync("#login-password");
+        await page.ClickAsync("#lg-submit");
+        await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
+            new PageWaitForURLOptions { Timeout = 15000 });
+        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
+
+        var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
+            const r = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: p })
+            });
+            const j = await r.json();
+            return j.token || '';
+        }", new[] { uname, pwd });
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=cashbook", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#cbSearch", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        // Filter by search text
+        await page.FillAsync("#cbSearch", "RV-");
+        await page.ClickAsync("#cbFilterForm button[type='submit']");
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        Assert.Contains("search=RV-", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        // Invalid date range shows validation alert without crashing
+        await page.FillAsync("#cbFromDate", "2026-12-20");
+        await page.FillAsync("#cbToDate", "2026-12-10");
+        await page.ClickAsync("#cbFilterForm button[type='submit']");
+        await page.WaitForSelectorAsync(".alert-danger", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        // API endpoint returns 401 without token, 200 with JWT, and 400 for invalid date range
+        var apiUnauth = await page.EvaluateAsync<int>("async () => (await fetch('/api/accounting/cashbook')).status");
+        Assert.Equal(401, apiUnauth);
+
+        var apiOk = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/cashbook', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(200, apiOk);
+
+        var apiBadDate = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/cashbook?fromDate=2026-12-20&toDate=2026-12-10', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(400, apiBadDate);
+    }
+}
