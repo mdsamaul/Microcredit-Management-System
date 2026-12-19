@@ -435,4 +435,136 @@ public class LoanPhase4Tests
             Assert.NotNull(method!.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).FirstOrDefault());
         }
     }
+
+    [Fact]
+    public async Task SettlementReceiptReversal_IsRejected_WhileOrdinaryCollectionReversalWorks()
+    {
+        var (isoConn, branch) = await CreateIsolatedLocalDbAsync();
+        var ctx = new StubTenantContext { BranchId = branch.Id, UserId = "mgr-1", UserName = "mgr1", UserRole = AppRoles.Manager };
+        await using var db = CreateIsolatedDbContext(isoConn, ctx);
+        try
+        {
+            var loan = await SeedActiveLoanAsync(db, branch.Id, markFirstPaid: false); // 3 installments x 1100 = 3300
+            var colSvc = new CollectionService(db, ctx);
+            var lifeSvc = new LoanLifecycleService(db, ctx);
+
+            // 1. Ordinary installment collection & reversal still works
+            var ordinary = await colSvc.CollectAsync(new RecordCollectionRequest(loan.Id, 1100m, 0m, "Cash", new DateOnly(2026, 12, 19)));
+            Assert.True(ordinary.Succeeded);
+            var ordRev = await colSvc.ReverseAsync(ordinary.CollectionId!.Value, new ReverseCollectionRequest("Test ordinary reversal"));
+            Assert.True(ordRev.Succeeded);
+
+            // 2. Partial settlement receipt cannot be reversed via CollectionService.ReverseAsync
+            var partSettle = await lifeSvc.SettleLoanAsync(new PostSettlementRequest(loan.Id, IsPartial: true, PartialAmount: 500m, PaymentMethod: "Cash"));
+            Assert.True(partSettle.Succeeded);
+            var partCol = await db.LoanCollections.AsNoTracking().SingleAsync(c => c.ReceiptNo == partSettle.ReceiptNo);
+            var revPart = await colSvc.ReverseAsync(partCol.Id, new ReverseCollectionRequest("Attempt partial settlement reversal"));
+            Assert.False(revPart.Succeeded);
+            Assert.Equal(400, revPart.StatusCode);
+
+            // 3. Full settlement with rebate cannot be reversed via CollectionService.ReverseAsync and leaves zero DB mutations
+            var fullSettle = await lifeSvc.SettleLoanAsync(new PostSettlementRequest(loan.Id, IsPartial: false, IsEarlyClosure: true, RebatePercent: 50m, PaymentMethod: "Cash"));
+            Assert.True(fullSettle.Succeeded);
+            var fullCol = await db.LoanCollections.AsNoTracking().SingleAsync(c => c.ReceiptNo == fullSettle.ReceiptNo);
+
+            var voucherCountBefore = await db.Vouchers.AsNoTracking().CountAsync();
+            var revFull = await colSvc.ReverseAsync(fullCol.Id, new ReverseCollectionRequest("Attempt full settlement reversal"));
+            Assert.False(revFull.Succeeded);
+            Assert.Equal(400, revFull.StatusCode);
+
+            Assert.Equal(voucherCountBefore, await db.Vouchers.AsNoTracking().CountAsync());
+            var reloadedLoan = await db.Loans.AsNoTracking().Include(l => l.ScheduleItems).SingleAsync(l => l.Id == loan.Id);
+            Assert.Equal(LoanStatus.Closed, reloadedLoan.Status);
+            Assert.True(reloadedLoan.EarlyClosureRebate > 0m);
+            Assert.All(reloadedLoan.ScheduleItems, s => Assert.Equal(ScheduleItemStatus.Paid, s.Status));
+            Assert.Equal(CollectionStatus.Posted, (await db.LoanCollections.AsNoTracking().SingleAsync(c => c.Id == fullCol.Id)).Status);
+            Assert.Equal(2, await db.LoanSettlements.AsNoTracking().CountAsync(s => s.LoanId == loan.Id));
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task WriteOff_GlAccountMatching_HandlesUnrelated_Inactive_Multiple_And_SingleValidAccount()
+    {
+        var (isoConn, branch) = await CreateIsolatedLocalDbAsync();
+        var makerCtx = new StubTenantContext { BranchId = branch.Id, UserId = "m-gl", UserName = "mgl", UserRole = AppRoles.LoanOfficer };
+        var checkerCtx = new StubTenantContext { BranchId = branch.Id, UserId = "c-gl", UserName = "cgl", UserRole = AppRoles.Admin };
+        await using var setupDb = CreateIsolatedDbContext(isoConn, makerCtx);
+        try
+        {
+            var loan = await SeedActiveLoanAsync(setupDb, branch.Id, markFirstPaid: true);
+            var sub = await new LoanLifecycleService(setupDb, makerCtx).SubmitWriteOffAsync(new SubmitWriteOffRequest(loan.Id, "Uncollectible"));
+            Assert.True(sub.Succeeded);
+
+            await using var checkerDb = CreateIsolatedDbContext(isoConn, checkerCtx);
+            var checkerSvc = new LoanLifecycleService(checkerDb, checkerCtx);
+
+            // 1. Unrelated Expense account ("Office Write-off Supplies") must NOT match
+            var unrelated = new ChartOfAccount
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                AccountCode = "5091",
+                NameEn = "Office Write-off Supplies",
+                NameBn = "অফিস",
+                Category = AccountCategory.Expense,
+                IsActive = true
+            };
+            checkerDb.ChartOfAccounts.Add(unrelated);
+            await checkerDb.SaveChangesAsync();
+            var resUnrelated = await checkerSvc.ReviewWriteOffAsync(sub.RequestId!.Value, new ReviewLifecycleRequest(true));
+            Assert.False(resUnrelated.Succeeded);
+            Assert.Equal(400, resUnrelated.StatusCode);
+
+            // 2. Inactive matching account must NOT match
+            var validAcc1 = new ChartOfAccount
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                AccountCode = "5040",
+                NameEn = "Loan Write-off Expense",
+                NameBn = "ঋণ অবলোপন ব্যয়",
+                Category = AccountCategory.Expense,
+                IsActive = false
+            };
+            checkerDb.ChartOfAccounts.Add(validAcc1);
+            await checkerDb.SaveChangesAsync();
+            var resInactive = await checkerSvc.ReviewWriteOffAsync(sub.RequestId!.Value, new ReviewLifecycleRequest(true));
+            Assert.False(resInactive.Succeeded);
+            Assert.Equal(400, resInactive.StatusCode);
+
+            // 3. Multiple active matching accounts -> ambiguous -> fail closed (400)
+            validAcc1.IsActive = true;
+            var validAcc2 = new ChartOfAccount
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                AccountCode = "5041",
+                NameEn = "Loan Loss Provision Expense",
+                NameBn = "ঋণ ক্ষতি",
+                Category = AccountCategory.Expense,
+                IsActive = true
+            };
+            checkerDb.ChartOfAccounts.Add(validAcc2);
+            await checkerDb.SaveChangesAsync();
+            var resMultiple = await checkerSvc.ReviewWriteOffAsync(sub.RequestId!.Value, new ReviewLifecycleRequest(true));
+            Assert.False(resMultiple.Succeeded);
+            Assert.Equal(400, resMultiple.StatusCode);
+            Assert.Contains("ambiguous", resMultiple.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+            // 4. Exactly one active matching account -> succeeds and posts balanced JV
+            validAcc2.IsActive = false;
+            await checkerDb.SaveChangesAsync();
+            var resValid = await checkerSvc.ReviewWriteOffAsync(sub.RequestId!.Value, new ReviewLifecycleRequest(true));
+            Assert.True(resValid.Succeeded);
+            var jv = await checkerDb.Vouchers.AsNoTracking().Include(v => v.Lines).SingleAsync(v => v.VoucherNo == resValid.VoucherNo);
+            Assert.Equal(2000m, jv.TotalDebit);
+            Assert.Equal(2000m, jv.TotalCredit);
+            Assert.Contains(jv.Lines, l => l.AccountId == validAcc1.Id && l.Debit == 2000m);
+        }
+        finally
+        {
+            await setupDb.Database.EnsureDeletedAsync();
+        }
+    }
 }

@@ -21,6 +21,8 @@ public interface ILoanLifecycleService
     // Loan Settlement (Full & Eligible Partial)
     Task<SettlementQuoteResult> CalculateSettlementQuoteAsync(SettlementQuoteRequest request, CancellationToken ct = default);
     Task<List<LoanSettlementDto>> GetSettlementsAsync(Guid? branchId = null, CancellationToken ct = default);
+    Task<List<ClosedLoanItemDto>> GetClosedLoansAsync(Guid? branchId = null, CancellationToken ct = default);
     Task<LoanSettlementDto?> GetSettlementReceiptAsync(Guid settlementId, CancellationToken ct = default);
+    Task<LoanSettlementReceiptDetailDto?> GetSettlementReceiptDetailAsync(Guid settlementId, CancellationToken ct = default);
     Task<SettlementOperationResult> SettleLoanAsync(PostSettlementRequest request, CancellationToken ct = default);
 }

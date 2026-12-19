@@ -637,29 +637,14 @@ public class LoansMvcController : Controller
         ViewData["Title"] = "Loan Settlement & Closure";
         var activeLoans = await _lifecycleService.SearchEligibleLoansAsync(null, null, ct);
         var settlements = await _lifecycleService.GetSettlementsAsync(null, ct);
-
-        var closedQ = _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Where(l => l.Status == LoanStatus.Closed);
-        if (IsBranchLocked)
-            closedQ = closedQ.Where(l => l.BranchId == _tenant.BranchId!.Value);
-
-        var closedLoans = await closedQ
-            .OrderByDescending(l => l.ClosedDate)
-            .Take(100)
-            .Select(l => new ClosedLoanSummaryRow(
-                l.Id,
-                l.LoanCode,
-                l.Member != null ? l.Member.FullName : string.Empty,
-                l.ApprovedAmount,
-                l.ClosedDate))
-            .ToListAsync(ct);
+        var closedItems = await _lifecycleService.GetClosedLoansAsync(null, ct);
 
         var vm = new LoanSettlementViewModel
         {
             EligibleLoans = activeLoans,
             Settlements = settlements,
-            ClosedLoans = closedLoans,
+            ClosedLoans = closedItems.Select(c => new ClosedLoanSummaryRow(
+                c.Id, c.LoanCode, c.MemberName, c.ApprovedAmount, c.ClosedDate)).ToList(),
             SelectedLoanId = id
         };
         return View("~/Views/Loans/Closing.cshtml", vm);
@@ -685,15 +670,14 @@ public class LoansMvcController : Controller
     [HttpGet]
     public async Task<IActionResult> SettlementReceipt(Guid id, CancellationToken ct = default)
     {
-        var dto = await _lifecycleService.GetSettlementReceiptAsync(id, ct);
-        if (dto is null) return NotFound();
-        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
-        ViewData["Title"] = $"Loan Settlement Receipt — {dto.SettlementCode}";
+        var detail = await _lifecycleService.GetSettlementReceiptDetailAsync(id, ct);
+        if (detail is null) return NotFound();
+        ViewData["Title"] = $"Loan Settlement Receipt — {detail.Settlement.SettlementCode}";
         return View("~/Views/Loans/SettlementReceipt.cshtml", new LoanSettlementReceiptViewModel
         {
-            Settlement = dto,
-            TenantName = tenant?.NameEn ?? "GCTL Microcredit",
-            MraLicense = tenant?.MraLicenseNumber
+            Settlement = detail.Settlement,
+            TenantName = detail.TenantName,
+            MraLicense = detail.MraLicense
         });
     }
 

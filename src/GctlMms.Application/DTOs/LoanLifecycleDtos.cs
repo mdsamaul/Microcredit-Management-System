@@ -219,3 +219,15 @@ public sealed record SettlementOperationResult(
     decimal TotalPaid = 0m,
     string? VoucherNo = null,
     string? ReceiptNo = null);
+
+public sealed record ClosedLoanItemDto(
+    Guid Id,
+    string LoanCode,
+    string MemberName,
+    decimal ApprovedAmount,
+    DateOnly? ClosedDate);
+
+public sealed record LoanSettlementReceiptDetailDto(
+    LoanSettlementDto Settlement,
+    string TenantName,
+    string? MraLicense);

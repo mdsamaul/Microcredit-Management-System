@@ -767,20 +767,33 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
         if (receivableAcc is null)
             return new WriteOffOperationResult(false, "Accounting configuration incomplete: active GL account 1030 (Loan Portfolio Receivable) is required.", 400);
 
-        var writeOffExpenseAcc = activeCoa.FirstOrDefault(a =>
-            a.Category == AccountCategory.Expense &&
-            (a.NameEn.Contains("Write-off", StringComparison.OrdinalIgnoreCase) ||
-             a.NameEn.Contains("Write Off", StringComparison.OrdinalIgnoreCase) ||
-             a.NameEn.Contains("Loan Loss", StringComparison.OrdinalIgnoreCase) ||
-             a.NameEn.Contains("Bad Debt", StringComparison.OrdinalIgnoreCase)));
+        var writeOffMatches = activeCoa
+            .Where(a =>
+                a.Category == AccountCategory.Expense &&
+                (a.NameEn.Contains("Loan Write-off", StringComparison.OrdinalIgnoreCase) ||
+                 a.NameEn.Contains("Loan Write Off", StringComparison.OrdinalIgnoreCase) ||
+                 a.NameEn.Contains("Loan Loss", StringComparison.OrdinalIgnoreCase) ||
+                 a.NameEn.Contains("Bad Debt", StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(a => a.AccountCode)
+            .ToList();
 
-        if (writeOffExpenseAcc is null)
+        if (writeOffMatches.Count == 0)
         {
             return new WriteOffOperationResult(
                 false,
                 "Accounting configuration incomplete: an active Loan Write-off Expense / Loan Loss GL account is required in Chart of Accounts before approving write-off.",
                 400);
         }
+
+        if (writeOffMatches.Count > 1)
+        {
+            return new WriteOffOperationResult(
+                false,
+                "Accounting configuration ambiguous: multiple active Loan Write-off Expense / Loan Loss GL accounts found. Configure a single unique active account.",
+                400);
+        }
+
+        var writeOffExpenseAcc = writeOffMatches[0];
 
         var loan = await _db.Loans
             .Include(l => l.ScheduleItems)
@@ -997,6 +1010,28 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
         return items.Select(MapSettlementDto).ToList();
     }
 
+    public async Task<List<ClosedLoanItemDto>> GetClosedLoansAsync(Guid? branchId = null, CancellationToken ct = default)
+    {
+        var effectiveBranchId = IsBranchLocked ? _tenant.BranchId : branchId;
+        var q = _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Where(l => l.Status == LoanStatus.Closed);
+
+        if (effectiveBranchId.HasValue)
+            q = q.Where(l => l.BranchId == effectiveBranchId.Value);
+
+        return await q
+            .OrderByDescending(l => l.ClosedDate)
+            .Take(100)
+            .Select(l => new ClosedLoanItemDto(
+                l.Id,
+                l.LoanCode,
+                l.Member != null ? l.Member.FullName : string.Empty,
+                l.ApprovedAmount,
+                l.ClosedDate))
+            .ToListAsync(ct);
+    }
+
     public async Task<LoanSettlementDto?> GetSettlementReceiptAsync(Guid settlementId, CancellationToken ct = default)
     {
         var s = await _db.LoanSettlements.AsNoTracking()
@@ -1009,6 +1044,20 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
             return null;
 
         return MapSettlementDto(s);
+    }
+
+    public async Task<LoanSettlementReceiptDetailDto?> GetSettlementReceiptDetailAsync(Guid settlementId, CancellationToken ct = default)
+    {
+        var dto = await GetSettlementReceiptAsync(settlementId, ct);
+        if (dto is null) return null;
+
+        var tenant = await _db.Tenants.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
+
+        return new LoanSettlementReceiptDetailDto(
+            dto,
+            tenant?.NameEn ?? "GCTL Microcredit",
+            tenant?.MraLicenseNumber);
     }
 
     public async Task<SettlementOperationResult> SettleLoanAsync(
