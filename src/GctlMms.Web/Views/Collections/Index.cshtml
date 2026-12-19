@@ -1,7 +1,7 @@
-@model List<LoanCollection>
+@model List<GctlMms.Application.DTOs.CollectionReceiptDto>
 @{
-    var activeLoans = ViewBag.ActiveLoans as List<Loan> ?? new();
-    var collectors = ViewBag.CollectorReport as List<GctlMms.Web.Controllers.CollectorSummaryRow> ?? new();
+    var activeLoans = ViewBag.ActiveLoans as List<GctlMms.Application.DTOs.CollectionLoanOptionDto> ?? new();
+    var collectors = ViewBag.CollectorReport as List<GctlMms.Web.Models.CollectorSummaryRow> ?? new();
     var today = DateOnly.FromDateTime(DateTime.UtcNow);
 }
 
@@ -47,8 +47,13 @@
         <div class="mms-card">
             <div class="mms-card-header"><h6>Daily Installment Collection Entry</h6></div>
             <div class="mms-card-body">
-                <form asp-controller="CollectionsMvc" asp-action="Collect" method="post">
+                <form id="dc-form" asp-controller="CollectionsMvc" asp-action="Collect" method="post">
                     @Html.AntiForgeryToken()
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Search Member / Loan / NID</label>
+                        <input type="text" id="dc-search" class="form-control form-control-sm" placeholder="Type member code, name, NID or loan code..." />
+                        <div id="dc-search-status" class="xsmall text-muted mt-1"></div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Select Active Loan (Member-wise / Loan-wise) *</label>
                         <select name="loanId" id="dc-loan" class="form-select form-select-sm" required>
@@ -56,22 +61,28 @@
                             {
                                 foreach (var l in activeLoans)
                                 {
-                                    var unpaid = l.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).OrderBy(s => s.InstallmentNo).ToList();
-                                    var next = unpaid.FirstOrDefault();
-                                    var nextAmt = next is null ? 0m : (next.TotalDue - next.TotalPaid);
-                                    var nextPrin = next is null ? 0m : Math.Max(0m, next.PrincipalDue - next.PrincipalPaid);
-                                    var nextInt = next is null ? 0m : Math.Max(0m, next.InterestDue - next.InterestPaid);
-                                    var overdueAmt = unpaid.Where(s => s.DueDate < today).Sum(s => s.TotalDue - s.TotalPaid);
-                                    var outTotal = unpaid.Sum(s => s.TotalDue - s.TotalPaid);
-                                    <option value="@l.Id"
-                                            data-nextno="@(next?.InstallmentNo ?? 0)"
-                                            data-nextdue="@(next?.DueDate.ToString("yyyy-MM-dd") ?? "-")"
-                                            data-nextamt="@nextAmt"
-                                            data-nextp="@nextPrin"
-                                            data-nexti="@nextInt"
-                                            data-overdue="@overdueAmt"
-                                            data-out="@outTotal">
-                                        @l.LoanCode &mdash; @l.Member?.FullName (@l.Frequency.ToString().ToLowerInvariant())
+                                    var next = l.UnpaidInstallments.FirstOrDefault();
+                                    var instJson = System.Text.Json.JsonSerializer.Serialize(l.UnpaidInstallments.Select(s => new
+                                    {
+                                        no = s.InstallmentNo,
+                                        due = s.DueDate.ToString("yyyy-MM-dd"),
+                                        remP = s.RemainingPrincipal,
+                                        remI = s.RemainingInterest,
+                                        remT = s.RemainingTotal,
+                                        over = s.IsOverdue,
+                                        st = s.Status
+                                    }));
+                                    <option value="@l.LoanId"
+                                            data-nextno="@(l.NextInstallmentNo ?? 0)"
+                                            data-nextdue="@(l.NextDueDate?.ToString("yyyy-MM-dd") ?? "-")"
+                                            data-nextamt="@l.NextInstallmentAmount"
+                                            data-nextp="@(next?.RemainingPrincipal ?? 0m)"
+                                            data-nexti="@(next?.RemainingInterest ?? 0m)"
+                                            data-overdue="@l.OverdueTotal"
+                                            data-out="@l.OutstandingTotal"
+                                            data-search="@($"{l.LoanCode} {l.MemberCode} {l.MemberName} {l.MemberNid}".ToLowerInvariant())"
+                                            data-insts="@instJson">
+                                        @l.LoanCode &mdash; @l.MemberName (@l.MemberCode, @l.Frequency.ToLowerInvariant())
                                     </option>
                                 }
                             }
@@ -88,27 +99,38 @@
                         <div class="d-flex justify-content-between"><span>Total Loan Outstanding</span><strong id="dc-out-val">৳ 0.00</strong></div>
                     </div>
 
+                    <div class="mb-3" id="dc-inst-box">
+                        <label class="form-label small fw-semibold mb-1">Select Installment(s) (Optional — auto-allocates if none checked)</label>
+                        <div id="dc-inst-list" class="border rounded p-2 bg-light small" style="max-height:130px;overflow-y:auto;"></div>
+                    </div>
+
                     <div class="row g-2 mb-2">
                         <div class="col-6"><label class="form-label small fw-semibold">Collection Date *</label><input type="date" name="collectionDate" class="form-control form-control-sm" value="@today.ToString("yyyy-MM-dd")" required /></div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Installment Amount (৳) *</label><input type="number" step="0.01" name="amount" id="dc-amt" class="form-control form-control-sm" required /></div>
+                        <div class="col-6"><label class="form-label small fw-semibold">Installment Amount (৳) *</label><input type="number" step="0.01" min="0.01" name="amount" id="dc-amt" class="form-control form-control-sm" required /></div>
                     </div>
 
                     <div class="row g-2 mb-2">
                         <div class="col-4"><label class="form-label small fw-semibold">Overdue Penalty (৳)</label><input type="number" step="0.01" name="penalty" id="dc-pen" class="form-control form-control-sm" value="0" min="0" /></div>
-                        <div class="col-4"><label class="form-label small fw-semibold">Payment Method</label><select name="paymentMethod" class="form-select form-select-sm"><option>Cash</option><option>Bank</option></select></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Payment Method</label><select name="paymentMethod" class="form-select form-select-sm"><option value="Cash">Cash</option><option value="Bank">Bank</option><option value="Cheque">Cheque</option></select></div>
                         <div class="col-4"><label class="form-label small fw-semibold">Collector</label><input class="form-control form-control-sm bg-light" value="@(User.Identity?.Name ?? "Admin")" readonly /></div>
                     </div>
 
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold">Remarks (Full / Partial / Advance)</label>
-                        <input name="remarks" class="form-control form-control-sm" placeholder="Optional collection note" />
+                    <div class="row g-2 mb-3">
+                        <div class="col-5">
+                            <label class="form-label small fw-semibold">Transaction Ref</label>
+                            <input name="referenceNo" class="form-control form-control-sm" maxlength="64" placeholder="Bank/Cheque ref" />
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label small fw-semibold">Remarks (Full / Partial / Advance)</label>
+                            <input name="remarks" class="form-control form-control-sm" placeholder="Optional collection note" />
+                        </div>
                     </div>
 
                     <div class="p-2 rounded bg-light border small mb-3" id="dc-preview">
                         <strong>Allocation Preview:</strong> Principal: <strong id="pv-p">৳ 0.00</strong> &bull; Interest: <strong class="text-primary" id="pv-i">৳ 0.00</strong> &bull; Penalty: <strong id="pv-pen">৳ 0.00</strong> &bull; Grand Total: <strong class="text-success" id="pv-tot">৳ 0.00</strong>
                     </div>
 
-                    <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold" disabled="@(!activeLoans.Any())">
+                    <button type="submit" id="dc-submit-btn" class="btn btn-success btn-sm w-100 fw-semibold" disabled="@(!activeLoans.Any())">
                         <i class="fa-solid fa-check-double me-1"></i>Post Collection &amp; Generate Receipt
                     </button>
                 </form>
@@ -130,9 +152,9 @@
                             {
                                 <tr>
                                     <td class="fw-semibold small">@r.CollectorName</td>
-                                    <td class="num-col">@r.Receipts</td>
-                                    <td class="num-col">৳ @r.Principal.ToString("N2")</td>
-                                    <td class="num-col">৳ @r.Interest.ToString("N2")</td>
+                                    <td class="num-col">@r.ReceiptCount</td>
+                                    <td class="num-col">৳ @r.PrincipalCollected.ToString("N2")</td>
+                                    <td class="num-col">৳ @r.InterestCollected.ToString("N2")</td>
                                     <td class="num-col fw-semibold text-success">৳ @r.TotalCollected.ToString("N2")</td>
                                 </tr>
                             }
@@ -158,7 +180,7 @@
                             {
                                 <tr>
                                     <td><code>@c.ReceiptNo</code></td>
-                                    <td class="small">@c.Member?.FullName <div class="xsmall text-muted">@c.Loan?.LoanCode</div></td>
+                                    <td class="small">@c.MemberName <div class="xsmall text-muted">@c.LoanCode</div></td>
                                     <td><span class="badge bg-info-subtle text-info">@c.PaymentType</span></td>
                                     <td class="num-col fw-semibold text-success">৳ @c.TotalPaid.ToString("N2")</td>
                                     <td><span class="badge @(c.CashierVerified ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning")">@(c.CashierVerified ? "Verified" : "Pending")</span></td>
@@ -179,33 +201,159 @@
 @section Scripts {
 <script>
 const fmt = v => '৳ ' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-let curNextI = 0, curNextP = 0;
+let curNextI = 0, curNextP = 0, curInsts = [];
+
+function renderInstallments() {
+    const listEl = document.getElementById('dc-inst-list');
+    if (!listEl) return;
+    if (!curInsts.length) {
+        listEl.innerHTML = '<span class="text-muted">No unpaid installments.</span>';
+        return;
+    }
+    listEl.innerHTML = curInsts.map(s => `
+        <label class="d-flex justify-content-between align-items-center py-1 border-bottom mb-0" style="cursor:pointer;">
+            <span>
+                <input type="checkbox" class="form-check-input me-1 dc-inst-chk" name="selectedInstallmentNos" value="${s.no}" data-rem="${s.remT}" data-remi="${s.remI}" />
+                <strong>#${s.no}</strong> <span class="text-muted">(${s.due})</span>
+                ${s.over ? '<span class="badge bg-danger-subtle text-danger ms-1">Overdue</span>' : ''}
+            </span>
+            <span class="fw-semibold">${fmt(s.remT)}</span>
+        </label>`).join('');
+}
+
 function loadLoanInfo() {
     const opt = document.getElementById('dc-loan')?.selectedOptions[0];
     if (!opt || !opt.value) return;
     curNextI = Number(opt.dataset.nexti || 0);
     curNextP = Number(opt.dataset.nextp || 0);
+    try { curInsts = JSON.parse(opt.dataset.insts || '[]'); } catch { curInsts = []; }
     const nextAmt = Number(opt.dataset.nextamt || 0);
     document.getElementById('dc-next-lbl').textContent = `#${opt.dataset.nextno} • Due ${opt.dataset.nextdue}`;
     document.getElementById('dc-next-val').textContent = fmt(nextAmt);
     document.getElementById('dc-over-val').textContent = fmt(opt.dataset.overdue);
     document.getElementById('dc-out-val').textContent = fmt(opt.dataset.out);
     document.getElementById('dc-amt').value = nextAmt.toFixed(2);
+    renderInstallments();
     updatePreview();
 }
+
 function updatePreview() {
     const amt = Math.max(0, Number(document.getElementById('dc-amt').value) || 0);
     const pen = Math.max(0, Number(document.getElementById('dc-pen').value) || 0);
-    const iAlloc = Math.min(amt, curNextI);
+    const checked = Array.from(document.querySelectorAll('.dc-inst-chk:checked'));
+    const availI = checked.length > 0 ? checked.reduce((acc, c) => acc + Number(c.dataset.remi || 0), 0) : curNextI;
+    const iAlloc = Math.min(amt, availI);
     const pAlloc = Math.max(0, amt - iAlloc);
     document.getElementById('pv-p').textContent = fmt(pAlloc);
     document.getElementById('pv-i').textContent = fmt(iAlloc);
     document.getElementById('pv-pen').textContent = fmt(pen);
     document.getElementById('pv-tot').textContent = fmt(amt + pen);
 }
+
+let searchTimer = null;
+let searchSeq = 0;
+
+function escapeAttr(str) {
+    return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function setSearchStatus(msg, isError) {
+    const el = document.getElementById('dc-search-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = isError ? 'xsmall text-danger mt-1' : 'xsmall text-muted mt-1';
+}
+
+async function fetchActiveLoans(query) {
+    const sel = document.getElementById('dc-loan');
+    if (!sel) return;
+    const seq = ++searchSeq;
+    setSearchStatus('Searching active loans...', false);
+
+    try {
+        const url = `/CollectionsMvc/ActiveLoansJson?search=${encodeURIComponent(query || '')}`;
+        const resp = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        if (seq !== searchSeq) return;
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const loans = await resp.json();
+        if (seq !== searchSeq) return;
+
+        sel.innerHTML = '';
+        if (!loans || loans.length === 0) {
+            const emptyOpt = document.createElement('option');
+            emptyOpt.value = '';
+            emptyOpt.textContent = 'No matching active loans found';
+            sel.appendChild(emptyOpt);
+            curInsts = [];
+            curNextI = 0;
+            curNextP = 0;
+            document.getElementById('dc-next-lbl').textContent = '-';
+            document.getElementById('dc-next-val').textContent = fmt(0);
+            document.getElementById('dc-over-val').textContent = fmt(0);
+            document.getElementById('dc-out-val').textContent = fmt(0);
+            document.getElementById('dc-amt').value = '0.00';
+            renderInstallments();
+            updatePreview();
+            setSearchStatus('No matching active loans.', false);
+            return;
+        }
+
+        loans.forEach(l => {
+            const unpaid = l.unpaidInstallments || [];
+            const next = unpaid[0] || null;
+            const instJson = JSON.stringify(unpaid.map(s => ({
+                no: s.installmentNo,
+                due: s.dueDate,
+                remP: s.remainingPrincipal,
+                remI: s.remainingInterest,
+                remT: s.remainingTotal,
+                over: s.isOverdue,
+                st: s.status
+            })));
+            const opt = document.createElement('option');
+            opt.value = l.loanId;
+            opt.textContent = `${l.loanCode} \u2014 ${l.memberName} (${l.memberCode}, ${String(l.frequency || '').toLowerCase()})`;
+            opt.dataset.nextno = String(l.nextInstallmentNo ?? 0);
+            opt.dataset.nextdue = l.nextDueDate || '-';
+            opt.dataset.nextamt = String(l.nextInstallmentAmount ?? 0);
+            opt.dataset.nextp = String(next ? next.remainingPrincipal : 0);
+            opt.dataset.nexti = String(next ? next.remainingInterest : 0);
+            opt.dataset.overdue = String(l.overdueTotal ?? 0);
+            opt.dataset.out = String(l.outstandingTotal ?? 0);
+            opt.dataset.insts = instJson;
+            sel.appendChild(opt);
+        });
+
+        setSearchStatus(`Showing ${loans.length} active loan(s).`, false);
+        loadLoanInfo();
+    } catch {
+        if (seq !== searchSeq) return;
+        setSearchStatus('Unable to search active loans. Please try again.', true);
+    }
+}
+
+document.getElementById('dc-search')?.addEventListener('input', function () {
+    const q = (this.value || '').trim();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => fetchActiveLoans(q), 220);
+});
+
+document.getElementById('dc-inst-list')?.addEventListener('change', () => {
+    const checked = Array.from(document.querySelectorAll('.dc-inst-chk:checked'));
+    if (checked.length > 0) {
+        const sum = checked.reduce((acc, c) => acc + Number(c.dataset.rem || 0), 0);
+        document.getElementById('dc-amt').value = sum.toFixed(2);
+    }
+    updatePreview();
+});
+
 document.getElementById('dc-loan')?.addEventListener('change', loadLoanInfo);
 document.getElementById('dc-amt')?.addEventListener('input', updatePreview);
 document.getElementById('dc-pen')?.addEventListener('input', updatePreview);
+document.getElementById('dc-form')?.addEventListener('submit', () => {
+    const btn = document.getElementById('dc-submit-btn');
+    if (btn) btn.disabled = true;
+});
 loadLoanInfo();
 </script>
 }

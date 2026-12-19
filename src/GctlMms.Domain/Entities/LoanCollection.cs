@@ -26,6 +26,7 @@ public class LoanCollection : TenantBaseEntity
     public DateTime? VerifiedAtUtc { get; set; }
 
     public string? Remarks { get; set; }
+    public string? ReferenceNo { get; set; }
     public string? ReversalReason { get; set; }
     public DateTime? ReversedAtUtc { get; set; }
 
