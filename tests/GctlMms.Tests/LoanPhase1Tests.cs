@@ -548,8 +548,9 @@ public class LoanPhase1Tests
         Assert.DoesNotContain(verLoans, l => l.Id == loanB.Id);
 
         var disbView = Assert.IsType<ViewResult>(await branchAController.Disbursement());
-        var disbLoans = Assert.IsAssignableFrom<List<Loan>>(disbView.Model);
-        Assert.DoesNotContain(disbLoans, l => l.Id == loanB.Id);
+        var disbVm = Assert.IsType<LoanDisbursementViewModel>(disbView.Model);
+        Assert.DoesNotContain(disbVm.ReadyLoans, l => l.Id == loanB.Id);
+        Assert.DoesNotContain(disbVm.HistoryLoans, l => l.Id == loanB.Id);
 
         await tx.RollbackAsync();
     }

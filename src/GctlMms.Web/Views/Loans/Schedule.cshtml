@@ -1,13 +1,5 @@
-@model Loan
+@model GctlMms.Web.Models.LoanScheduleViewModel
 @{
-    var allLoans = ViewBag.AllLoans as List<Loan> ?? new();
-    var rows = Model.ScheduleItems.OrderBy(x => x.InstallmentNo).ToList();
-    var totalPrincipal = rows.Sum(r => r.PrincipalDue);
-    var totalInterest = rows.Sum(r => r.InterestDue);
-    var totalPayable = rows.Sum(r => r.TotalDue);
-    var firstInst = rows.FirstOrDefault()?.TotalDue ?? 0m;
-    var totalPaid = rows.Sum(r => r.TotalPaid);
-    var totalOut = Math.Max(0m, totalPayable - totalPaid);
     var today = DateOnly.FromDateTime(DateTime.UtcNow);
 }
 
@@ -27,10 +19,10 @@
         <div style="min-width:300px;flex:1;max-width:520px;">
             <label class="form-label small fw-semibold mb-1">Mode / Select Existing Loan</label>
             <select id="ls-loan-select" class="form-select form-select-sm">
-                @foreach (var l in allLoans)
+                @foreach (var l in Model.AllLoans)
                 {
-                    <option value="@Url.Action("Schedule", "LoansMvc", new { id = l.Id })" selected="@(l.Id == Model.Id)">
-                        @l.LoanCode &mdash; @l.Member?.FullName (৳ @l.ApprovedAmount.ToString("N2"), @l.Status)
+                    <option value="@Url.Action("Schedule", "LoansMvc", new { id = l.Id })" selected="@(l.Id == Model.LoanId)">
+                        @l.LoanCode &mdash; @l.MemberName (৳ @l.ApprovedAmount.ToString("N2"), @l.Status)
                     </option>
                 }
             </select>
@@ -47,26 +39,26 @@
         <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">PRINCIPAL</div><div class="kpi-value" style="font-size:1.05rem;">৳ @Model.ApprovedAmount.ToString("N2")</div></div></div>
     </div>
     <div class="col-6 col-md-2">
-        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL INTEREST</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @totalInterest.ToString("N2")</div></div></div>
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL INTEREST</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @Model.TotalInterest.ToString("N2")</div></div></div>
     </div>
     <div class="col-6 col-md-2">
-        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAYABLE</div><div class="kpi-value text-navy" style="font-size:1.05rem;">৳ @totalPayable.ToString("N2")</div></div></div>
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAYABLE</div><div class="kpi-value text-navy" style="font-size:1.05rem;">৳ @Model.TotalPayable.ToString("N2")</div></div></div>
     </div>
     <div class="col-6 col-md-2">
-        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">1ST INSTALLMENT</div><div class="kpi-value text-success" style="font-size:1.05rem;">৳ @firstInst.ToString("N2")</div></div></div>
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">1ST INSTALLMENT</div><div class="kpi-value text-success" style="font-size:1.05rem;">৳ @Model.FirstInstallment.ToString("N2")</div></div></div>
     </div>
     <div class="col-6 col-md-2">
-        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAID</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @totalPaid.ToString("N2")</div></div></div>
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL PAID</div><div class="kpi-value text-primary" style="font-size:1.05rem;">৳ @Model.TotalPaid.ToString("N2")</div></div></div>
     </div>
     <div class="col-6 col-md-2">
-        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL OUTSTANDING</div><div class="kpi-value" style="font-size:1.05rem;">৳ @totalOut.ToString("N2")</div></div></div>
+        <div class="kpi-card h-100"><div class="w-100"><div class="kpi-label">TOTAL OUTSTANDING</div><div class="kpi-value" style="font-size:1.05rem;">৳ @Model.TotalOutstanding.ToString("N2")</div></div></div>
     </div>
 </div>
 
 <!-- Schedule Table -->
 <div class="mms-card">
     <div class="mms-card-header">
-        <h6>Loan Schedule: @Model.LoanCode &mdash; @Model.Member?.FullName (@Model.LoanProduct?.NameEn)</h6>
+        <h6>Loan Schedule: @Model.LoanCode &mdash; @Model.MemberName (@Model.ProductName)</h6>
         <span class="small text-muted">@Model.AnnualInterestRate% @Model.InterestMethod &bull; @Model.RepaymentMethod &bull; @Model.Frequency</span>
     </div>
     <div class="table-responsive">
@@ -85,14 +77,14 @@
                 </tr>
             </thead>
             <tbody>
-                @foreach (var r in rows)
+                @foreach (var r in Model.Rows)
                 {
                     var outRow = Math.Max(0m, r.TotalDue - r.TotalPaid);
-                    var isPaid = r.Status == ScheduleItemStatus.Paid || r.Status == ScheduleItemStatus.Advance;
+                    var isPaid = r.Status is "Paid" or "Advance";
                     var isOverdue = !isPaid && r.DueDate < today;
                     var rowBg = isPaid ? "table-success" : (isOverdue ? "table-danger" : "");
                     var badgeCls = isPaid ? "badge-active" : (isOverdue ? "badge-rejected" : "badge-pending");
-                    var stText = isPaid ? "Paid" : (isOverdue ? "Overdue" : "Pending");
+                    var stText = isPaid ? r.Status : (isOverdue ? "Overdue" : (r.Status == "Partial" ? "Partial" : "Pending"));
                     <tr class="@rowBg">
                         <td class="fw-semibold">@r.InstallmentNo</td>
                         <td class="small">@r.DueDate.ToString("yyyy-MM-dd")</td>
@@ -108,12 +100,12 @@
             </tbody>
             <tfoot>
                 <tr class="table-light fw-bold">
-                    <td colspan="3">TOTAL (@rows.Count Installments)</td>
-                    <td class="num-col">&#2547; @totalPrincipal.ToString("N2")</td>
-                    <td class="num-col">&#2547; @totalInterest.ToString("N2")</td>
-                    <td class="num-col">&#2547; @totalPayable.ToString("N2")</td>
-                    <td class="num-col text-success">&#2547; @totalPaid.ToString("N2")</td>
-                    <td class="num-col text-danger">&#2547; @totalOut.ToString("N2")</td>
+                    <td colspan="3">TOTAL (@Model.Rows.Count Installments)</td>
+                    <td class="num-col">&#2547; @Model.TotalPrincipal.ToString("N2")</td>
+                    <td class="num-col">&#2547; @Model.TotalInterest.ToString("N2")</td>
+                    <td class="num-col">&#2547; @Model.TotalPayable.ToString("N2")</td>
+                    <td class="num-col text-success">&#2547; @Model.TotalPaid.ToString("N2")</td>
+                    <td class="num-col text-danger">&#2547; @Model.TotalOutstanding.ToString("N2")</td>
                     <td></td>
                 </tr>
             </tfoot>

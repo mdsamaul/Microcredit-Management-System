@@ -4,6 +4,7 @@ using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Domain.Services;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -19,17 +20,20 @@ public class LoansController : ControllerBase
     private readonly ITenantContext _tenant;
     private readonly ILoanProductService _productService;
     private readonly ILoanApplicationService _loanAppService;
+    private readonly ILoanDisbursementService _disbursementService;
 
     public LoansController(
         AppDbContext db,
         ITenantContext tenant,
         ILoanProductService productService,
-        ILoanApplicationService loanAppService)
+        ILoanApplicationService loanAppService,
+        ILoanDisbursementService? disbursementService = null)
     {
         _db = db;
         _tenant = tenant;
         _productService = productService;
         _loanAppService = loanAppService;
+        _disbursementService = disbursementService ?? new LoanDisbursementService(db, tenant);
     }
 
     [HttpGet("products")]
@@ -111,38 +115,26 @@ public class LoansController : ControllerBase
     }
 
     [HttpGet("{id:guid}/schedule")]
-    public async Task<IActionResult> GetSchedule(Guid id)
+    public async Task<IActionResult> GetSchedule(Guid id, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Include(l => l.LoanProduct)
-            .Include(l => l.ScheduleItems)
-            .FirstOrDefaultAsync(l => l.Id == id);
-
-        if (loan is null) return NotFound();
-
-        var rows = loan.ScheduleItems
-            .OrderBy(s => s.InstallmentNo)
-            .Select(s => new LoanScheduleRowDto(
-                s.InstallmentNo, s.DueDate, s.OpeningBalance, s.PrincipalDue,
-                s.InterestDue, s.TotalDue, s.PrincipalPaid, s.InterestPaid,
-                s.TotalPaid, s.ClosingBalance, s.Status.ToString(), s.PaidDate))
-            .ToList();
+        var dto = await _disbursementService.GetScheduleAsync(id, ct);
+        if (!dto.Found) return NotFound();
+        if (dto.AccessDenied) return Forbid();
 
         return Ok(new
         {
-            loan.Id,
-            loan.LoanCode,
-            memberCode = loan.Member?.MemberCode,
-            memberName = loan.Member?.FullName,
-            product = loan.LoanProduct?.NameEn,
-            loan.ApprovedAmount,
-            loan.AnnualInterestRate,
-            interestMethod = loan.InterestMethod.ToString(),
-            repaymentMethod = loan.RepaymentMethod.ToString(),
-            frequency = loan.Frequency.ToString(),
-            status = loan.Status.ToString(),
-            schedule = rows
+            id = dto.LoanId,
+            dto.LoanCode,
+            memberCode = dto.MemberCode,
+            memberName = dto.MemberName,
+            product = dto.ProductName,
+            dto.ApprovedAmount,
+            dto.AnnualInterestRate,
+            interestMethod = dto.InterestMethod,
+            repaymentMethod = dto.RepaymentMethod,
+            frequency = dto.Frequency,
+            status = dto.Status,
+            schedule = dto.Rows
         });
     }
 
@@ -187,86 +179,26 @@ public class LoansController : ControllerBase
 
     [HttpPost("{id:guid}/disburse")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
-    public async Task<IActionResult> Disburse(Guid id, [FromBody] DisburseLoanRequest req)
+    public async Task<IActionResult> Disburse(Guid id, [FromBody] DisburseLoanRequest req, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
-        if (loan.Status != LoanStatus.Approved)
-            return BadRequest(new { message = "Only Approved loans can be disbursed." });
-
-        var netDisbursed = loan.ApprovedAmount - req.ProcessingFee - req.OtherDeductions;
-        if (netDisbursed <= 0)
-            return BadRequest(new { message = "Net disbursement amount must be positive." });
-
-        var schedule = LoanScheduleCalculator.Generate(
-            loan.ApprovedAmount,
-            loan.AnnualInterestRate,
-            loan.InstallmentCount,
-            loan.InterestMethod,
-            loan.RepaymentMethod,
-            loan.Frequency,
-            loan.FirstInstallmentDate,
-            loan.HolidayRule);
-
-        loan.ProcessingFee = req.ProcessingFee;
-        loan.OtherDeductions = req.OtherDeductions;
-        loan.NetDisbursedAmount = netDisbursed;
-        loan.DisbursementMethod = string.IsNullOrWhiteSpace(req.DisbursementMethod) ? "Cash" : req.DisbursementMethod.Trim();
-        loan.DisbursedDate = req.DisbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        loan.Status = LoanStatus.Active;
-
-        foreach (var row in schedule.Rows)
+        var result = await _disbursementService.DisburseAsync(id, req, ct);
+        if (!result.Succeeded)
         {
-            _db.LoanScheduleItems.Add(new LoanScheduleItem
-            {
-                TenantId = _tenant.TenantId,
-                LoanId = loan.Id,
-                InstallmentNo = row.InstallmentNo,
-                DueDate = row.DueDate,
-                OpeningBalance = row.OpeningBalance,
-                PrincipalDue = row.PrincipalDue,
-                InterestDue = row.InterestDue,
-                TotalDue = row.TotalDue,
-                ClosingBalance = row.ClosingBalance,
-                Status = ScheduleItemStatus.Due
-            });
+            if (result.StatusCode == 403) return Forbid();
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
         }
-
-        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = "Disbursed",
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
-            Amount = netDisbursed,
-            Remarks = $"Disbursed via {loan.DisbursementMethod}; Fee={loan.ProcessingFee:N2}; {schedule.Rows.Count} installments generated."
-        });
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = loan.BranchId,
-            Module = "Loan Management",
-            Action = "Disbursed Loan",
-            RefId = loan.LoanCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
-            Details = $"Disbursed {loan.ApprovedAmount:N2} (Net: {netDisbursed:N2}) with {schedule.Rows.Count} installments."
-        });
-
-        await _db.SaveChangesAsync();
 
         return Ok(new
         {
-            loan.Id,
-            loan.LoanCode,
-            status = loan.Status.ToString(),
-            loan.ApprovedAmount,
-            loan.NetDisbursedAmount,
-            totalInterest = schedule.TotalInterest,
-            totalPayable = schedule.TotalPayable,
-            installmentsGenerated = schedule.Rows.Count
+            id = result.LoanId,
+            loanCode = result.LoanCode,
+            status = result.Status,
+            approvedAmount = result.ApprovedAmount,
+            netDisbursedAmount = result.NetDisbursedAmount,
+            totalInterest = result.TotalInterest,
+            totalPayable = result.TotalPayable,
+            installmentsGenerated = result.InstallmentsGenerated,
+            voucherNo = result.VoucherNo
         });
     }
 
