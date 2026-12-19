@@ -293,9 +293,28 @@ public sealed class MemberService : IMemberService
         sb.AppendLine("MemberID,Name,Branch,Phone,NID,Verification,Status");
         foreach (var m in list.Items)
         {
-            sb.AppendLine($"\"{m.MemberCode}\",\"{m.FullName}\",\"{m.BranchName}\",\"{m.Phone}\",\"{m.NidNumber}\",\"{m.VerificationStatus}\",\"{m.Status}\"");
+            sb.AppendLine(string.Join(",",
+                EscapeCsvCell(m.MemberCode),
+                EscapeCsvCell(m.FullName),
+                EscapeCsvCell(m.BranchName),
+                EscapeCsvCell(m.Phone),
+                EscapeCsvCell(m.NidNumber),
+                EscapeCsvCell(m.VerificationStatus),
+                EscapeCsvCell(m.Status)));
         }
         return sb.ToString();
+    }
+
+    public static string EscapeCsvCell(string? value)
+    {
+        var s = value ?? string.Empty;
+        if (s.Length > 0 && s[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        {
+            s = "'" + s;
+        }
+
+        s = s.Replace("\"", "\"\"");
+        return $"\"{s}\"";
     }
 
     public async Task<MemberOperationResult> RegisterAsync(RegisterMemberRequest request, string? nomineeSignatureBase64 = null, CancellationToken ct = default)
@@ -442,7 +461,12 @@ public sealed class MemberService : IMemberService
                 return new MemberOperationResult(false, $"Failed to create member portal account: {msg}", 400);
             }
 
-            await _userManager.AddToRoleAsync(portalUser, AppRoles.Member);
+            var roleRes = await _userManager.AddToRoleAsync(portalUser, AppRoles.Member);
+            if (!roleRes.Succeeded)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw new InvalidOperationException("Failed to assign member portal role.");
+            }
             member.PortalUserId = portalUser.Id;
 
             _db.AuditLogs.Add(new AuditLog

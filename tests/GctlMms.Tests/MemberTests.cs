@@ -319,4 +319,102 @@ public class MemberTests
             Assert.NotNull(samityFiltered.Items);
         }
     }
+
+    [Fact]
+    public async Task MemberService_ExportCsv_EscapesQuotesCommasBangla_AndNeutralizesFormulaInjection()
+    {
+        Assert.Equal("\"'=SUM(A1:A2)\"", MemberService.EscapeCsvCell("=SUM(A1:A2)"));
+        Assert.Equal("\"'+8801711\"", MemberService.EscapeCsvCell("+8801711"));
+        Assert.Equal("\"'-100\"", MemberService.EscapeCsvCell("-100"));
+        Assert.Equal("\"'@cmd\"", MemberService.EscapeCsvCell("@cmd"));
+        Assert.Equal("\"'\tcmd\"", MemberService.EscapeCsvCell("\tcmd"));
+        Assert.Equal("\"'\rcmd\"", MemberService.EscapeCsvCell("\rcmd"));
+        Assert.Equal("\"01711000001\"", MemberService.EscapeCsvCell("01711000001"));
+
+        var (provider, db, svc) = CreateLiveService(new StubTenantContext());
+        await using var _ = provider;
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var uniqueNid = $"9977{Random.Shared.Next(100000, 999999)}";
+
+        var reg = await svc.RegisterAsync(new RegisterMemberRequest(
+            branch.Id, "=CMD|'/C calc'!A0, \"আলী\"", "আলী", "Father",
+            new DateOnly(1992, 1, 1), "Male", "Business", 20000m,
+            "01711000099", null, "Dhaka", "Dhaka", uniqueNid, null, null, null,
+            new NomineeDto("Nom", "Spouse", "8877665544", "01711000088", 100m, null)));
+
+        Assert.True(reg.Succeeded);
+
+        var csv = await svc.ExportCsvAsync(new MemberFilterRequest(Search: uniqueNid));
+        Assert.Contains("\"'=CMD|'/C calc'!A0, \"\"আলী\"\"\"", csv);
+        Assert.Contains("\"01711000099\"", csv);
+        Assert.Contains($"\"{uniqueNid}\"", csv);
+
+        await tx.RollbackAsync();
+    }
+
+    private sealed class FailingRoleUserManager : UserManager<ApplicationUser>
+    {
+        public FailingRoleUserManager(
+            IUserStore<ApplicationUser> store,
+            Microsoft.Extensions.Options.IOptions<IdentityOptions> optionsAccessor,
+            IPasswordHasher<ApplicationUser> passwordHasher,
+            IEnumerable<IUserValidator<ApplicationUser>> userValidators,
+            IEnumerable<IPasswordValidator<ApplicationUser>> passwordValidators,
+            ILookupNormalizer keyNormalizer,
+            IdentityErrorDescriber errors,
+            IServiceProvider services,
+            Microsoft.Extensions.Logging.ILogger<UserManager<ApplicationUser>> logger)
+            : base(store, optionsAccessor, passwordHasher, userValidators, passwordValidators, keyNormalizer, errors, services, logger)
+        {
+        }
+
+        public override Task<IdentityResult> AddToRoleAsync(ApplicationUser user, string role) =>
+            Task.FromResult(IdentityResult.Failed(new IdentityError { Description = "Internal role store secret failure" }));
+    }
+
+    [Fact]
+    public async Task MemberService_Register_ThrowsAndRollsBack_WhenRoleAssignmentFails()
+    {
+        var tenant = new StubTenantContext();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ITenantContext>(tenant);
+        services.AddDbContext<AppDbContext>(opts => opts.UseSqlServer(TestConn));
+        services.AddIdentityCore<ApplicationUser>(opts =>
+            {
+                opts.Password.RequireDigit = true;
+                opts.Password.RequiredLength = 6;
+                opts.Password.RequireNonAlphanumeric = false;
+                opts.Password.RequireUppercase = false;
+                opts.User.RequireUniqueEmail = false;
+            })
+            .AddRoles<ApplicationRole>()
+            .AddEntityFrameworkStores<AppDbContext>()
+            .AddUserManager<FailingRoleUserManager>();
+
+        await using var provider = services.BuildServiceProvider();
+        var db = provider.GetRequiredService<AppDbContext>();
+        var userManager = provider.GetRequiredService<UserManager<ApplicationUser>>();
+        var svc = new MemberService(db, tenant, userManager);
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var uniqueNid = $"9966{Random.Shared.Next(100000, 999999)}";
+        var uniquePhone = $"01766{Random.Shared.Next(100000, 999999)}";
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RegisterAsync(new RegisterMemberRequest(
+                branch.Id, "Rollback Test Member", null, "Father",
+                new DateOnly(1992, 1, 1), "Female", "Tailor", 15000m,
+                uniquePhone, null, "Dhaka", "Dhaka", uniqueNid, null, null, null,
+                new NomineeDto("Nom", "Spouse", "8866554433", "01711000077", 100m, null))));
+
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        var memberPersisted = await db.Members.AsNoTracking().AnyAsync(m => m.NidNumber == uniqueNid);
+        var userPersisted = await db.Users.AsNoTracking().AnyAsync(u => u.PhoneNumber == uniquePhone);
+        Assert.False(memberPersisted);
+        Assert.False(userPersisted);
+    }
 }
