@@ -1,113 +1,209 @@
-@model List<Loan>
+@model GctlMms.Web.Models.LoanApplicationViewModel
 @{
-    var members = ViewBag.Members as List<Member> ?? new();
-    var products = ViewBag.Products as List<LoanProduct> ?? new();
+    var canApply = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+                || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager)
+                || User.IsInRole(GctlMms.Domain.Enums.AppRoles.LoanOfficer);
+    var canApprove = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+                  || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager);
+    var canDisburse = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+                   || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager)
+                   || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Cashier);
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-hand-holding-dollar text-primary me-2"></i>@ViewData["Title"]</h1>
+        <h1 class="page-title"><i class="fa-solid fa-hand-holding-dollar text-primary me-2"></i>@Model.PageTitle</h1>
         <div class="page-subtitle">Apply, Verify, Approve, Disburse, Schedule &amp; Closing (MS SQL Server)</div>
     </div>
     <div class="d-flex gap-2">
         <a asp-controller="LoansMvc" asp-action="Simulator" class="btn btn-outline-navy btn-sm">
             <i class="fa-solid fa-calculator me-1"></i>Interest Calculator Simulator
         </a>
-        <a asp-controller="LoansMvc" asp-action="Application" class="btn btn-navy btn-sm fw-semibold">
-            <i class="fa-solid fa-plus me-1"></i>Loan Application
-        </a>
+        @if (canApply)
+        {
+            <a asp-controller="LoansMvc" asp-action="Application" class="btn btn-navy btn-sm fw-semibold">
+                <i class="fa-solid fa-plus me-1"></i>Loan Application
+            </a>
+        }
     </div>
 </div>
 
+<div id="loan-alert-host"></div>
+
 <div class="mms-card mb-4">
-    <div class="mms-card-header"><h6>All Loans (@Model.Count)</h6></div>
-    <div class="table-responsive">
-        <table class="table table-mms mb-0">
-            <thead>
-                <tr><th>Loan ID</th><th>Member</th><th>Product</th><th class="num-col">Amount</th><th>Terms</th><th>Status</th><th>Actions</th></tr>
-            </thead>
-            <tbody>
-                @foreach (var l in Model)
+    <div class="mms-card-header">
+        <form id="loan-filter-form" method="get" asp-controller="LoansMvc" asp-action="Index" class="d-flex flex-wrap align-items-center gap-2 w-100">
+            <input type="text" id="loan-search-input" name="search" value="@Model.Search" class="form-control form-control-sm" style="max-width:210px" placeholder="Search loan, member, purpose..." />
+            <input type="date" id="loan-from-input" name="fromDate" value="@(Model.FromDate?.ToString("yyyy-MM-dd"))" class="form-control form-control-sm" style="max-width:145px" title="From Date" />
+            <input type="date" id="loan-to-input" name="toDate" value="@(Model.ToDate?.ToString("yyyy-MM-dd"))" class="form-control form-control-sm" style="max-width:145px" title="To Date" />
+            <select id="loan-branch-filter" name="branchId" class="form-select form-select-sm" style="max-width:175px" disabled="@Model.IsBranchLocked">
+                @if (!Model.IsBranchLocked)
                 {
-                    <tr>
-                        <td><code>@l.LoanCode</code></td>
-                        <td><div class="fw-semibold">@l.Member?.FullName</div><div class="xsmall text-muted">@l.Member?.MemberCode</div></td>
-                        <td class="small">@l.LoanProduct?.NameEn</td>
-                        <td class="num-col fw-semibold">৳ @((l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount).ToString("N2"))</td>
-                        <td class="small">@l.AnnualInterestRate% @l.InterestMethod &bull; @l.RepaymentMethod &bull; @l.InstallmentCount @l.Frequency</td>
-                        <td><span class="badge bg-primary-subtle text-primary">@l.Status</span></td>
-                        <td class="d-flex flex-wrap gap-1">
-                            @if (l.Status == LoanStatus.Pending)
-                            {
-                                <form asp-controller="LoansMvc" asp-action="Verify" asp-route-id="@l.Id" method="post" class="d-inline">
-                                    @Html.AntiForgeryToken()
-                                    <input type="hidden" name="recommendedAmount" value="@l.RequestedAmount" />
-                                    <button type="submit" class="btn btn-info btn-sm text-white">Verify</button>
-                                </form>
-                            }
-                            @if (l.Status == LoanStatus.Pending || l.Status == LoanStatus.Verified)
-                            {
-                                <form asp-controller="LoansMvc" asp-action="Approve" asp-route-id="@l.Id" method="post" class="d-inline">
-                                    @Html.AntiForgeryToken()
-                                    <button type="submit" class="btn btn-primary btn-sm">Approve</button>
-                                </form>
-                            }
-                            @if (l.Status == LoanStatus.Approved)
-                            {
-                                <form asp-controller="LoansMvc" asp-action="Disburse" asp-route-id="@l.Id" method="post" class="d-inline">
-                                    @Html.AntiForgeryToken()
-                                    <button type="submit" class="btn btn-success btn-sm">Disburse Now</button>
-                                </form>
-                            }
-                            @if (l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
-                            {
-                                <a asp-controller="LoansMvc" asp-action="Schedule" asp-route-id="@l.Id" class="btn btn-outline-navy btn-sm">Schedule</a>
-                                <a asp-controller="LoansMvc" asp-action="Closing" asp-route-id="@l.Id" class="btn btn-outline-secondary btn-sm">@(l.Status == LoanStatus.Closed ? "Certificate" : "Close Loan")</a>
-                            }
-                        </td>
-                    </tr>
+                    <option value="">All Branches</option>
+                }
+                @foreach (var b in Model.Branches)
+                {
+                    <option value="@b.Id" selected="@(Model.EffectiveBranchId == b.Id)">@b.Label</option>
+                }
+            </select>
+            <select id="loan-product-filter" name="loanProductId" class="form-select form-select-sm" style="max-width:175px">
+                <option value="">All Products</option>
+                @foreach (var p in Model.Products)
+                {
+                    <option value="@p.Id" selected="@(Model.LoanProductId == p.Id)">@p.Label</option>
+                }
+            </select>
+            <select id="loan-status-filter" name="status" class="form-select form-select-sm" style="max-width:140px">
+                <option value="">All Statuses</option>
+                @foreach (LoanStatus st in Enum.GetValues(typeof(LoanStatus)))
+                {
+                    <option value="@((int)st)" selected="@(Model.Status == st)">@st</option>
+                }
+            </select>
+            <button type="submit" class="btn btn-outline-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Filter</button>
+            <button type="button" id="loan-reset-btn" class="btn btn-outline-secondary btn-sm" title="Reset Filters"><i class="fa-solid fa-rotate-left"></i></button>
+            <span class="ms-auto small text-muted">Total: <strong id="loan-total-badge">@Model.TotalCount</strong></span>
+        </form>
+    </div>
+
+    <div id="loan-loading-bar" class="d-none px-3 py-2 bg-light border-bottom small text-muted">
+        <i class="fa-solid fa-spinner fa-spin me-1"></i>Loading loan applications...
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr><th>Loan ID</th><th>Member</th><th>Branch</th><th>Product</th><th class="num-col">Amount</th><th>Terms</th><th>Applied</th><th>Status</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="loan-table-body">
+                @if (Model.Applications.Count == 0)
+                {
+                    <tr><td colspan="9" class="text-center text-muted py-4">No loan applications match your filter.</td></tr>
+                }
+                else
+                {
+                    @foreach (var l in Model.Applications)
+                    {
+                        <tr>
+                            <td><code>@l.LoanCode</code></td>
+                            <td><div class="fw-semibold">@l.MemberName</div><div class="xsmall text-muted">@l.MemberCode</div></td>
+                            <td class="small">@l.BranchName</td>
+                            <td class="small">@l.ProductName</td>
+                            <td class="num-col fw-semibold">&#2547; @((l.ApprovedAmount > 0 ? l.ApprovedAmount : l.RequestedAmount).ToString("N2"))</td>
+                            <td class="small">@l.AnnualInterestRate% @l.InterestMethod &bull; @l.RepaymentMethod &bull; @l.InstallmentCount @l.Frequency</td>
+                            <td class="small">@l.ApplicationDate.ToString("yyyy-MM-dd")</td>
+                            <td><span class="badge bg-primary-subtle text-primary">@l.Status</span></td>
+                            <td class="d-flex flex-wrap gap-1">
+                                <button type="button" class="btn btn-outline-primary btn-sm loan-view-btn" data-id="@l.Id" title="Application Details"><i class="fa-solid fa-eye"></i></button>
+                                @if (canApply && (l.Status == "Pending" || l.Status == "Returned"))
+                                {
+                                    <form asp-controller="LoansMvc" asp-action="Verify" asp-route-id="@l.Id" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="recommendedAmount" value="@l.RequestedAmount" />
+                                        <button type="submit" class="btn btn-info btn-sm text-white">Verify</button>
+                                    </form>
+                                }
+                                @if (canApprove && (l.Status == "Pending" || l.Status == "Verified"))
+                                {
+                                    <form asp-controller="LoansMvc" asp-action="Approve" asp-route-id="@l.Id" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-primary btn-sm">Approve</button>
+                                    </form>
+                                }
+                                @if (canDisburse && l.Status == "Approved")
+                                {
+                                    <form asp-controller="LoansMvc" asp-action="Disburse" asp-route-id="@l.Id" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-success btn-sm">Disburse Now</button>
+                                    </form>
+                                }
+                                @if (l.Status == "Active" || l.Status == "Closed")
+                                {
+                                    <a asp-controller="LoansMvc" asp-action="Schedule" asp-route-id="@l.Id" class="btn btn-outline-navy btn-sm">Schedule</a>
+                                    <a asp-controller="LoansMvc" asp-action="Closing" asp-route-id="@l.Id" class="btn btn-outline-secondary btn-sm">@(l.Status == "Closed" ? "Certificate" : "Close Loan")</a>
+                                }
+                            </td>
+                        </tr>
+                    }
                 }
             </tbody>
         </table>
     </div>
-</div>
 
-<div class="mms-card">
-    <div class="mms-card-header"><h6><i class="fa-solid fa-file-circle-plus me-2"></i>New Loan Application</h6></div>
-    <div class="mms-card-body">
-        <form asp-controller="LoansMvc" asp-action="Apply" method="post">
-            @Html.AntiForgeryToken()
-            <div class="row g-2">
-                <div class="col-md-4">
-                    <label class="form-label small fw-semibold">Verified Active Member *</label>
-                    <select name="memberId" class="form-select form-select-sm" required>
-                        @foreach (var m in members)
-                        {
-                            <option value="@m.Id">@m.MemberCode — @m.FullName</option>
-                        }
-                    </select>
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label small fw-semibold">Loan Product *</label>
-                    <select name="loanProductId" class="form-select form-select-sm" required>
-                        @foreach (var p in products)
-                        {
-                            <option value="@p.Id">@p.NameEn (@p.DefaultInterestRate%)</option>
-                        }
-                    </select>
-                </div>
-                <div class="col-md-4"><label class="form-label small fw-semibold">Purpose *</label><input name="purpose" class="form-control form-control-sm" value="Business expansion" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Amount (৳) *</label><input type="number" name="requestedAmount" class="form-control form-control-sm" value="50000" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Rate (%) *</label><input type="number" step="0.1" name="annualInterestRate" class="form-control form-control-sm" value="18" required /></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Interest Method</label><select name="interestMethod" class="form-select form-select-sm"><option value="1">Declining</option><option value="0">Flat</option></select></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Repayment</label><select name="repaymentMethod" class="form-select form-select-sm"><option value="0">EMI</option><option value="1">Equal Principal</option></select></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Frequency</label><select name="frequency" class="form-select form-select-sm"><option value="1">Monthly</option><option value="0">Weekly</option></select></div>
-                <div class="col-md-2"><label class="form-label small fw-semibold">Installments *</label><input type="number" name="installmentCount" class="form-control form-control-sm" value="12" required /></div>
-                <div class="col-md-3"><label class="form-label small fw-semibold">First Installment Date *</label><input type="date" name="firstInstallmentDate" class="form-control form-control-sm" value="@DateTime.UtcNow.AddMonths(1).ToString("yyyy-MM-dd")" required /></div>
-            </div>
-            <div class="mt-3 text-end">
-                <button type="submit" class="btn btn-navy btn-sm">Submit Loan Application</button>
-            </div>
-        </form>
+    <div class="d-flex justify-content-between align-items-center px-3 py-2 border-top small text-muted flex-wrap gap-2" id="loan-pagination-bar">
+        <div id="loan-page-info">Page @Model.Page of @Model.TotalPages (@Model.TotalCount total)</div>
+        <div class="btn-group btn-group-sm" id="loan-page-buttons">
+            <button type="button" class="btn btn-outline-secondary loan-page-btn" data-page="@(Model.Page - 1)" disabled="@(Model.Page <= 1)"><i class="fa-solid fa-chevron-left"></i> Prev</button>
+            <button type="button" class="btn btn-outline-secondary loan-page-btn" data-page="@(Model.Page + 1)" disabled="@(Model.Page >= Model.TotalPages)">Next <i class="fa-solid fa-chevron-right"></i></button>
+        </div>
     </div>
 </div>
+
+<form id="loan-antiforgery-form" class="d-none">
+    @Html.AntiForgeryToken()
+</form>
+
+<!-- Application Details Modal -->
+<div class="modal fade" id="loanDetailsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title"><i class="fa-solid fa-file-invoice-dollar me-2"></i>Application Details &mdash; <span id="ld-code"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div id="ld-loading" class="text-center py-4 d-none"><i class="fa-solid fa-spinner fa-spin me-1"></i>Loading application details...</div>
+                <div id="ld-error" class="alert alert-danger d-none"></div>
+                <div id="ld-content">
+                    <div class="row g-3 small mb-3">
+                        <div class="col-md-4"><span class="text-muted d-block">Member</span><strong id="ld-member"></strong></div>
+                        <div class="col-md-4"><span class="text-muted d-block">Branch</span><strong id="ld-branch"></strong></div>
+                        <div class="col-md-4"><span class="text-muted d-block">Product</span><strong id="ld-product"></strong></div>
+                        <div class="col-md-3"><span class="text-muted d-block">Requested</span><strong id="ld-req"></strong></div>
+                        <div class="col-md-3"><span class="text-muted d-block">Recommended</span><strong id="ld-rec"></strong></div>
+                        <div class="col-md-3"><span class="text-muted d-block">Approved</span><strong id="ld-app"></strong></div>
+                        <div class="col-md-3"><span class="text-muted d-block">Status</span><strong id="ld-status"></strong></div>
+                        <div class="col-md-6"><span class="text-muted d-block">Terms</span><strong id="ld-terms"></strong></div>
+                        <div class="col-md-6"><span class="text-muted d-block">Purpose</span><strong id="ld-purpose"></strong></div>
+                    </div>
+
+                    <div class="row g-2 mb-3 small">
+                        <div class="col-6 col-md-3"><div class="p-2 border rounded bg-light"><div class="xsmall text-muted">Preview Interest</div><div class="fw-bold" id="ld-p-int"></div></div></div>
+                        <div class="col-6 col-md-3"><div class="p-2 border rounded bg-light"><div class="xsmall text-muted">Preview Payable</div><div class="fw-bold text-navy" id="ld-p-tot"></div></div></div>
+                        <div class="col-6 col-md-3"><div class="p-2 border rounded bg-light"><div class="xsmall text-muted">1st Installment</div><div class="fw-bold text-success" id="ld-p-first"></div></div></div>
+                        <div class="col-6 col-md-3"><div class="p-2 border rounded bg-light"><div class="xsmall text-muted">Final Installment</div><div class="fw-bold" id="ld-p-final"></div></div></div>
+                    </div>
+
+                    <h6 class="small fw-bold text-uppercase text-muted mb-2">Application &amp; Approval History</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead class="table-light">
+                                <tr><th>Stage</th><th>Actor</th><th>Role</th><th class="num-col">Amount</th><th>Remarks</th></tr>
+                            </thead>
+                            <tbody id="ld-history-body">
+                                <tr><td colspan="5" class="text-center text-muted">No history records.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        window.__loanAppConfig = {
+            canApply: @canApply.ToString().ToLower(),
+            canApprove: @canApprove.ToString().ToLower(),
+            canDisburse: @canDisburse.ToString().ToLower(),
+            currentPage: @Model.Page,
+            pageSize: @Model.PageSize,
+            isBranchLocked: @Model.IsBranchLocked.ToString().ToLower()
+        };
+    </script>
+    <script src="~/js/loan-applications.js" asp-append-version="true"></script>
+}

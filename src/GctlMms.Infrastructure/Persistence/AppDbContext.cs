@@ -184,11 +184,16 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.FieldRemarks).HasMaxLength(500);
             e.Property(x => x.ApprovalRemarks).HasMaxLength(500);
             e.Property(x => x.DisbursementMethod).HasMaxLength(30);
+            e.Property(x => x.CreatedByUserId).HasMaxLength(64);
             e.Property(x => x.RowVersion).IsRowVersion();
 
             e.HasIndex(x => new { x.TenantId, x.LoanCode }).IsUnique();
             e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.MemberId });
+            e.HasIndex(x => new { x.TenantId, x.MemberId, x.LoanProductId })
+                .HasDatabaseName("IX_Loans_TenantId_MemberId_LoanProductId_Pending")
+                .IsUnique()
+                .HasFilter("[Status] IN (0, 3)");
 
             e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);

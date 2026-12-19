@@ -17,38 +17,51 @@ public class LoansController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly ILoanProductService _productService;
+    private readonly ILoanApplicationService _loanAppService;
 
-    public LoansController(AppDbContext db, ITenantContext tenant)
+    public LoansController(
+        AppDbContext db,
+        ITenantContext tenant,
+        ILoanProductService productService,
+        ILoanApplicationService loanAppService)
     {
         _db = db;
         _tenant = tenant;
+        _productService = productService;
+        _loanAppService = loanAppService;
     }
 
     [HttpGet("products")]
-    public async Task<ActionResult<List<LoanProductDto>>> GetProducts()
+    public async Task<ActionResult<List<LoanProductDetailDto>>> GetProducts(CancellationToken ct = default)
     {
-        var items = await _db.LoanProducts.AsNoTracking()
-            .Where(p => p.IsActive)
-            .OrderBy(p => p.Code)
-            .Select(p => new LoanProductDto(
-                p.Id, p.Code, p.NameEn, p.NameBn, p.MinAmount, p.MaxAmount,
-                p.DefaultInterestRate, p.DefaultInterestMethod.ToString(),
-                p.DefaultRepaymentMethod.ToString(), p.DefaultFrequency.ToString(),
-                p.DefaultInstallments, p.ProcessingFeePercent, p.IsActive))
-            .ToListAsync();
-
+        var items = await _productService.GetActiveProductsAsync(ct);
         return Ok(items);
+    }
+
+    [HttpPost("products")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> SaveProduct([FromBody] SaveLoanProductRequest req, CancellationToken ct = default)
+    {
+        var result = await _productService.SaveAsync(req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+
+        return StatusCode(result.StatusCode, result.Product);
     }
 
     [HttpPost("simulate")]
     public ActionResult<ScheduleSummaryResult> Simulate([FromBody] SimulateScheduleRequest req)
     {
+        if (req.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
+            return BadRequest(new { message = "Only Weekly and Monthly frequencies are supported." });
+
         try
         {
             var result = LoanScheduleCalculator.Generate(
                 req.Principal, req.AnnualInterestRate, req.Installments,
                 req.InterestMethod, req.RepaymentMethod, req.Frequency,
-                req.FirstInstallmentDate, req.HolidayRule);
+                req.FirstInstallmentDate, req.HolidayRule, req.MonthEndRule);
             return Ok(result);
         }
         catch (ArgumentException ex)
@@ -60,40 +73,41 @@ public class LoansController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetAll(
         [FromQuery] Guid? branchId,
-        [FromQuery] Guid? memberId,
+        [FromQuery] Guid? loanProductId,
         [FromQuery] LoanStatus? status,
+        [FromQuery] string? search = null,
+        [FromQuery] DateOnly? fromDate = null,
+        [FromQuery] DateOnly? toDate = null,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 20)
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
     {
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
+        try
+        {
+            var result = await _loanAppService.GetApplicationsAsync(
+                new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize), ct);
 
-        var q = _db.Loans.AsNoTracking()
-            .Include(l => l.Branch)
-            .Include(l => l.Member)
-            .Include(l => l.LoanProduct)
-            .AsQueryable();
+            return Ok(new
+            {
+                totalCount = result.TotalCount,
+                page = result.Page,
+                pageSize = result.PageSize,
+                totalPages = result.TotalPages,
+                items = result.Items
+            });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 
-        if (branchId.HasValue) q = q.Where(l => l.BranchId == branchId.Value);
-        if (memberId.HasValue) q = q.Where(l => l.MemberId == memberId.Value);
-        if (status.HasValue) q = q.Where(l => l.Status == status.Value);
-
-        var totalCount = await q.CountAsync();
-        var items = await q.OrderByDescending(l => l.CreatedAtUtc)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(l => new LoanListItemDto(
-                l.Id, l.LoanCode, l.BranchId, l.Branch != null ? l.Branch.NameEn : "",
-                l.MemberId, l.Member != null ? l.Member.MemberCode : "",
-                l.Member != null ? l.Member.FullName : "",
-                l.LoanProduct != null ? l.LoanProduct.NameEn : "",
-                l.RequestedAmount, l.RecommendedAmount, l.ApprovedAmount,
-                l.AnnualInterestRate, l.InterestMethod.ToString(), l.RepaymentMethod.ToString(),
-                l.Frequency.ToString(), l.InstallmentCount, l.Status.ToString(),
-                l.ApplicationDate, l.DisbursedDate))
-            .ToListAsync();
-
-        return Ok(new { totalCount, page, pageSize, items });
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetDetails(Guid id, CancellationToken ct = default)
+    {
+        var details = await _loanAppService.GetDetailsAsync(id, ct);
+        if (details is null) return NotFound();
+        return Ok(details);
     }
 
     [HttpGet("{id:guid}/schedule")]
@@ -134,155 +148,41 @@ public class LoansController : ControllerBase
 
     [HttpPost("apply")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> Apply([FromBody] ApplyLoanRequest req)
+    public async Task<IActionResult> Apply([FromBody] ApplyLoanRequest req, CancellationToken ct = default)
     {
-        var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == req.MemberId);
-        if (member is null) return BadRequest(new { message = "Member not found." });
-        if (member.Status != MemberStatus.Active || member.VerificationStatus != KycVerificationStatus.Verified)
-            return BadRequest(new { message = "Only Verified & Active members can apply for a loan." });
+        var result = await _loanAppService.SubmitApplicationAsync(req, "clamp", ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
 
-        var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == req.LoanProductId && p.IsActive);
-        if (product is null) return BadRequest(new { message = "Invalid or inactive loan product." });
-
-        if (req.RequestedAmount < product.MinAmount || req.RequestedAmount > product.MaxAmount)
-            return BadRequest(new { message = $"Requested amount must be between {product.MinAmount:N0} and {product.MaxAmount:N0}." });
-
-        var year = DateTime.UtcNow.Year;
-        var count = await _db.Loans.CountAsync() + 1;
-        var loanCode = $"LN-{year}-{count:D4}";
-        while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode))
+        return CreatedAtAction(nameof(GetSchedule), new { id = result.LoanId }, new
         {
-            count++;
-            loanCode = $"LN-{year}-{count:D4}";
-        }
-
-        var loan = new Loan
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = member.BranchId,
-            MemberId = member.Id,
-            LoanProductId = product.Id,
-            LoanCode = loanCode,
-            Purpose = req.Purpose.Trim(),
-            RequestedAmount = req.RequestedAmount,
-            AnnualInterestRate = req.AnnualInterestRate,
-            InterestMethod = req.InterestMethod,
-            RepaymentMethod = req.RepaymentMethod,
-            Frequency = req.Frequency,
-            InstallmentCount = req.InstallmentCount,
-            GracePeriodDays = req.GracePeriodDays,
-            HolidayRule = req.HolidayRule,
-            FirstInstallmentDate = req.FirstInstallmentDate,
-            GuarantorContact = req.GuarantorContact?.Trim(),
-            Status = LoanStatus.Pending
-        };
-
-        loan.ApprovalHistory.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            Stage = "Applied",
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
-            Amount = req.RequestedAmount,
-            Remarks = req.Purpose.Trim()
-        });
-
-        _db.Loans.Add(loan);
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = loan.BranchId,
-            Module = "Loan Management",
-            Action = "Submitted Loan Application",
-            RefId = loan.LoanCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
-            Details = $"Applied {loan.RequestedAmount:N2} for {member.MemberCode}"
-        });
-
-        await _db.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetSchedule), new { id = loan.Id }, new
-        {
-            loan.Id,
-            loan.LoanCode,
-            status = loan.Status.ToString(),
-            loan.RequestedAmount
+            id = result.LoanId,
+            loanCode = result.LoanCode,
+            status = result.Status,
+            req.RequestedAmount
         });
     }
 
     [HttpPost("{id:guid}/verify")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> Verify(Guid id, [FromBody] VerifyLoanRequest req)
+    public async Task<IActionResult> Verify(Guid id, [FromBody] VerifyLoanRequest req, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
-        if (loan.Status != LoanStatus.Pending && loan.Status != LoanStatus.Returned)
-            return BadRequest(new { message = $"Loan in status '{loan.Status}' cannot be verified." });
+        var result = await _loanAppService.VerifyAsync(id, req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
 
-        loan.RecommendedAmount = req.RecommendedAmount;
-        loan.FieldRemarks = req.Remarks.Trim();
-        loan.VerifiedDate = DateOnly.FromDateTime(DateTime.UtcNow);
-        loan.Status = LoanStatus.Verified;
-
-        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = "Verified",
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
-            Amount = req.RecommendedAmount,
-            Remarks = req.Remarks.Trim()
-        });
-
-        await _db.SaveChangesAsync();
-        return Ok(new { loan.Id, loan.LoanCode, status = loan.Status.ToString(), loan.RecommendedAmount });
+        return Ok(new { id = result.LoanId, loanCode = result.LoanCode, status = result.Status, req.RecommendedAmount });
     }
 
     [HttpPost("{id:guid}/approve")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> Approve(Guid id, [FromBody] ApproveLoanRequest req)
+    public async Task<IActionResult> Approve(Guid id, [FromBody] ApproveLoanRequest req, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
-        if (loan.Status != LoanStatus.Verified && loan.Status != LoanStatus.Pending)
-            return BadRequest(new { message = $"Loan in status '{loan.Status}' cannot be reviewed." });
+        var result = await _loanAppService.ReviewAsync(id, req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
 
-        var decision = req.Decision.Trim();
-        if (decision.Equals("Approved", StringComparison.OrdinalIgnoreCase))
-        {
-            if (req.ApprovedAmount <= 0) return BadRequest(new { message = "Approved amount must be greater than zero." });
-            loan.ApprovedAmount = req.ApprovedAmount;
-            loan.Status = LoanStatus.Approved;
-            loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
-        }
-        else if (decision.Equals("Returned", StringComparison.OrdinalIgnoreCase))
-        {
-            loan.Status = LoanStatus.Returned;
-        }
-        else if (decision.Equals("Rejected", StringComparison.OrdinalIgnoreCase))
-        {
-            loan.Status = LoanStatus.Rejected;
-        }
-        else
-        {
-            return BadRequest(new { message = "Decision must be Approved, Returned, or Rejected." });
-        }
-
-        loan.ApprovalRemarks = req.Remarks.Trim();
-        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = loan.Status.ToString(),
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Amount = loan.Status == LoanStatus.Approved ? loan.ApprovedAmount : loan.RequestedAmount,
-            Remarks = req.Remarks.Trim()
-        });
-
-        await _db.SaveChangesAsync();
-        return Ok(new { loan.Id, loan.LoanCode, status = loan.Status.ToString(), loan.ApprovedAmount });
+        return Ok(new { id = result.LoanId, loanCode = result.LoanCode, status = result.Status });
     }
 
     [HttpPost("{id:guid}/disburse")]

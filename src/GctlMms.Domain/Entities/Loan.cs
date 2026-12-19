@@ -57,6 +57,7 @@ public class Loan : TenantBaseEntity
     public DateOnly? DisbursedDate { get; set; }
     public DateOnly? ClosedDate { get; set; }
     public decimal EarlyClosureRebate { get; set; }
+    public string? CreatedByUserId { get; set; }
 
     public Branch? Branch { get; set; }
     public Member? Member { get; set; }

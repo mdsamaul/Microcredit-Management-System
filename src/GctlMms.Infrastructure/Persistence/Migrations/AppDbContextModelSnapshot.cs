@@ -17,7 +17,7 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -270,6 +270,10 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<string>("CreatedBy")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("CreatedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateOnly?>("DisbursedDate")
                         .HasColumnType("date");
 
@@ -388,6 +392,11 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "MemberId");
 
                     b.HasIndex("TenantId", "BranchId", "Status");
+
+                    b.HasIndex("TenantId", "MemberId", "LoanProductId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Loans_TenantId_MemberId_LoanProductId_Pending")
+                        .HasFilter("[Status] IN (0, 3)");
 
                     b.ToTable("Loans", (string)null);
                 });
