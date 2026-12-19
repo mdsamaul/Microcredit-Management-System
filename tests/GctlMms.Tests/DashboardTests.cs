@@ -162,4 +162,47 @@ public class DashboardTests
         Assert.Equal(branches[0].Id, officerData.EffectiveBranchId);
         Assert.Single(officerData.BranchPerformance);
     }
+
+    [Fact]
+    public async Task DashboardController_GetData_RejectsInvalidCustomDateRange()
+    {
+        var svc = new StubDashboardService();
+        var ctrl = new DashboardController(svc);
+        var res = await ctrl.GetData("custom", new DateOnly(2026, 12, 20), new DateOnly(2026, 12, 1));
+        Assert.IsType<BadRequestObjectResult>(res);
+    }
+
+    [Fact]
+    public async Task DashboardService_LiveDatabase_FinancialTotalsMatchIndependentEfQueries()
+    {
+        var probeCtx = new StubTenantContext { TenantId = Guid.Empty, UserRole = AppRoles.Admin };
+        await using var probeDb = CreateSqlDb(probeCtx);
+        var tenant = await probeDb.Tenants.AsNoTracking().FirstOrDefaultAsync();
+        if (tenant is null) return;
+
+        var adminCtx = new StubTenantContext { TenantId = tenant.Id, UserRole = AppRoles.Admin };
+        await using var db = CreateSqlDb(adminCtx);
+        var svc = new DashboardService(db, adminCtx);
+        var dto = await svc.GetDashboardAsync(new DashboardFilterRequest("all"));
+
+        var expectedMembers = await db.Members.AsNoTracking().CountAsync();
+        var expectedDisbursed = await db.Loans.AsNoTracking()
+            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
+            .SumAsync(l => (decimal?)l.ApprovedAmount) ?? 0m;
+        var expectedSavings = await db.SavingsAccounts.AsNoTracking()
+            .SumAsync(s => (decimal?)s.Balance) ?? 0m;
+
+        Assert.Equal(expectedMembers, dto.Summary.TotalMembers);
+        Assert.Equal(expectedDisbursed, dto.Summary.TotalDisbursed);
+        Assert.Equal(expectedSavings, dto.Summary.TotalSavings);
+
+        // Also test Product & Status filters execute cleanly
+        var product = await db.LoanProducts.AsNoTracking().FirstOrDefaultAsync();
+        if (product is not null)
+        {
+            var prodFiltered = await svc.GetDashboardAsync(new DashboardFilterRequest("month", LoanProductId: product.Id, LoanStatus: (int)LoanStatus.Active));
+            Assert.Equal("month", prodFiltered.EffectiveDateRange);
+            Assert.Equal(6, prodFiltered.MonthlyTrends.Count);
+        }
+    }
 }

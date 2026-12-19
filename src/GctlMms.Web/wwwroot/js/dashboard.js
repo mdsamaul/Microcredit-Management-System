@@ -124,6 +124,16 @@
         setText('kpi-ledger-status', s.isTrialBalanced ? 'Ledger Balanced ✓' : 'Check Ledger');
         setText('dash-branch-badge', dto.activeBranchLabel || 'Head Office (All Branches)');
 
+        const setCardState = (childId, isBad) => {
+            const card = document.getElementById(childId)?.closest('.kpi-card');
+            if (!card) return;
+            card.classList.toggle('kpi-red', !!isBad);
+            card.classList.toggle('kpi-green', !isBad);
+        };
+        setCardState('kpi-par30-pct', s.par30Amt > 0);
+        setCardState('kpi-total-overdue', s.totalOverdue > 0);
+        setCardState('kpi-net-surplus', s.netSurplus < 0);
+
         const txBody = document.getElementById('dash-recent-tx-body');
         if (txBody) {
             const list = dto.recentTransactions || [];
@@ -186,20 +196,34 @@
 
         async function reloadDashboard() {
             if (!form) return;
-            const params = new URLSearchParams(new FormData(form));
+            const fd = new FormData(form);
+            const rng = fd.get('dateRange');
+            const fVal = fd.get('fromDate');
+            const tVal = fd.get('toDate');
+            if (rng === 'custom' && fVal && tVal && fVal > tVal) {
+                if (statusEl) {
+                    statusEl.textContent = 'From Date cannot be later than To Date.';
+                    statusEl.className = 'small text-danger ms-2';
+                }
+                return;
+            }
+            const params = new URLSearchParams(fd);
             if (statusEl) {
                 statusEl.textContent = 'Loading...';
                 statusEl.className = 'small text-primary ms-2';
             }
             try {
                 const res = await fetch(`/Dashboard/GetData?${params.toString()}`, { headers: { 'Accept': 'application/json' } });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                if (!res.ok) {
+                    const errBody = await res.json().catch(() => null);
+                    throw new Error(errBody?.error || `HTTP ${res.status}`);
+                }
                 const dto = await res.json();
                 updateDomFromServer(dto);
                 if (statusEl) statusEl.textContent = '';
             } catch (err) {
                 if (statusEl) {
-                    statusEl.textContent = 'Failed to load dashboard data.';
+                    statusEl.textContent = err?.message || 'Failed to load dashboard data.';
                     statusEl.className = 'small text-danger ms-2';
                 }
             }

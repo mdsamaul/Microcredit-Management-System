@@ -29,6 +29,14 @@ public class DashboardController : Controller
         CancellationToken ct = default)
     {
         ViewData["Title"] = "Dashboard";
+        if (string.Equals(dateRange, "custom", StringComparison.OrdinalIgnoreCase)
+            && fromDate.HasValue && toDate.HasValue && fromDate.Value > toDate.Value)
+        {
+            TempData["Error"] = "From Date cannot be later than To Date.";
+            dateRange = "all";
+            fromDate = null;
+            toDate = null;
+        }
         var filter = new DashboardFilterRequest(dateRange, fromDate, toDate, branchId, loanProductId, loanStatus);
         var dto = await _dashboardService.GetDashboardAsync(filter, ct);
         var userRole = User?.FindFirstValue(ClaimTypes.Role) ?? "Staff";
@@ -45,6 +53,11 @@ public class DashboardController : Controller
         int? loanStatus = null,
         CancellationToken ct = default)
     {
+        if (string.Equals(dateRange, "custom", StringComparison.OrdinalIgnoreCase)
+            && fromDate.HasValue && toDate.HasValue && fromDate.Value > toDate.Value)
+        {
+            return BadRequest(new { error = "From Date cannot be later than To Date." });
+        }
         var filter = new DashboardFilterRequest(dateRange, fromDate, toDate, branchId, loanProductId, loanStatus);
         var dto = await _dashboardService.GetDashboardAsync(filter, ct);
         return Json(dto);
