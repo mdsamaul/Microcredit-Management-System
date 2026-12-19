@@ -1,23 +1,22 @@
-@model List<SavingsAccount>
+@using GctlMms.Web.Models
 @using System.Text.Json
+@model SavingsWorkspaceViewModel
 @{
-    var members = ViewBag.Members as List<Member> ?? new();
-    var withdrawals = ViewBag.Withdrawals as List<SavingsWithdrawalRequest> ?? new();
-    var passbookTx = ViewBag.PassbookTransactions as List<SavingsTransaction> ?? new();
-    var activeTab = ViewBag.ActiveTab as string ?? "accounts";
-    var selectedAccId = ViewBag.SelectedAccountId as Guid?;
-    var totalSav = Model.Sum(a => a.Balance);
-    var avgBal = Model.Count > 0 ? totalSav / Model.Count : 0m;
-    var glSav = (decimal)(ViewBag.GlSavingsLiability ?? 0m);
-    var depTotals = ViewBag.AccountDepositTotals as Dictionary<Guid, decimal> ?? new();
-    var wdrTotals = ViewBag.AccountWithdrawalTotals as Dictionary<Guid, decimal> ?? new();
-    var recentDeposits = ViewBag.RecentDeposits as List<SavingsTransaction> ?? new();
-    var interestRuns = ViewBag.InterestRuns as List<SavingsInterestRun> ?? new();
-    var voucherNoByRef = ViewBag.VoucherNoByRef as Dictionary<string, string> ?? new();
-    var selectedAccount = Model.FirstOrDefault(a => a.Id == selectedAccId) ?? Model.FirstOrDefault();
+    var accounts = Model.Accounts;
+    var members = Model.ActiveMembers;
+    var withdrawals = Model.Withdrawals;
+    var passbookTx = Model.PassbookTransactions;
+    var activeTab = Model.ActiveTab;
+    var selectedAccId = Model.SelectedAccountId;
+    var totalSav = accounts.Sum(a => a.Balance);
+    var avgBal = accounts.Count > 0 ? totalSav / accounts.Count : 0m;
+    var glSav = Model.GlSavingsLiability;
+    var recentDeposits = Model.RecentDeposits;
+    var interestRuns = Model.InterestRuns;
+    var selectedAccount = accounts.FirstOrDefault(a => a.Id == selectedAccId) ?? accounts.FirstOrDefault();
     var collectorName = User.FindFirst("full_name")?.Value ?? User.Identity?.Name ?? "System";
-    var pendingWdrCount = (int)(ViewBag.PendingWithdrawalsCount ?? 0);
-    var orgName = ViewBag.OrgName as string ?? "Surma Microcredit Management System";
+    var pendingWdrCount = Model.PendingWithdrawalsCount;
+    var orgName = Model.OrgName;
 
     var canCreateOrDeposit = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.LoanOfficer) || User.IsInRole(AppRoles.Cashier);
     var canOpen = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.LoanOfficer);
@@ -25,11 +24,11 @@
     var canDisburse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.Cashier);
     var canPostInterest = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.Accountant);
 
-    var accountsJson = JsonSerializer.Serialize(Model.Select(a => new
+    var accountsJson = JsonSerializer.Serialize(accounts.Select(a => new
     {
         accountNo = a.AccountNo,
-        memberName = a.Member?.FullName ?? "-",
-        branchName = a.Branch?.NameEn ?? "-",
+        memberName = string.IsNullOrEmpty(a.MemberName) ? "-" : a.MemberName,
+        branchName = string.IsNullOrEmpty(a.BranchName) ? "-" : a.BranchName,
         balance = a.Balance
     }));
 }
@@ -55,7 +54,7 @@
     </div>
 
     <div class="mms-card">
-        <div class="mms-card-header"><h6>Member Savings Accounts (@Model.Count)</h6></div>
+        <div class="mms-card-header"><h6>Member Savings Accounts (@accounts.Count)</h6></div>
         <div class="table-responsive">
             <table class="table table-mms mb-0 align-middle">
                 <thead>
@@ -72,20 +71,18 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @if (Model.Any())
+                    @if (accounts.Any())
                     {
-                        foreach (var a in Model)
+                        foreach (var a in accounts)
                         {
-                            var freq = string.IsNullOrWhiteSpace(a.CollectionFrequency)
-                                ? (a.AccountType == SavingsAccountType.Daily ? "Daily" : (a.AccountType == SavingsAccountType.Dps ? "Monthly" : "Weekly"))
-                                : a.CollectionFrequency;
+                            var freq = a.CollectionFrequency;
                             <tr>
                                 <td><code>@a.AccountNo</code></td>
                                 <td>
-                                    <div class="fw-semibold">@a.Member?.FullName</div>
-                                    <div class="xsmall text-muted">@a.Member?.MemberCode</div>
+                                    <div class="fw-semibold">@a.MemberName</div>
+                                    <div class="xsmall text-muted">@a.MemberCode</div>
                                 </td>
-                                <td class="small">@a.Branch?.NameEn</td>
+                                <td class="small">@a.BranchName</td>
                                 <td class="small">@a.AccountType</td>
                                 <td><span class="badge bg-light text-dark border">@freq</span></td>
                                 <td class="small">@a.OpenedDate.ToString("yyyy-MM-dd")</td>
@@ -134,7 +131,7 @@ else if (activeTab == "periodic")
                 </select>
                 <input type="date" name="depositDate" class="form-control form-control-sm" style="width:160px" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
             </div>
-            <button class="btn btn-emerald btn-sm" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+            <button class="btn btn-emerald btn-sm" type="submit" disabled="@(!canCreateOrDeposit || !accounts.Any())">
                 <i class="fa-solid fa-check-double me-1"></i>Post Selected Batch Deposits
             </button>
         </div>
@@ -151,13 +148,11 @@ else if (activeTab == "periodic")
                     </tr>
                 </thead>
                 <tbody>
-                    @if (Model.Any())
+                    @if (accounts.Any())
                     {
-                        foreach (var a in Model)
+                        foreach (var a in accounts)
                         {
-                            var freq = string.IsNullOrWhiteSpace(a.CollectionFrequency)
-                                ? (a.AccountType == SavingsAccountType.Daily ? "Daily" : (a.AccountType == SavingsAccountType.Dps ? "Monthly" : "Weekly"))
-                                : a.CollectionFrequency;
+                            var freq = a.CollectionFrequency;
                             var defAmt = freq == "Daily" ? 100m : 250m;
                             <tr class="sp-row" data-type="@freq">
                                 <td>
@@ -165,7 +160,7 @@ else if (activeTab == "periodic")
                                     <input type="hidden" name="accountIds" value="@a.Id" />
                                 </td>
                                 <td><code>@a.AccountNo</code></td>
-                                <td class="fw-semibold small">@a.Member?.FullName <div class="xsmall text-muted">@a.Member?.MemberCode</div></td>
+                                <td class="fw-semibold small">@a.MemberName <div class="xsmall text-muted">@a.MemberCode</div></td>
                                 <td><span class="badge bg-light text-dark border">@freq</span></td>
                                 <td class="num-col fw-semibold">&#2547; @a.Balance.ToString("N2")</td>
                                 <td class="num-col">
@@ -201,9 +196,9 @@ else if (activeTab == "deposit")
                     <div class="mb-2">
                         <label class="form-label small fw-semibold">Savings Account *</label>
                         <select name="savingsAccountId" class="form-select form-select-sm" required>
-                            @foreach (var a in Model)
+                            @foreach (var a in accounts)
                             {
-                                <option value="@a.Id" selected="@(selectedAccId == a.Id)">@a.AccountNo &mdash; @a.Member?.FullName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
+                                <option value="@a.Id" selected="@(selectedAccId == a.Id)">@a.AccountNo &mdash; @a.MemberName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
                             }
                         </select>
                     </div>
@@ -237,7 +232,7 @@ else if (activeTab == "deposit")
                     <div class="xsmall text-muted mb-3">
                         <i class="fa-solid fa-book me-1"></i>Double-entry: <strong>Dr Cash/Bank | Cr 2010 Member Savings Liability</strong>
                     </div>
-                    <button class="btn btn-emerald btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                    <button class="btn btn-emerald btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !accounts.Any())">
                         <i class="fa-solid fa-check me-1"></i>Confirm Deposit &amp; Post Liability
                     </button>
                 </div>
@@ -267,8 +262,8 @@ else if (activeTab == "deposit")
                                         <td><code class="xsmall">@tx.RefNo</code></td>
                                         <td class="small">@tx.TransactionDate.ToString("yyyy-MM-dd")</td>
                                         <td>
-                                            <div class="fw-semibold small">@tx.Member?.FullName</div>
-                                            <div class="xsmall text-muted">@tx.SavingsAccount?.AccountNo</div>
+                                            <div class="fw-semibold small">@tx.MemberName</div>
+                                            <div class="xsmall text-muted">@tx.AccountNo</div>
                                         </td>
                                         <td class="num-col fw-bold text-success">&#2547; @tx.Amount.ToString("N2")</td>
                                         <td class="num-col fw-semibold">&#2547; @tx.BalanceAfter.ToString("N2")</td>
@@ -309,9 +304,9 @@ else if (activeTab == "withdraw")
                     <div class="mb-2">
                         <label class="form-label small fw-semibold">Savings Account *</label>
                         <select name="savingsAccountId" class="form-select form-select-sm" required>
-                            @foreach (var a in Model)
+                            @foreach (var a in accounts)
                             {
-                                <option value="@a.Id">@a.AccountNo &mdash; @a.Member?.FullName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
+                                <option value="@a.Id">@a.AccountNo &mdash; @a.MemberName (Bal: &#2547; @a.Balance.ToString("N2"))</option>
                             }
                         </select>
                     </div>
@@ -323,7 +318,7 @@ else if (activeTab == "withdraw")
                         <label class="form-label small fw-semibold">Reason for Withdrawal *</label>
                         <textarea name="reason" rows="2" class="form-control form-control-sm" placeholder="e.g., Household or business need" required></textarea>
                     </div>
-                    <button class="btn btn-navy btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !Model.Any())">
+                    <button class="btn btn-navy btn-sm w-100 fw-semibold" type="submit" disabled="@(!canCreateOrDeposit || !accounts.Any())">
                         <i class="fa-solid fa-paper-plane me-1"></i>Submit Withdrawal Request
                     </button>
                 </div>
@@ -347,7 +342,7 @@ else if (activeTab == "withdraw")
                                         : (w.Status == WithdrawalRequestStatus.Rejected ? "badge-rejected" : "badge-pending"));
                                     <tr>
                                         <td><code class="xsmall">@w.RequestCode</code><div class="xsmall text-muted">@w.CreatedAtUtc.ToString("yyyy-MM-dd")</div></td>
-                                        <td class="small"><strong>@w.Member?.FullName</strong><div class="xsmall text-muted">@w.SavingsAccount?.AccountNo &bull; By @w.RequestedBy</div></td>
+                                        <td class="small"><strong>@w.MemberName</strong><div class="xsmall text-muted">@w.AccountNo &bull; By @w.RequestedBy</div></td>
                                         <td class="num-col fw-bold text-success">&#2547; @w.Amount.ToString("N2")</td>
                                         <td class="xsmall">@w.Reason</td>
                                         <td><span class="status-badge @badgeCls">@w.Status</span></td>
@@ -433,7 +428,7 @@ else if (activeTab == "interest")
                         <input type="date" name="postingDate" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
                     </div>
                     <div class="col-md-3">
-                        <button type="submit" class="btn btn-emerald btn-sm w-100 fw-semibold" disabled="@(!canPostInterest || !Model.Any())">
+                        <button type="submit" class="btn btn-emerald btn-sm w-100 fw-semibold" disabled="@(!canPostInterest || !accounts.Any())">
                             <i class="fa-solid fa-check-double me-1"></i>Post Batch Interest Credit
                         </button>
                     </div>
@@ -447,7 +442,7 @@ else if (activeTab == "interest")
             <div class="kpi-card h-100">
                 <div>
                     <div class="kpi-label">ELIGIBLE ACCOUNTS</div>
-                    <div class="kpi-value" id="si-elig">0 / @Model.Count</div>
+                    <div class="kpi-value" id="si-elig">0 / @accounts.Count</div>
                 </div>
             </div>
         </div>
@@ -478,7 +473,7 @@ else if (activeTab == "interest")
     </div>
 
     <div class="mms-card">
-        <div class="mms-card-header"><h6>Interest Calculation Preview (@Model.Count Active Accounts)</h6></div>
+        <div class="mms-card-header"><h6>Interest Calculation Preview (@accounts.Count Active Accounts)</h6></div>
         <div class="table-responsive">
             <table class="table table-mms mb-0 align-middle">
                 <thead>
@@ -550,7 +545,7 @@ else if (activeTab == "balance")
                 <div>
                     <div class="kpi-label">Total Member Savings Balance</div>
                     <div class="kpi-value">&#2547; @totalSav.ToString("N2")</div>
-                    <div class="kpi-sub">@Model.Count active accounts</div>
+                    <div class="kpi-sub">@accounts.Count active accounts</div>
                 </div>
                 <div class="kpi-icon"><i class="fa-solid fa-vault"></i></div>
             </div>
@@ -593,16 +588,16 @@ else if (activeTab == "balance")
                     </tr>
                 </thead>
                 <tbody>
-                    @if (Model.Any())
+                    @if (accounts.Any())
                     {
-                        foreach (var a in Model)
+                        foreach (var a in accounts)
                         {
-                            var deps = depTotals.GetValueOrDefault(a.Id, 0m);
-                            var wdrs = wdrTotals.GetValueOrDefault(a.Id, 0m);
+                            var deps = a.TotalDeposits;
+                            var wdrs = a.TotalWithdrawals;
                             <tr>
                                 <td><code>@a.AccountNo</code></td>
-                                <td class="fw-semibold small">@a.Member?.FullName</td>
-                                <td class="small">@a.Branch?.NameEn</td>
+                                <td class="fw-semibold small">@a.MemberName</td>
+                                <td class="small">@a.BranchName</td>
                                 <td class="small">@a.AccountType</td>
                                 <td class="num-col text-success">&#2547; @deps.ToString("N2")</td>
                                 <td class="num-col text-danger">&#2547; @wdrs.ToString("N2")</td>
@@ -631,10 +626,10 @@ else
         </div>
         <div class="d-flex gap-2 align-items-center">
             <select id="st-sel" class="form-select form-select-sm" style="min-width:250px;">
-                @foreach (var a in Model)
+                @foreach (var a in accounts)
                 {
                     <option value="@Url.Action("Index", "SavingsMvc", new { tab = "statement", accountId = a.Id })" selected="@(selectedAccId == a.Id)">
-                        @a.AccountNo &mdash; @a.Member?.FullName
+                        @a.AccountNo &mdash; @a.MemberName
                     </option>
                 }
             </select>
@@ -649,8 +644,8 @@ else
         {
             <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <div>
-                    <h6 class="mb-0">@selectedAccount.Member?.FullName (<code>@selectedAccount.AccountNo</code>)</h6>
-                    <div class="xsmall text-muted">@selectedAccount.AccountType &bull; @selectedAccount.Branch?.NameEn &bull; Opened @selectedAccount.OpenedDate.ToString("yyyy-MM-dd")</div>
+                    <h6 class="mb-0">@selectedAccount.MemberName (<code>@selectedAccount.AccountNo</code>)</h6>
+                    <div class="xsmall text-muted">@selectedAccount.AccountType &bull; @selectedAccount.BranchName &bull; Opened @selectedAccount.OpenedDate.ToString("yyyy-MM-dd")</div>
                 </div>
                 <div class="text-end">
                     <div class="xsmall text-muted">Current Balance</div>
@@ -685,7 +680,7 @@ else
                             foreach (var tx in passbookTx)
                             {
                                 var isOut = tx.Type == SavingsTransactionType.Withdrawal;
-                                var vNo = voucherNoByRef.GetValueOrDefault(tx.RefNo, "-");
+                                var vNo = tx.VoucherNo ?? "-";
                                 <tr>
                                     <td class="small">@tx.TransactionDate.ToString("yyyy-MM-dd")</td>
                                     <td><code class="xsmall">@tx.RefNo</code></td>
@@ -725,7 +720,7 @@ else
                             <select name="memberId" class="form-select form-select-sm" required>
                                 @foreach (var m in members)
                                 {
-                                    <option value="@m.Id">@m.MemberCode &mdash; @m.FullName (@(m.Branch?.BranchCode ?? ""))</option>
+                                    <option value="@m.Id">@m.MemberCode &mdash; @m.FullName (@m.BranchName)</option>
                                 }
                             </select>
                         </div>
