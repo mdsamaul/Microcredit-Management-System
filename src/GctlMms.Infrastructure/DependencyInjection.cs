@@ -36,6 +36,7 @@ public static class DependencyInjection
 
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddScoped<IDashboardService, DashboardService>();
+        services.AddScoped<IBranchService, BranchService>();
 
         return services;
     }
