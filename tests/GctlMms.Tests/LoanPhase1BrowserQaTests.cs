@@ -140,11 +140,35 @@ public class LoanPhase1BrowserQaTests
         var ldMember = await page.TextContentAsync("#ld-member");
         Assert.False(string.IsNullOrWhiteSpace(ldMember));
 
-        // New Loan Application form renders
+        // New Loan Application form renders & uses server-side preview without Daily option
         await page.GotoAsync($"{BaseUrl}/LoansMvc/Application", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("form[action*='Apply']", new PageWaitForSelectorOptions { Timeout = 10000 });
+        Assert.Equal(0, await page.Locator("#la-freq option[value='2']").CountAsync());
+        await page.WaitForFunctionAsync("() => (document.getElementById('est-tot')?.textContent || '') !== '৳ 0.00'", null, new PageWaitForFunctionOptions { Timeout = 10000 });
 
         Assert.Empty(consoleErrors);
         Assert.Empty(failedRequests);
+
+        // CSRF check: SimulateSchedule without token must fail (400), with token must succeed (200)
+        var csrfNoTokenStatus = await page.EvaluateAsync<int>(@"async () => {
+            const r = await fetch('/LoansMvc/SimulateSchedule', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ principal: 10000, annualInterestRate: 12, installments: 12, interestMethod: 0, repaymentMethod: 0, frequency: 1, firstInstallmentDate: '2027-02-01' })
+            });
+            return r.status;
+        }");
+        Assert.Equal(400, csrfNoTokenStatus);
+
+        var csrfWithTokenStatus = await page.EvaluateAsync<int>(@"async () => {
+            const token = document.querySelector('input[name=""__RequestVerificationToken""]')?.value || '';
+            const r = await fetch('/LoansMvc/SimulateSchedule', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+                body: JSON.stringify({ principal: 10000, annualInterestRate: 12, installments: 12, interestMethod: 0, repaymentMethod: 0, frequency: 1, firstInstallmentDate: '2027-02-01' })
+            });
+            return r.status;
+        }");
+        Assert.Equal(200, csrfWithTokenStatus);
     }
 }

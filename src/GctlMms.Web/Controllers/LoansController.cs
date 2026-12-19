@@ -53,12 +53,15 @@ public class LoansController : ControllerBase
     [HttpPost("simulate")]
     public ActionResult<ScheduleSummaryResult> Simulate([FromBody] SimulateScheduleRequest req)
     {
+        if (req.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
+            return BadRequest(new { message = "Only Weekly and Monthly frequencies are supported." });
+
         try
         {
             var result = LoanScheduleCalculator.Generate(
                 req.Principal, req.AnnualInterestRate, req.Installments,
                 req.InterestMethod, req.RepaymentMethod, req.Frequency,
-                req.FirstInstallmentDate, req.HolidayRule);
+                req.FirstInstallmentDate, req.HolidayRule, req.MonthEndRule);
             return Ok(result);
         }
         catch (ArgumentException ex)
@@ -79,17 +82,24 @@ public class LoansController : ControllerBase
         [FromQuery] int pageSize = 20,
         CancellationToken ct = default)
     {
-        var result = await _loanAppService.GetApplicationsAsync(
-            new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize), ct);
-
-        return Ok(new
+        try
         {
-            totalCount = result.TotalCount,
-            page = result.Page,
-            pageSize = result.PageSize,
-            totalPages = result.TotalPages,
-            items = result.Items
-        });
+            var result = await _loanAppService.GetApplicationsAsync(
+                new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize), ct);
+
+            return Ok(new
+            {
+                totalCount = result.TotalCount,
+                page = result.Page,
+                pageSize = result.PageSize,
+                totalPages = result.TotalPages,
+                items = result.Items
+            });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpGet("{id:guid}")]

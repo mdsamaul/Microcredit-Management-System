@@ -39,6 +39,9 @@ public static class LoanScheduleCalculator
         if (principal <= 0) throw new ArgumentException("Principal must be positive.");
         if (installments <= 0) throw new ArgumentException("Installments must be positive.");
         if (annualRatePercent < 0) throw new ArgumentException("Interest rate cannot be negative.");
+        if (!Enum.IsDefined(interestMethod)) throw new ArgumentException("Invalid interest method.");
+        if (!Enum.IsDefined(repaymentMethod)) throw new ArgumentException("Invalid repayment method.");
+        if (!Enum.IsDefined(frequency)) throw new ArgumentException("Invalid installment frequency.");
 
         int periodsPerYear = frequency switch
         {

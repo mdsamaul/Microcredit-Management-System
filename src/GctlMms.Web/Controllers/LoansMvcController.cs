@@ -25,6 +25,15 @@ public class LoansMvcController : Controller
         _loanAppService = loanAppService;
     }
 
+    private bool IsHeadOfficeRole =>
+        _tenant.UserRole is AppRoles.Admin or AppRoles.Accountant;
+
+    private bool IsBranchLocked =>
+        !IsHeadOfficeRole && _tenant.BranchId.HasValue && _tenant.BranchId.Value != Guid.Empty;
+
+    private bool CanAccessBranch(Guid branchId) =>
+        !IsBranchLocked || _tenant.BranchId == branchId;
+
     [HttpGet]
     public async Task<IActionResult> Index(
         string? search = null,
@@ -48,8 +57,18 @@ public class LoansMvcController : Controller
         ViewData["Title"] = title;
 
         var filter = new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize);
-        var dto = await _loanAppService.GetApplicationsAsync(filter, ct);
-        return View("~/Views/Loans/Index.cshtml", LoanApplicationViewModel.FromDto(dto, filter, title));
+        try
+        {
+            var dto = await _loanAppService.GetApplicationsAsync(filter, ct);
+            return View("~/Views/Loans/Index.cshtml", LoanApplicationViewModel.FromDto(dto, filter, title));
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+            var fallbackFilter = new LoanApplicationFilterRequest(search, null, null, branchId, loanProductId, status, page, pageSize);
+            var dto = await _loanAppService.GetApplicationsAsync(fallbackFilter, ct);
+            return View("~/Views/Loans/Index.cshtml", LoanApplicationViewModel.FromDto(dto, filter, title));
+        }
     }
 
     [HttpGet]
@@ -64,9 +83,16 @@ public class LoansMvcController : Controller
         int pageSize = 15,
         CancellationToken ct = default)
     {
-        var dto = await _loanAppService.GetApplicationsAsync(
-            new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize), ct);
-        return Json(dto);
+        try
+        {
+            var dto = await _loanAppService.GetApplicationsAsync(
+                new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize), ct);
+            return Json(dto);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpGet]
@@ -80,14 +106,18 @@ public class LoansMvcController : Controller
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public IActionResult SimulateSchedule([FromBody] SimulateScheduleRequest req)
     {
+        if (req.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
+            return BadRequest(new { message = "Only Weekly and Monthly frequencies are supported." });
+
         try
         {
             var result = LoanScheduleCalculator.Generate(
                 req.Principal, req.AnnualInterestRate, req.Installments,
                 req.InterestMethod, req.RepaymentMethod, req.Frequency,
-                req.FirstInstallmentDate, req.HolidayRule);
+                req.FirstInstallmentDate, req.HolidayRule, req.MonthEndRule);
             return Json(result);
         }
         catch (ArgumentException ex)
@@ -110,10 +140,15 @@ public class LoansMvcController : Controller
 
     public async Task<IActionResult> Schedule(Guid? id = null)
     {
-        var allLoans = await _db.Loans.AsNoTracking()
+        var query = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.LoanProduct)
-            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed)
+            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed);
+
+        if (IsBranchLocked)
+            query = query.Where(l => l.BranchId == _tenant.BranchId!.Value);
+
+        var allLoans = await query
             .OrderByDescending(l => l.DisbursedDate)
             .ToListAsync();
 
@@ -127,6 +162,7 @@ public class LoansMvcController : Controller
             .Include(l => l.ScheduleItems)
             .FirstOrDefaultAsync(l => l.Id == targetId.Value);
         if (loan is null) return RedirectToAction(nameof(Simulator));
+        if (!CanAccessBranch(loan.BranchId)) return Forbid();
 
         ViewData["Title"] = $"Loan Schedule & Interest Engine — {loan.LoanCode}";
         ViewBag.AllLoans = allLoans;
@@ -176,11 +212,17 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> Approval()
     {
         ViewData["Title"] = "Loan Approval";
-        var loans = await _db.Loans.AsNoTracking()
+        var query = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.Branch)
             .Include(l => l.LoanProduct)
             .Include(l => l.ApprovalHistory)
+            .AsQueryable();
+
+        if (IsBranchLocked)
+            query = query.Where(l => l.BranchId == _tenant.BranchId!.Value);
+
+        var loans = await query
             .OrderBy(l => l.Status)
             .ThenByDescending(l => l.CreatedAtUtc)
             .ToListAsync();
@@ -208,10 +250,16 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> Disbursement()
     {
         ViewData["Title"] = "Loan Disbursement";
-        var loans = await _db.Loans.AsNoTracking()
+        var query = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.Branch)
             .Include(l => l.LoanProduct)
+            .AsQueryable();
+
+        if (IsBranchLocked)
+            query = query.Where(l => l.BranchId == _tenant.BranchId!.Value);
+
+        var loans = await query
             .OrderByDescending(l => l.CreatedAtUtc)
             .ToListAsync();
         return View("~/Views/Loans/Disbursement.cshtml", loans);
@@ -223,7 +271,16 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> Disburse(Guid id, string disbursementMethod = "Cash", decimal processingFee = 0m, decimal otherDeductions = 0m, DateOnly? disbursedDate = null)
     {
         var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null || loan.Status != LoanStatus.Approved)
+        if (loan is null)
+        {
+            TempData["Error"] = "Loan not found.";
+            return RedirectToAction(nameof(Disbursement));
+        }
+
+        if (!CanAccessBranch(loan.BranchId))
+            return Forbid();
+
+        if (loan.Status != LoanStatus.Approved)
         {
             TempData["Error"] = "Only Approved loans can be disbursed.";
             return RedirectToAction(nameof(Disbursement));
@@ -354,10 +411,16 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> Verification()
     {
         ViewData["Title"] = "Loan Verification";
-        var loans = await _db.Loans.AsNoTracking()
+        var query = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.Branch)
             .Include(l => l.LoanProduct)
+            .AsQueryable();
+
+        if (IsBranchLocked)
+            query = query.Where(l => l.BranchId == _tenant.BranchId!.Value);
+
+        var loans = await query
             .OrderBy(l => l.Status)
             .ThenByDescending(l => l.CreatedAtUtc)
             .ToListAsync();

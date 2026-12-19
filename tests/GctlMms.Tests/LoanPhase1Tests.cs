@@ -2,12 +2,14 @@ using GctlMms.Application.Common.Interfaces;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
+using GctlMms.Domain.Services;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services;
 using GctlMms.Web.Controllers;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Reflection;
 using Xunit;
 
 namespace GctlMms.Tests;
@@ -156,7 +158,7 @@ public class LoanPhase1Tests
         await using var tx = await db.Database.BeginTransactionAsync();
 
         var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
-        var officerCtx = new StubTenantContext { BranchId = branch.Id, UserName = "officer-maker", UserRole = AppRoles.LoanOfficer };
+        var officerCtx = new StubTenantContext { BranchId = branch.Id, UserId = "officer-maker-id", UserName = "officer-maker", UserRole = AppRoles.LoanOfficer };
         var officerSvc = new LoanApplicationService(db, officerCtx);
 
         // Create a fresh Verified & Active member and fresh active product inside tx
@@ -249,10 +251,11 @@ public class LoanPhase1Tests
         Assert.True(verified.Succeeded);
         Assert.Equal("Verified", verified.Status);
 
-        // Maker-checker: same non-Admin user (officer-maker) cannot approve their own application
+        // Maker-checker: same user (officer-maker) cannot approve their own application
         var selfApproveSvc = new LoanApplicationService(db, new StubTenantContext
         {
             BranchId = branch.Id,
+            UserId = "officer-maker-id",
             UserName = "officer-maker",
             UserRole = AppRoles.Manager
         });
@@ -264,6 +267,7 @@ public class LoanPhase1Tests
         var checkerSvc = new LoanApplicationService(db, new StubTenantContext
         {
             BranchId = branch.Id,
+            UserId = "branch-manager-id",
             UserName = "branch-manager",
             UserRole = AppRoles.Manager
         });
@@ -310,5 +314,379 @@ public class LoanPhase1Tests
 
         var status = Assert.IsType<ObjectResult>(res);
         Assert.Equal(409, status.StatusCode);
+    }
+
+    [Fact]
+    public void LoansMvcController_SimulateSchedule_RequiresAntiForgeryToken()
+    {
+        var method = typeof(LoansMvcController).GetMethod(nameof(LoansMvcController.SimulateSchedule));
+        Assert.NotNull(method);
+        Assert.NotNull(method!.GetCustomAttribute<HttpPostAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    [Fact]
+    public async Task LoanApplicationService_WorkflowEnforcement_RejectsInvalidTransitions()
+    {
+        await using var db = CreateDbContext(new StubTenantContext { UserId = "maker-1", UserName = "maker-1", UserRole = AppRoles.LoanOfficer });
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var product = new LoanProduct
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            Code = $"PRD-W{Random.Shared.Next(100, 999)}",
+            NameEn = "Workflow Product",
+            NameBn = "ওয়ার্কফ্লো",
+            MinAmount = 5000m,
+            MaxAmount = 50000m,
+            DefaultInterestRate = 18m,
+            DefaultInterestMethod = InterestMethod.Declining,
+            DefaultRepaymentMethod = RepaymentMethod.Emi,
+            DefaultFrequency = InstallmentFrequency.Monthly,
+            DefaultInstallments = 12,
+            IsActive = true
+        };
+        var member = new Member
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branch.Id,
+            MemberCode = $"MEM-WF-{Random.Shared.Next(1000, 9999)}",
+            FullName = "Workflow Member",
+            FatherOrSpouseName = "Father",
+            DateOfBirth = new DateOnly(1990, 1, 1),
+            Occupation = "Trader",
+            Phone = "01799000333",
+            PresentAddress = "Dhaka",
+            PermanentAddress = "Dhaka",
+            NidNumber = $"9933{Random.Shared.Next(100000, 999999)}",
+            Status = MemberStatus.Active,
+            VerificationStatus = KycVerificationStatus.Verified
+        };
+        db.LoanProducts.Add(product);
+        db.Members.Add(member);
+        await db.SaveChangesAsync();
+
+        var makerSvc = new LoanApplicationService(db, new StubTenantContext { BranchId = branch.Id, UserId = "maker-1", UserName = "maker-1", UserRole = AppRoles.LoanOfficer });
+        var checkerSvc = new LoanApplicationService(db, new StubTenantContext { BranchId = branch.Id, UserId = "checker-1", UserName = "checker-1", UserRole = AppRoles.Manager });
+
+        var applied = await makerSvc.SubmitApplicationAsync(new ApplyLoanRequest(
+            member.Id, product.Id, "Business", 20000m, 18m,
+            InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly,
+            12, new DateOnly(2027, 2, 1)));
+        Assert.True(applied.Succeeded);
+        var loanId = applied.LoanId!.Value;
+
+        // Pending -> Approved must be rejected; state stays Pending
+        var directApprove = await checkerSvc.ReviewAsync(loanId, new ApproveLoanRequest("Approved", 20000m, "Skip verify"));
+        Assert.False(directApprove.Succeeded);
+        Assert.Equal(400, directApprove.StatusCode);
+        Assert.Equal(LoanStatus.Pending, (await db.Loans.AsNoTracking().FirstAsync(l => l.Id == loanId)).Status);
+
+        // Pending -> Verified -> Approved succeeds
+        var verified = await makerSvc.VerifyAsync(loanId, new VerifyLoanRequest(20000m, "Field OK"));
+        Assert.True(verified.Succeeded);
+        var approved = await checkerSvc.ReviewAsync(loanId, new ApproveLoanRequest("Approved", 20000m, "OK"));
+        Assert.True(approved.Succeeded);
+
+        // Active (Disbursed) -> Approved rejected
+        var loanEntity = await db.Loans.FirstAsync(l => l.Id == loanId);
+        loanEntity.Status = LoanStatus.Active;
+        await db.SaveChangesAsync();
+        var activeReview = await checkerSvc.ReviewAsync(loanId, new ApproveLoanRequest("Approved", 20000m, "Bad"));
+        Assert.False(activeReview.Succeeded);
+        Assert.Equal(400, activeReview.StatusCode);
+        Assert.Equal(LoanStatus.Active, (await db.Loans.AsNoTracking().FirstAsync(l => l.Id == loanId)).Status);
+
+        // Rejected -> Approved rejected
+        loanEntity.Status = LoanStatus.Rejected;
+        await db.SaveChangesAsync();
+        var rejectedReview = await checkerSvc.ReviewAsync(loanId, new ApproveLoanRequest("Approved", 20000m, "Bad"));
+        Assert.False(rejectedReview.Succeeded);
+        Assert.Equal(400, rejectedReview.StatusCode);
+        Assert.Equal(LoanStatus.Rejected, (await db.Loans.AsNoTracking().FirstAsync(l => l.Id == loanId)).Status);
+
+        await tx.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task LoanApplicationService_MakerChecker_EnforcesImmutableUserId_IncludingAdmin()
+    {
+        await using var db = CreateDbContext(new StubTenantContext { UserId = "admin-1", UserName = "admin1", UserRole = AppRoles.Admin });
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var product = new LoanProduct
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            Code = $"PRD-M{Random.Shared.Next(100, 999)}",
+            NameEn = "MC Product",
+            NameBn = "এমসি",
+            MinAmount = 5000m,
+            MaxAmount = 50000m,
+            DefaultInterestRate = 18m,
+            DefaultInterestMethod = InterestMethod.Declining,
+            DefaultRepaymentMethod = RepaymentMethod.Emi,
+            DefaultFrequency = InstallmentFrequency.Monthly,
+            DefaultInstallments = 12,
+            IsActive = true
+        };
+        var member = new Member
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branch.Id,
+            MemberCode = $"MEM-MC-{Random.Shared.Next(1000, 9999)}",
+            FullName = "MC Member",
+            FatherOrSpouseName = "Father",
+            DateOfBirth = new DateOnly(1990, 1, 1),
+            Occupation = "Trader",
+            Phone = "01799000444",
+            PresentAddress = "Dhaka",
+            PermanentAddress = "Dhaka",
+            NidNumber = $"9944{Random.Shared.Next(100000, 999999)}",
+            Status = MemberStatus.Active,
+            VerificationStatus = KycVerificationStatus.Verified
+        };
+        db.LoanProducts.Add(product);
+        db.Members.Add(member);
+        await db.SaveChangesAsync();
+
+        var adminMakerSvc = new LoanApplicationService(db, new StubTenantContext { BranchId = branch.Id, UserId = "admin-1", UserName = "admin1", UserRole = AppRoles.Admin });
+        var applied = await adminMakerSvc.SubmitApplicationAsync(new ApplyLoanRequest(
+            member.Id, product.Id, "MC Test", 15000m, 18m,
+            InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly,
+            12, new DateOnly(2027, 2, 1)));
+        Assert.True(applied.Succeeded);
+        await adminMakerSvc.VerifyAsync(applied.LoanId!.Value, new VerifyLoanRequest(15000m, "OK"));
+
+        // Admin cannot self-approve (even if username changed, UserId matches)
+        var adminSameId = new LoanApplicationService(db, new StubTenantContext { BranchId = branch.Id, UserId = "admin-1", UserName = "admin-renamed", UserRole = AppRoles.Admin });
+        var adminSelfApprove = await adminSameId.ReviewAsync(applied.LoanId.Value, new ApproveLoanRequest("Approved", 15000m, "Self"));
+        Assert.False(adminSelfApprove.Succeeded);
+        Assert.Equal(403, adminSelfApprove.StatusCode);
+
+        // Missing identity fails closed
+        var anonSvc = new LoanApplicationService(db, new StubTenantContext { BranchId = branch.Id, UserId = null, UserName = null, UserRole = AppRoles.Manager });
+        var anonApprove = await anonSvc.ReviewAsync(applied.LoanId.Value, new ApproveLoanRequest("Approved", 15000m, "Anon"));
+        Assert.False(anonApprove.Succeeded);
+        Assert.Equal(403, anonApprove.StatusCode);
+
+        // Different authorized user approves successfully
+        var otherAdminSvc = new LoanApplicationService(db, new StubTenantContext { BranchId = branch.Id, UserId = "admin-2", UserName = "admin2", UserRole = AppRoles.Admin });
+        var okApprove = await otherAdminSvc.ReviewAsync(applied.LoanId.Value, new ApproveLoanRequest("Approved", 15000m, "Approved by second admin"));
+        Assert.True(okApprove.Succeeded);
+
+        await tx.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task LoansMvcController_BranchIsolation_BlocksCrossBranchAccess()
+    {
+        await using var db = CreateDbContext(new StubTenantContext { UserId = "admin-1", UserName = "admin1", UserRole = AppRoles.Admin });
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branches = await db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).Take(2).ToListAsync();
+        if (branches.Count < 2)
+        {
+            await tx.RollbackAsync();
+            return;
+        }
+
+        var branchA = branches[0];
+        var branchB = branches[1];
+        var product = await db.LoanProducts.AsNoTracking().FirstAsync(p => p.IsActive);
+        var memberB = new Member
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branchB.Id,
+            MemberCode = $"MEM-BRB-{Random.Shared.Next(1000, 9999)}",
+            FullName = "Branch B Member",
+            FatherOrSpouseName = "Father",
+            DateOfBirth = new DateOnly(1990, 1, 1),
+            Occupation = "Trader",
+            Phone = "01799000555",
+            PresentAddress = "Chattogram",
+            PermanentAddress = "Chattogram",
+            NidNumber = $"9955{Random.Shared.Next(100000, 999999)}",
+            Status = MemberStatus.Active,
+            VerificationStatus = KycVerificationStatus.Verified
+        };
+        db.Members.Add(memberB);
+        var loanB = new Loan
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branchB.Id,
+            MemberId = memberB.Id,
+            LoanProductId = product.Id,
+            LoanCode = $"LN-BRB-{Random.Shared.Next(1000, 9999)}",
+            Purpose = "Branch B Loan",
+            RequestedAmount = 15000m,
+            ApprovedAmount = 15000m,
+            AnnualInterestRate = 18m,
+            InterestMethod = InterestMethod.Declining,
+            RepaymentMethod = RepaymentMethod.Emi,
+            Frequency = InstallmentFrequency.Monthly,
+            InstallmentCount = 12,
+            FirstInstallmentDate = new DateOnly(2027, 2, 1),
+            Status = LoanStatus.Approved
+        };
+        db.Loans.Add(loanB);
+        await db.SaveChangesAsync();
+
+        var branchACtx = new StubTenantContext { BranchId = branchA.Id, UserId = "mgr-a", UserName = "mgr-a", UserRole = AppRoles.Manager };
+        var branchAController = new LoansMvcController(db, branchACtx, new LoanApplicationService(db, branchACtx));
+
+        Assert.IsType<ForbidResult>(await branchAController.Schedule(loanB.Id));
+        Assert.IsType<ForbidResult>(await branchAController.Disburse(loanB.Id));
+
+        var approvalView = Assert.IsType<ViewResult>(await branchAController.Approval());
+        var approvalLoans = Assert.IsAssignableFrom<List<Loan>>(approvalView.Model);
+        Assert.DoesNotContain(approvalLoans, l => l.Id == loanB.Id);
+
+        var verView = Assert.IsType<ViewResult>(await branchAController.Verification());
+        var verLoans = Assert.IsAssignableFrom<List<Loan>>(verView.Model);
+        Assert.DoesNotContain(verLoans, l => l.Id == loanB.Id);
+
+        var disbView = Assert.IsType<ViewResult>(await branchAController.Disbursement());
+        var disbLoans = Assert.IsAssignableFrom<List<Loan>>(disbView.Model);
+        Assert.DoesNotContain(disbLoans, l => l.Id == loanB.Id);
+
+        await tx.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task LoanApplicationService_ConcurrentDuplicatePending_AllowsAtMostOne()
+    {
+        var adminCtx = new StubTenantContext { UserId = "conc-admin", UserName = "conc-admin", UserRole = AppRoles.Admin };
+        await using var setupDb = CreateDbContext(adminCtx);
+        var branch = await setupDb.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var product = await setupDb.LoanProducts.AsNoTracking().FirstAsync(p => p.IsActive);
+        var member = new Member
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branch.Id,
+            MemberCode = $"MEM-CC-{Random.Shared.Next(10000, 99999)}",
+            FullName = "Concurrency Member",
+            FatherOrSpouseName = "Father",
+            DateOfBirth = new DateOnly(1990, 1, 1),
+            Occupation = "Trader",
+            Phone = "01799000666",
+            PresentAddress = "Dhaka",
+            PermanentAddress = "Dhaka",
+            NidNumber = $"9966{Random.Shared.Next(100000, 999999)}",
+            Status = MemberStatus.Active,
+            VerificationStatus = KycVerificationStatus.Verified
+        };
+        setupDb.Members.Add(member);
+        await setupDb.SaveChangesAsync();
+
+        try
+        {
+            var amt = Math.Clamp(10000m, product.MinAmount, product.MaxAmount);
+            var req = new ApplyLoanRequest(
+                member.Id, product.Id, "Concurrent test", amt, product.DefaultInterestRate,
+                product.DefaultInterestMethod, product.DefaultRepaymentMethod, InstallmentFrequency.Monthly,
+                12, new DateOnly(2027, 3, 1));
+
+            var t1 = Task.Run(async () =>
+            {
+                await using var db1 = CreateDbContext(new StubTenantContext { BranchId = branch.Id, UserId = "u1", UserName = "u1", UserRole = AppRoles.LoanOfficer });
+                return await new LoanApplicationService(db1, new StubTenantContext { BranchId = branch.Id, UserId = "u1", UserName = "u1", UserRole = AppRoles.LoanOfficer }).SubmitApplicationAsync(req);
+            });
+            var t2 = Task.Run(async () =>
+            {
+                await using var db2 = CreateDbContext(new StubTenantContext { BranchId = branch.Id, UserId = "u2", UserName = "u2", UserRole = AppRoles.LoanOfficer });
+                return await new LoanApplicationService(db2, new StubTenantContext { BranchId = branch.Id, UserId = "u2", UserName = "u2", UserRole = AppRoles.LoanOfficer }).SubmitApplicationAsync(req);
+            });
+
+            var results = await Task.WhenAll(t1, t2);
+            Assert.Equal(1, results.Count(r => r.Succeeded));
+            Assert.Equal(1, results.Count(r => !r.Succeeded && r.StatusCode == 409));
+        }
+        finally
+        {
+            var createdLoans = await setupDb.Loans.Where(l => l.MemberId == member.Id).ToListAsync();
+            var loanIds = createdLoans.Select(l => l.Id).ToList();
+            if (loanIds.Count > 0)
+            {
+                var hist = await setupDb.LoanApprovalHistories.Where(h => loanIds.Contains(h.LoanId)).ToListAsync();
+                setupDb.LoanApprovalHistories.RemoveRange(hist);
+                var codes = createdLoans.Select(l => l.LoanCode).ToList();
+                var logs = await setupDb.AuditLogs.Where(a => a.RefId != null && codes.Contains(a.RefId)).ToListAsync();
+                setupDb.AuditLogs.RemoveRange(logs);
+                setupDb.Loans.RemoveRange(createdLoans);
+            }
+            setupDb.Members.Remove(member);
+            await setupDb.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LoanValidation_DailyFrequencyRejected_And_InvalidDateRangeRejected()
+    {
+        var ctx = new StubTenantContext { UserId = "val-1", UserName = "val-1", UserRole = AppRoles.Admin };
+        await using var db = CreateDbContext(ctx);
+        var prodSvc = new LoanProductService(db, ctx);
+
+        var dailyProd = await prodSvc.SaveAsync(new SaveLoanProductRequest(
+            null, null, "Daily Test", "ডেইলি", 1000m, 10000m, 10m,
+            InterestMethod.Flat, RepaymentMethod.Emi, InstallmentFrequency.Daily, 30, 1m, 0.5m, true));
+        Assert.False(dailyProd.Succeeded);
+        Assert.Equal(400, dailyProd.StatusCode);
+
+        var appSvc = new LoanApplicationService(db, ctx);
+        var dailyApp = await appSvc.SubmitApplicationAsync(new ApplyLoanRequest(
+            Guid.NewGuid(), Guid.NewGuid(), "Daily Loan", 5000m, 10m,
+            InterestMethod.Flat, RepaymentMethod.Emi, InstallmentFrequency.Daily, 30, new DateOnly(2027, 2, 1)));
+        Assert.False(dailyApp.Succeeded);
+        Assert.Equal(400, dailyApp.StatusCode);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => appSvc.GetApplicationsAsync(
+            new LoanApplicationFilterRequest(null, new DateOnly(2027, 5, 10), new DateOnly(2027, 5, 1), null, null, null, 1, 15)));
+    }
+
+    [Fact]
+    public void LoanScheduleCalculator_AllScenarios_MatchExactDecimalRules()
+    {
+        var start = new DateOnly(2027, 1, 31);
+
+        // 0% Interest (Declining EMI)
+        var zeroInt = LoanScheduleCalculator.Generate(12000m, 0m, 12, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, start, HolidayAdjustmentRule.None, "clamp");
+        Assert.Equal(0m, zeroInt.TotalInterest);
+        Assert.Equal(12000m, zeroInt.TotalPayable);
+        Assert.Equal(0m, zeroInt.Rows.Last().ClosingBalance);
+
+        // Flat Interest (Monthly)
+        var flat = LoanScheduleCalculator.Generate(10000m, 12m, 12, InterestMethod.Flat, RepaymentMethod.Emi, InstallmentFrequency.Monthly, start, HolidayAdjustmentRule.None, "clamp");
+        Assert.Equal(1200m, flat.TotalInterest);
+        Assert.Equal(11200m, flat.TotalPayable);
+        Assert.Equal(10000m, flat.Rows.Sum(r => r.PrincipalDue));
+        Assert.Equal(new DateOnly(2027, 2, 28), flat.Rows[1].DueDate);
+
+        // Declining + EMI (Monthly)
+        var decEmi = LoanScheduleCalculator.Generate(60000m, 24m, 12, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, new DateOnly(2027, 1, 7), HolidayAdjustmentRule.NextBusinessDay, "clamp");
+        Assert.Equal(60000m, decEmi.Rows.Sum(r => r.PrincipalDue));
+        Assert.Equal(0m, decEmi.Rows.Last().ClosingBalance);
+        Assert.Equal(decEmi.TotalPayable, decEmi.Rows.Sum(r => r.TotalDue));
+
+        // Declining + Equal Principal (Weekly)
+        var decEqWeekly = LoanScheduleCalculator.Generate(52000m, 26m, 26, InterestMethod.Declining, RepaymentMethod.EqualPrincipal, InstallmentFrequency.Weekly, new DateOnly(2027, 1, 3), HolidayAdjustmentRule.None, "clamp");
+        Assert.Equal(52000m, decEqWeekly.Rows.Sum(r => r.PrincipalDue));
+        Assert.Equal(0m, decEqWeekly.Rows.Last().ClosingBalance);
+        Assert.True(decEqWeekly.FirstInstallment > decEqWeekly.FinalInstallment);
+
+        // Small and large valid amounts
+        var small = LoanScheduleCalculator.Generate(100m, 10m, 3, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, new DateOnly(2027, 1, 10), HolidayAdjustmentRule.None);
+        Assert.Equal(100m, small.Rows.Sum(r => r.PrincipalDue));
+        Assert.Equal(0m, small.Rows.Last().ClosingBalance);
+
+        var large = LoanScheduleCalculator.Generate(10_000_000m, 18m, 24, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, new DateOnly(2027, 1, 10), HolidayAdjustmentRule.None);
+        Assert.Equal(10_000_000m, large.Rows.Sum(r => r.PrincipalDue));
+        Assert.Equal(0m, large.Rows.Last().ClosingBalance);
+
+        // Invalid inputs throw ArgumentException
+        Assert.Throws<ArgumentException>(() => LoanScheduleCalculator.Generate(10000m, 12m, 0, InterestMethod.Flat, RepaymentMethod.Emi, InstallmentFrequency.Monthly, start));
+        Assert.Throws<ArgumentException>(() => LoanScheduleCalculator.Generate(10000m, -1m, 12, InterestMethod.Flat, RepaymentMethod.Emi, InstallmentFrequency.Monthly, start));
+        Assert.Throws<ArgumentException>(() => LoanScheduleCalculator.Generate(10000m, 12m, 12, InterestMethod.Flat, RepaymentMethod.Emi, (InstallmentFrequency)999, start));
     }
 }

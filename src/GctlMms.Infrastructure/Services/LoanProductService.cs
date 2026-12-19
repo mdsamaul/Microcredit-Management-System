@@ -112,9 +112,9 @@ public sealed class LoanProductService : ILoanProductService
 
         if (!Enum.IsDefined(request.DefaultInterestMethod) ||
             !Enum.IsDefined(request.DefaultRepaymentMethod) ||
-            !Enum.IsDefined(request.DefaultFrequency))
+            request.DefaultFrequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
         {
-            return new LoanProductOperationResult(false, "Invalid interest method, repayment method, or frequency.", 400);
+            return new LoanProductOperationResult(false, "Invalid interest method, repayment method, or frequency. Only Weekly and Monthly frequencies are supported.", 400);
         }
 
         if (request.Id.HasValue && request.Id.Value != Guid.Empty)

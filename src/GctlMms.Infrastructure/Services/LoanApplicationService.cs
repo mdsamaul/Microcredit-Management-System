@@ -30,6 +30,9 @@ public sealed class LoanApplicationService : ILoanApplicationService
 
     public async Task<LoanApplicationListResultDto> GetApplicationsAsync(LoanApplicationFilterRequest filter, CancellationToken ct = default)
     {
+        if (filter.FromDate.HasValue && filter.ToDate.HasValue && filter.FromDate.Value > filter.ToDate.Value)
+            throw new ArgumentException("From date cannot be later than To date.");
+
         var page = Math.Max(1, filter.Page);
         var pageSize = Math.Clamp(filter.PageSize <= 0 ? 15 : filter.PageSize, 1, 100);
         var isLocked = IsBranchLocked;
@@ -243,6 +246,9 @@ public sealed class LoanApplicationService : ILoanApplicationService
         if (request.AnnualInterestRate < 0 || request.AnnualInterestRate > 100)
             return new LoanOperationResult(false, "Annual interest rate must be between 0% and 100%.", 400);
 
+        if (request.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
+            return new LoanOperationResult(false, "Only Weekly and Monthly installment frequencies are supported.", 400);
+
         var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == request.MemberId, ct);
         if (member is null)
             return new LoanOperationResult(false, "Member not found.", 404);
@@ -302,7 +308,8 @@ public sealed class LoanApplicationService : ILoanApplicationService
                 HolidayRule = request.HolidayRule,
                 MonthEndRule = string.Equals(monthEndRule, "actual", StringComparison.OrdinalIgnoreCase) ? "actual" : "clamp",
                 GuarantorContact = string.IsNullOrWhiteSpace(request.GuarantorContact) ? null : request.GuarantorContact.Trim(),
-                Status = LoanStatus.Pending
+                Status = LoanStatus.Pending,
+                CreatedByUserId = _tenant.UserId
             };
 
             loan.ApprovalHistory.Add(new LoanApprovalHistory
@@ -341,6 +348,14 @@ public sealed class LoanApplicationService : ILoanApplicationService
                 foreach (var h in loan.ApprovalHistory)
                     _db.Entry(h).State = EntityState.Detached;
                 _db.Entry(audit).State = EntityState.Detached;
+
+                var duplicateExists = await _db.Loans.AnyAsync(l =>
+                    l.MemberId == member.Id &&
+                    l.LoanProductId == product.Id &&
+                    (l.Status == LoanStatus.Pending || l.Status == LoanStatus.Returned), ct);
+
+                if (duplicateExists)
+                    return new LoanOperationResult(false, $"Member {member.MemberCode} already has a pending application for {product.NameEn}.", 409);
 
                 if (attempt == 2)
                     return new LoanOperationResult(false, "Unable to generate a unique loan application code. Please retry.", 409);
@@ -411,8 +426,15 @@ public sealed class LoanApplicationService : ILoanApplicationService
             Details = $"Verified {loan.LoanCode}; Recommended={loan.RecommendedAmount:N2}"
         });
 
-        await _db.SaveChangesAsync(ct);
-        return new LoanOperationResult(true, null, 200, loan.Id, loan.LoanCode, loan.Status.ToString());
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            return new LoanOperationResult(true, null, 200, loan.Id, loan.LoanCode, loan.Status.ToString());
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new LoanOperationResult(false, "This loan application was modified concurrently. Please refresh and try again.", 409);
+        }
     }
 
     public async Task<LoanOperationResult> ReviewAsync(Guid id, ApproveLoanRequest request, CancellationToken ct = default)
@@ -424,8 +446,8 @@ public sealed class LoanApplicationService : ILoanApplicationService
         if (!CanAccessBranch(loan.BranchId))
             return new LoanOperationResult(false, "You are not authorized to review applications in another branch.", 403);
 
-        if (loan.Status != LoanStatus.Pending && loan.Status != LoanStatus.Verified)
-            return new LoanOperationResult(false, $"Loan in status '{loan.Status}' cannot be reviewed.", 400);
+        if (loan.Status != LoanStatus.Verified)
+            return new LoanOperationResult(false, $"Loan in status '{loan.Status}' cannot be reviewed. Field verification is required first.", 400);
 
         var decision = (request.Decision ?? string.Empty).Trim();
         if (!decision.Equals("Approved", StringComparison.OrdinalIgnoreCase) &&
@@ -435,13 +457,21 @@ public sealed class LoanApplicationService : ILoanApplicationService
             return new LoanOperationResult(false, "Decision must be Approved, Returned, or Rejected.", 400);
         }
 
-        // Maker-Checker separation of duties: non-Admin applicant cannot approve their own application
-        if (decision.Equals("Approved", StringComparison.OrdinalIgnoreCase) &&
-            _tenant.UserRole != AppRoles.Admin &&
-            !string.IsNullOrWhiteSpace(loan.CreatedBy) &&
-            string.Equals(loan.CreatedBy, _tenant.UserName, StringComparison.OrdinalIgnoreCase))
+        // Maker-Checker separation of duties: creator cannot approve their own application (including Admin)
+        if (decision.Equals("Approved", StringComparison.OrdinalIgnoreCase))
         {
-            return new LoanOperationResult(false, "Maker-checker policy prohibits approving your own loan application.", 403);
+            if (string.IsNullOrWhiteSpace(_tenant.UserId) && string.IsNullOrWhiteSpace(_tenant.UserName))
+                return new LoanOperationResult(false, "User identity is required to approve a loan application.", 403);
+
+            var isSameCreator =
+                (!string.IsNullOrWhiteSpace(loan.CreatedByUserId) && !string.IsNullOrWhiteSpace(_tenant.UserId) &&
+                 string.Equals(loan.CreatedByUserId, _tenant.UserId, StringComparison.OrdinalIgnoreCase))
+                || (string.IsNullOrWhiteSpace(loan.CreatedByUserId) && !string.IsNullOrWhiteSpace(loan.CreatedBy) &&
+                    !string.IsNullOrWhiteSpace(_tenant.UserName) &&
+                    string.Equals(loan.CreatedBy, _tenant.UserName, StringComparison.OrdinalIgnoreCase));
+
+            if (isSameCreator)
+                return new LoanOperationResult(false, "Maker-checker policy prohibits approving your own loan application.", 403);
         }
 
         if (decision.Equals("Approved", StringComparison.OrdinalIgnoreCase))
@@ -501,7 +531,14 @@ public sealed class LoanApplicationService : ILoanApplicationService
             Details = $"{loan.LoanCode} -> {loan.Status}. {remarks}"
         });
 
-        await _db.SaveChangesAsync(ct);
-        return new LoanOperationResult(true, null, 200, loan.Id, loan.LoanCode, loan.Status.ToString());
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            return new LoanOperationResult(true, null, 200, loan.Id, loan.LoanCode, loan.Status.ToString());
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new LoanOperationResult(false, "This loan application was modified concurrently. Please refresh and try again.", 409);
+        }
     }
 }

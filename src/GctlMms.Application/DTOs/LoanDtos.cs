@@ -26,7 +26,8 @@ public record SimulateScheduleRequest(
     RepaymentMethod RepaymentMethod,
     InstallmentFrequency Frequency,
     DateOnly FirstInstallmentDate,
-    HolidayAdjustmentRule HolidayRule = HolidayAdjustmentRule.NextBusinessDay
+    HolidayAdjustmentRule HolidayRule = HolidayAdjustmentRule.NextBusinessDay,
+    string MonthEndRule = "clamp"
 );
 
 public record ApplyLoanRequest(

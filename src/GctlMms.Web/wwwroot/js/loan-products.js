@@ -123,9 +123,13 @@
             const nextMonth = new Date();
             nextMonth.setMonth(nextMonth.getMonth() + 1);
             const firstDate = nextMonth.toISOString().slice(0, 10);
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+            const headers = { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+            if (token) headers['RequestVerificationToken'] = token;
+
             const resp = await fetch('/LoansMvc/SimulateSchedule', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                headers,
                 body: JSON.stringify({
                     principal: P,
                     annualInterestRate: rate,
