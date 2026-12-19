@@ -162,6 +162,49 @@ public sealed class CollectionService : ICollectionService
             officers);
     }
 
+    public async Task<List<CollectorSummaryItemDto>> GetCollectorSummaryAsync(
+        Guid? branchId = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        CancellationToken ct = default)
+    {
+        if (fromDate.HasValue && toDate.HasValue && fromDate.Value > toDate.Value)
+            throw new ArgumentException("From date cannot be later than To date.");
+
+        var effectiveBranchId = IsBranchLocked ? _tenant.BranchId : branchId;
+        var q = _db.LoanCollections.AsNoTracking()
+            .Where(c => c.Status == CollectionStatus.Posted);
+
+        if (effectiveBranchId.HasValue)
+            q = q.Where(c => c.BranchId == effectiveBranchId.Value);
+
+        if (fromDate.HasValue)
+            q = q.Where(c => c.CollectionDate >= fromDate.Value);
+
+        if (toDate.HasValue)
+            q = q.Where(c => c.CollectionDate <= toDate.Value);
+
+        var rows = await q
+            .GroupBy(c => c.CollectorName)
+            .Select(g => new
+            {
+                CollectorName = g.Key,
+                ReceiptCount = g.Count(),
+                PrincipalCollected = g.Sum(x => x.PrincipalPaid),
+                InterestCollected = g.Sum(x => x.InterestPaid),
+                TotalCollected = g.Sum(x => x.TotalPaid)
+            })
+            .OrderByDescending(x => x.TotalCollected)
+            .ToListAsync(ct);
+
+        return rows.Select(x => new CollectorSummaryItemDto(
+            x.CollectorName,
+            x.ReceiptCount,
+            x.PrincipalCollected,
+            x.InterestCollected,
+            x.TotalCollected)).ToList();
+    }
+
     public async Task<List<CollectionLoanOptionDto>> SearchActiveLoansAsync(string? search = null, Guid? branchId = null, CancellationToken ct = default)
     {
         var effectiveBranchId = IsBranchLocked ? _tenant.BranchId : branchId;

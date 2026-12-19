@@ -336,4 +336,208 @@ public class LoanPhase3Tests
             await setupDb.Database.EnsureDeletedAsync();
         }
     }
+
+    [Fact]
+    public async Task CollectionService_GetCollectorSummary_IncludesMoreThan100Receipts_AndRespectsFilters()
+    {
+        await using var db = CreateDbContext(new StubTenantContext { UserRole = AppRoles.Admin });
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var loan = await SeedActiveLoanWith3InstallmentsAsync(db, branch.Id);
+
+        for (var i = 1; i <= 105; i++)
+        {
+            db.LoanCollections.Add(new LoanCollection
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                BranchId = branch.Id,
+                LoanId = loan.Id,
+                MemberId = loan.MemberId,
+                ReceiptNo = $"RC-SUM-{Random.Shared.Next(10000, 99999)}-{i:D3}",
+                CollectionDate = new DateOnly(2026, 12, 19),
+                PrincipalPaid = 10m,
+                InterestPaid = 1m,
+                PenaltyPaid = 0m,
+                TotalPaid = 11m,
+                PaymentMethod = "Cash",
+                PaymentType = CollectionPaymentType.Regular,
+                Status = CollectionStatus.Posted,
+                CollectorName = i <= 60 ? "summary-collector-a" : "summary-collector-b"
+            });
+        }
+        // Reversed receipt must be excluded
+        db.LoanCollections.Add(new LoanCollection
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branch.Id,
+            LoanId = loan.Id,
+            MemberId = loan.MemberId,
+            ReceiptNo = $"RC-SUM-REV-{Random.Shared.Next(10000, 99999)}",
+            CollectionDate = new DateOnly(2026, 12, 19),
+            PrincipalPaid = 500m,
+            InterestPaid = 50m,
+            PenaltyPaid = 0m,
+            TotalPaid = 550m,
+            PaymentMethod = "Cash",
+            PaymentType = CollectionPaymentType.Regular,
+            Status = CollectionStatus.Reversed,
+            CollectorName = "summary-collector-a",
+            ReversalReason = "Test"
+        });
+        await db.SaveChangesAsync();
+
+        var svc = new CollectionService(db, new StubTenantContext { BranchId = branch.Id, UserRole = AppRoles.Manager });
+        var summary = await svc.GetCollectorSummaryAsync(branch.Id, new DateOnly(2026, 12, 19), new DateOnly(2026, 12, 19));
+
+        var colA = summary.FirstOrDefault(x => x.CollectorName == "summary-collector-a");
+        var colB = summary.FirstOrDefault(x => x.CollectorName == "summary-collector-b");
+        Assert.NotNull(colA);
+        Assert.NotNull(colB);
+        Assert.True(colA!.ReceiptCount >= 60);
+        Assert.True(colB!.ReceiptCount >= 45);
+        Assert.True(colA.TotalCollected >= 660m);
+        Assert.True(colB.TotalCollected >= 495m);
+
+        // Cross-branch user sees empty for branch
+        var otherBranchSvc = new CollectionService(db, new StubTenantContext { BranchId = Guid.NewGuid(), UserRole = AppRoles.Manager });
+        var otherSummary = await otherBranchSvc.GetCollectorSummaryAsync(branch.Id, new DateOnly(2026, 12, 19), new DateOnly(2026, 12, 19));
+        Assert.Empty(otherSummary);
+
+        await tx.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task CollectionService_ConcurrentSameLoan_PreventsOvercollection()
+    {
+        var adminCtx = new StubTenantContext { UserRole = AppRoles.Admin };
+        var (isolatedConn, branch) = await CreateIsolatedLocalDbAsync();
+        await using var setupDb = CreateIsolatedDbContext(isolatedConn, adminCtx);
+
+        try
+        {
+            var loan = await SeedActiveLoanWith3InstallmentsAsync(setupDb, branch.Id); // Total outstanding = 3300
+            using var gate = new Barrier(2);
+
+            var t1 = Task.Run(async () =>
+            {
+                var ctx = new StubTenantContext { BranchId = branch.Id, UserRole = AppRoles.Cashier, UserName = "c1" };
+                await using var db1 = CreateIsolatedDbContext(isolatedConn, ctx);
+                var svc1 = new CollectionService(db1, ctx);
+                gate.SignalAndWait();
+                return await svc1.CollectAsync(new RecordCollectionRequest(loan.Id, 2200m, 0m, "Cash", new DateOnly(2026, 12, 19)));
+            });
+            var t2 = Task.Run(async () =>
+            {
+                var ctx = new StubTenantContext { BranchId = branch.Id, UserRole = AppRoles.Cashier, UserName = "c2" };
+                await using var db2 = CreateIsolatedDbContext(isolatedConn, ctx);
+                var svc2 = new CollectionService(db2, ctx);
+                gate.SignalAndWait();
+                return await svc2.CollectAsync(new RecordCollectionRequest(loan.Id, 2200m, 0m, "Cash", new DateOnly(2026, 12, 19)));
+            });
+
+            var results = await Task.WhenAll(t1, t2);
+            var succeeded = results.Where(r => r.Succeeded).ToList();
+            var failed = results.Where(r => !r.Succeeded).ToList();
+
+            Assert.Single(succeeded);
+            Assert.Single(failed);
+            Assert.True(failed[0].StatusCode is 409 or 400);
+
+            // Verify no overcollection and exact accounting/schedule consistency
+            var cols = await setupDb.LoanCollections.AsNoTracking().Where(c => c.LoanId == loan.Id).ToListAsync();
+            Assert.Single(cols);
+            Assert.Equal(2200m, cols[0].TotalPaid);
+
+            var rv = await setupDb.Vouchers.AsNoTracking().Include(v => v.Lines).SingleAsync(v => v.ReferenceNo == cols[0].ReceiptNo);
+            Assert.Equal(rv.TotalDebit, rv.TotalCredit);
+            Assert.Equal(2200m, rv.TotalDebit);
+
+            var reloadedLoan = await setupDb.Loans.AsNoTracking().Include(l => l.ScheduleItems).SingleAsync(l => l.Id == loan.Id);
+            Assert.Equal(LoanStatus.Active, reloadedLoan.Status);
+            Assert.Equal(2200m, reloadedLoan.ScheduleItems.Sum(s => s.TotalPaid));
+            Assert.Equal(1100m, reloadedLoan.ScheduleItems.Sum(s => s.TotalDue - s.TotalPaid));
+        }
+        finally
+        {
+            await setupDb.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task CollectionService_SearchActiveLoans_FindsLoanBeyondFirst100()
+    {
+        await using var db = CreateDbContext(new StubTenantContext { UserRole = AppRoles.Admin });
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var targetToken = $"ZZZ{Random.Shared.Next(1000, 9999)}";
+        var targetNid = $"9999{Random.Shared.Next(100000, 999999)}";
+        var targetCode = $"LN-ZZZ-{targetToken}";
+
+        var prod = new LoanProduct
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            Code = $"PRD-S-{Random.Shared.Next(1000, 9999)}",
+            NameEn = "Search Prod",
+            NameBn = "সার্চ",
+            MinAmount = 1000m,
+            MaxAmount = 50000m,
+            DefaultInterestRate = 12m,
+            IsActive = true
+        };
+        db.LoanProducts.Add(prod);
+
+        for (var i = 1; i <= 105; i++)
+        {
+            var isTarget = i == 105;
+            var mem = new Member
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                BranchId = branch.Id,
+                MemberCode = isTarget ? $"MEM-{targetToken}" : $"MEM-S-{Random.Shared.Next(10000, 99999)}-{i:D3}",
+                FullName = isTarget ? $"Target Member {targetToken}" : $"Search Member {i:D3}",
+                FatherOrSpouseName = "Father",
+                DateOfBirth = new DateOnly(1990, 1, 1),
+                Occupation = "Trader",
+                Phone = "01711000111",
+                PresentAddress = "Dhaka",
+                PermanentAddress = "Dhaka",
+                NidNumber = isTarget ? targetNid : $"7000{Random.Shared.Next(100000, 999999)}",
+                Status = MemberStatus.Active,
+                VerificationStatus = KycVerificationStatus.Verified
+            };
+            db.Members.Add(mem);
+            db.Loans.Add(new Loan
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                BranchId = branch.Id,
+                MemberId = mem.Id,
+                LoanProductId = prod.Id,
+                LoanCode = isTarget ? targetCode : $"LN-AAA-{Random.Shared.Next(1000, 9999)}-{i:D3}",
+                Purpose = "Search test",
+                RequestedAmount = 5000m,
+                ApprovedAmount = 5000m,
+                NetDisbursedAmount = 5000m,
+                AnnualInterestRate = 12m,
+                InstallmentCount = 1,
+                FirstInstallmentDate = new DateOnly(2027, 1, 1),
+                Status = LoanStatus.Active
+            });
+        }
+        await db.SaveChangesAsync();
+
+        var svc = new CollectionService(db, new StubTenantContext { BranchId = branch.Id, UserRole = AppRoles.Cashier });
+        var initial = await svc.SearchActiveLoansAsync(null, branch.Id);
+        Assert.Equal(100, initial.Count);
+        Assert.DoesNotContain(initial, l => l.LoanCode == targetCode);
+
+        // Searching by LoanCode, MemberCode, Name, or NID finds the 105th loan
+        Assert.Contains(await svc.SearchActiveLoansAsync(targetCode, branch.Id), l => l.LoanCode == targetCode);
+        Assert.Contains(await svc.SearchActiveLoansAsync($"MEM-{targetToken}", branch.Id), l => l.LoanCode == targetCode);
+        Assert.Contains(await svc.SearchActiveLoansAsync(targetToken, branch.Id), l => l.LoanCode == targetCode);
+        Assert.Contains(await svc.SearchActiveLoansAsync(targetNid, branch.Id), l => l.LoanCode == targetCode);
+
+        await tx.RollbackAsync();
+    }
 }

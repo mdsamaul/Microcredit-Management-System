@@ -52,6 +52,7 @@
                     <div class="mb-2">
                         <label class="form-label small fw-semibold">Search Member / Loan / NID</label>
                         <input type="text" id="dc-search" class="form-control form-control-sm" placeholder="Type member code, name, NID or loan code..." />
+                        <div id="dc-search-status" class="xsmall text-muted mt-1"></div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Select Active Loan (Member-wise / Loan-wise) *</label>
@@ -249,20 +250,92 @@ function updatePreview() {
     document.getElementById('pv-tot').textContent = fmt(amt + pen);
 }
 
-document.getElementById('dc-search')?.addEventListener('input', function () {
-    const q = (this.value || '').trim().toLowerCase();
+let searchTimer = null;
+let searchSeq = 0;
+
+function escapeAttr(str) {
+    return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function setSearchStatus(msg, isError) {
+    const el = document.getElementById('dc-search-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = isError ? 'xsmall text-danger mt-1' : 'xsmall text-muted mt-1';
+}
+
+async function fetchActiveLoans(query) {
     const sel = document.getElementById('dc-loan');
     if (!sel) return;
-    let firstVisible = null;
-    Array.from(sel.options).forEach(o => {
-        const match = !q || (o.dataset.search || o.textContent || '').toLowerCase().includes(q);
-        o.hidden = !match;
-        if (match && !firstVisible) firstVisible = o;
-    });
-    if (sel.selectedOptions[0]?.hidden && firstVisible) {
-        sel.value = firstVisible.value;
+    const seq = ++searchSeq;
+    setSearchStatus('Searching active loans...', false);
+
+    try {
+        const url = `/CollectionsMvc/ActiveLoansJson?search=${encodeURIComponent(query || '')}`;
+        const resp = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        if (seq !== searchSeq) return;
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const loans = await resp.json();
+        if (seq !== searchSeq) return;
+
+        sel.innerHTML = '';
+        if (!loans || loans.length === 0) {
+            const emptyOpt = document.createElement('option');
+            emptyOpt.value = '';
+            emptyOpt.textContent = 'No matching active loans found';
+            sel.appendChild(emptyOpt);
+            curInsts = [];
+            curNextI = 0;
+            curNextP = 0;
+            document.getElementById('dc-next-lbl').textContent = '-';
+            document.getElementById('dc-next-val').textContent = fmt(0);
+            document.getElementById('dc-over-val').textContent = fmt(0);
+            document.getElementById('dc-out-val').textContent = fmt(0);
+            document.getElementById('dc-amt').value = '0.00';
+            renderInstallments();
+            updatePreview();
+            setSearchStatus('No matching active loans.', false);
+            return;
+        }
+
+        loans.forEach(l => {
+            const unpaid = l.unpaidInstallments || [];
+            const next = unpaid[0] || null;
+            const instJson = JSON.stringify(unpaid.map(s => ({
+                no: s.installmentNo,
+                due: s.dueDate,
+                remP: s.remainingPrincipal,
+                remI: s.remainingInterest,
+                remT: s.remainingTotal,
+                over: s.isOverdue,
+                st: s.status
+            })));
+            const opt = document.createElement('option');
+            opt.value = l.loanId;
+            opt.textContent = `${l.loanCode} \u2014 ${l.memberName} (${l.memberCode}, ${String(l.frequency || '').toLowerCase()})`;
+            opt.dataset.nextno = String(l.nextInstallmentNo ?? 0);
+            opt.dataset.nextdue = l.nextDueDate || '-';
+            opt.dataset.nextamt = String(l.nextInstallmentAmount ?? 0);
+            opt.dataset.nextp = String(next ? next.remainingPrincipal : 0);
+            opt.dataset.nexti = String(next ? next.remainingInterest : 0);
+            opt.dataset.overdue = String(l.overdueTotal ?? 0);
+            opt.dataset.out = String(l.outstandingTotal ?? 0);
+            opt.dataset.insts = instJson;
+            sel.appendChild(opt);
+        });
+
+        setSearchStatus(`Showing ${loans.length} active loan(s).`, false);
         loadLoanInfo();
+    } catch {
+        if (seq !== searchSeq) return;
+        setSearchStatus('Unable to search active loans. Please try again.', true);
     }
+}
+
+document.getElementById('dc-search')?.addEventListener('input', function () {
+    const q = (this.value || '').trim();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => fetchActiveLoans(q), 220);
 });
 
 document.getElementById('dc-inst-list')?.addEventListener('change', () => {

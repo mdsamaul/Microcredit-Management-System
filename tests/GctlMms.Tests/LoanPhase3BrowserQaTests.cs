@@ -104,11 +104,11 @@ public class LoanPhase3BrowserQaTests
 
         await LoginAsync(page);
 
-        // Collection Entry: search & installment list
+        // Collection Entry: debounced server-side search & installment list
         await page.GotoAsync($"{BaseUrl}/CollectionsMvc/Index", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#dc-loan", new PageWaitForSelectorOptions { Timeout = 15000 });
         await page.FillAsync("#dc-search", "LN-");
-        await page.WaitForTimeoutAsync(200);
+        await page.WaitForFunctionAsync("() => (document.getElementById('dc-search-status')?.textContent || '').includes('Showing')", null, new PageWaitForFunctionOptions { Timeout = 10000 });
 
         // Receipts Archive: search, method filter & reset
         await page.GotoAsync($"{BaseUrl}/CollectionsMvc/Receipts", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });

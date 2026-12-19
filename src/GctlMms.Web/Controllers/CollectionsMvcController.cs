@@ -44,9 +44,7 @@ public class CollectionsMvcController : Controller
             new CollectionFilterRequest(null, today, today, null, null, null, CollectionStatus.Posted, null, 1, 100),
             ct);
 
-        var allPostedResult = await _collectionService.GetCollectionsAsync(
-            new CollectionFilterRequest(null, null, null, null, null, null, CollectionStatus.Posted, null, 1, 100),
-            ct);
+        var collectorSummary = await _collectionService.GetCollectorSummaryAsync(null, null, null, ct);
 
         ViewBag.ActiveLoans = activeLoans;
         ViewBag.Search = search;
@@ -56,11 +54,9 @@ public class CollectionsMvcController : Controller
         ViewBag.TodayCount = todayResult.TotalCount;
         ViewBag.TodayStr = today.ToString("yyyy-MM-dd");
 
-        ViewBag.CollectorReport = allPostedResult.Items
-            .GroupBy(c => c.CollectorName)
+        ViewBag.CollectorReport = collectorSummary
             .Select(g => new CollectorSummaryRow(
-                g.Key, g.Count(), g.Sum(x => x.PrincipalPaid), g.Sum(x => x.InterestPaid), g.Sum(x => x.TotalPaid)))
-            .OrderByDescending(x => x.TotalCollected)
+                g.CollectorName, g.ReceiptCount, g.PrincipalCollected, g.InterestCollected, g.TotalCollected))
             .ToList();
 
         return View("~/Views/Collections/Index.cshtml", todayResult.Items);

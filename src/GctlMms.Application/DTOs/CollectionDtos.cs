@@ -169,3 +169,11 @@ public record ParReportResultDto(
     decimal Par30Percent,
     List<ParLoanItemDto> OverdueLoans
 );
+
+public record CollectorSummaryItemDto(
+    string CollectorName,
+    int ReceiptCount,
+    decimal PrincipalCollected,
+    decimal InterestCollected,
+    decimal TotalCollected
+);
