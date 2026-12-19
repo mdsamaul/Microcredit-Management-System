@@ -49,17 +49,13 @@ public sealed class MemberService : IMemberService
             .ToListAsync(ct);
     }
 
-    public async Task<MemberListResultDto> GetMembersAsync(MemberFilterRequest filter, CancellationToken ct = default)
+    private IQueryable<Member> BuildFilteredQuery(MemberFilterRequest filter, bool includeBranch, bool includeNominee)
     {
-        var page = Math.Max(1, filter.Page);
-        var pageSize = Math.Clamp(filter.PageSize <= 0 ? 15 : filter.PageSize, 1, 100);
-        var isLocked = IsBranchLocked;
-        var effectiveBranchId = isLocked ? _tenant.BranchId : filter.BranchId;
+        var effectiveBranchId = IsBranchLocked ? _tenant.BranchId : filter.BranchId;
 
-        var q = _db.Members.AsNoTracking()
-            .Include(m => m.Branch)
-            .Include(m => m.Nominee)
-            .AsQueryable();
+        IQueryable<Member> q = _db.Members.AsNoTracking();
+        if (includeBranch) q = q.Include(m => m.Branch);
+        if (includeNominee) q = q.Include(m => m.Nominee);
 
         if (effectiveBranchId.HasValue)
             q = q.Where(m => m.BranchId == effectiveBranchId.Value);
@@ -88,6 +84,18 @@ public sealed class MemberService : IMemberService
                 m.Phone.Contains(s) ||
                 m.NidNumber.Contains(s));
         }
+
+        return q;
+    }
+
+    public async Task<MemberListResultDto> GetMembersAsync(MemberFilterRequest filter, CancellationToken ct = default)
+    {
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize <= 0 ? 15 : filter.PageSize, 1, 100);
+        var isLocked = IsBranchLocked;
+        var effectiveBranchId = isLocked ? _tenant.BranchId : filter.BranchId;
+
+        var q = BuildFilteredQuery(filter, includeBranch: true, includeNominee: true);
 
         var totalCount = await q.CountAsync(ct);
         var totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)pageSize));
@@ -288,10 +296,25 @@ public sealed class MemberService : IMemberService
 
     public async Task<string> ExportCsvAsync(MemberFilterRequest filter, CancellationToken ct = default)
     {
-        var list = await GetMembersAsync(filter with { Page = 1, PageSize = 100 }, ct);
         var sb = new StringBuilder();
         sb.AppendLine("MemberID,Name,Branch,Phone,NID,Verification,Status");
-        foreach (var m in list.Items)
+
+        var rows = BuildFilteredQuery(filter, includeBranch: false, includeNominee: false)
+            .OrderBy(m => m.MemberCode)
+            .Select(m => new
+            {
+                m.MemberCode,
+                m.FullName,
+                BranchName = m.Branch != null ? m.Branch.NameEn : string.Empty,
+                m.Phone,
+                m.NidNumber,
+                m.VerificationStatus,
+                m.Status
+            })
+            .AsAsyncEnumerable()
+            .WithCancellation(ct);
+
+        await foreach (var m in rows)
         {
             sb.AppendLine(string.Join(",",
                 EscapeCsvCell(m.MemberCode),
@@ -299,9 +322,10 @@ public sealed class MemberService : IMemberService
                 EscapeCsvCell(m.BranchName),
                 EscapeCsvCell(m.Phone),
                 EscapeCsvCell(m.NidNumber),
-                EscapeCsvCell(m.VerificationStatus),
-                EscapeCsvCell(m.Status)));
+                EscapeCsvCell(m.VerificationStatus.ToString()),
+                EscapeCsvCell(m.Status.ToString())));
         }
+
         return sb.ToString();
     }
 

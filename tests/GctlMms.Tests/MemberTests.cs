@@ -417,4 +417,64 @@ public class MemberTests
         Assert.False(memberPersisted);
         Assert.False(userPersisted);
     }
+
+    [Fact]
+    public async Task MemberService_ExportCsv_Exceeds100Records_IgnoresPagination_AndEnforcesFiltersAndBranchIsolation()
+    {
+        var (provider, db, svc) = CreateLiveService(new StubTenantContext());
+        await using var _ = provider;
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branches = await db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).Take(2).ToListAsync();
+        Assert.NotEmpty(branches);
+        var primaryBranch = branches[0];
+        var tag = $"CSVBULK{Random.Shared.Next(1000, 9999)}";
+
+        for (var i = 1; i <= 105; i++)
+        {
+            db.Members.Add(new GctlMms.Domain.Entities.Member
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                BranchId = primaryBranch.Id,
+                MemberCode = $"{tag}-{i:D3}",
+                FullName = i == 1 ? $"=CMD {tag}" : $"Bulk বাংলা {tag} {i}",
+                FatherOrSpouseName = "Father",
+                DateOfBirth = new DateOnly(1990, 1, 1),
+                Gender = "Female",
+                Occupation = "Business",
+                MonthlyIncome = 10000m,
+                Phone = $"01755{i:D6}",
+                PresentAddress = "Dhaka",
+                PermanentAddress = "Dhaka",
+                NidNumber = $"88{Random.Shared.Next(1000, 9999)}{i:D4}",
+                Status = i <= 102 ? MemberStatus.Active : MemberStatus.Inactive,
+                VerificationStatus = KycVerificationStatus.Verified
+            });
+        }
+        await db.SaveChangesAsync();
+
+        // Pagination independence: Page=2, PageSize=1 must still export all 105 matching records
+        var allCsv = await svc.ExportCsvAsync(new MemberFilterRequest(Search: tag, Page: 2, PageSize: 1));
+        var dataLines = allCsv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToList();
+        Assert.Equal(105, dataLines.Count);
+        Assert.Contains($"\"'=CMD {tag}\"", allCsv);
+        Assert.Contains($"Bulk বাংলা {tag} 105", allCsv);
+
+        // Status filtering
+        var inactiveCsv = await svc.ExportCsvAsync(new MemberFilterRequest(Search: tag, Status: MemberStatus.Inactive));
+        var inactiveLines = inactiveCsv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToList();
+        Assert.Equal(3, inactiveLines.Count);
+
+        // Branch isolation: locked user on secondary branch requesting primaryBranch.Id must NOT get primaryBranch rows
+        if (branches.Count >= 2)
+        {
+            var lockedCtx = new StubTenantContext { BranchId = branches[1].Id, UserRole = AppRoles.LoanOfficer };
+            var lockedSvc = new MemberService(db, lockedCtx, ((ServiceProvider)provider).GetRequiredService<UserManager<ApplicationUser>>());
+            var isolatedCsv = await lockedSvc.ExportCsvAsync(new MemberFilterRequest(Search: tag, BranchId: primaryBranch.Id));
+            var isolatedLines = isolatedCsv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToList();
+            Assert.Empty(isolatedLines);
+        }
+
+        await tx.RollbackAsync();
+    }
 }
