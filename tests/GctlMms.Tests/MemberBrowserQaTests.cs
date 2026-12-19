@@ -119,7 +119,7 @@ public class MemberBrowserQaTests
         var editName = await page.InputValueAsync("#em-name");
         Assert.False(string.IsNullOrWhiteSpace(editName));
         await page.ClickAsync("#editMemberModal .btn-close");
-        await page.WaitForTimeoutAsync(300);
+        await page.WaitForSelectorAsync("#editMemberModal", new PageWaitForSelectorOptions { State = WaitForSelectorState.Hidden, Timeout = 10000 });
 
         // Details page
         await page.ClickAsync("a[title='View Profile']");
