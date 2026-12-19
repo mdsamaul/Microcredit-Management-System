@@ -1,13 +1,10 @@
-@model List<Member>
+@model GctlMms.Web.Models.MemberViewModel
 @{
-    var loanCounts = ViewBag.LoanCounts as Dictionary<Guid, int> ?? new();
-    var savTotals = ViewBag.SavingsTotals as Dictionary<Guid, decimal> ?? new();
-    var branches = ViewBag.Branches as List<Branch> ?? new();
-    var stFilter = ViewBag.StatusFilter as MemberStatus?;
-    var vfFilter = ViewBag.VerifyFilter as KycVerificationStatus?;
     var canEdit = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
                || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager)
                || User.IsInRole(GctlMms.Domain.Enums.AppRoles.LoanOfficer);
+    var canVerify = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+                 || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager);
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -16,36 +13,65 @@
         <div class="page-subtitle">Search, filter, and manage registered members across branches</div>
     </div>
     <div class="d-flex gap-2">
-        <a asp-controller="MembersMvc" asp-action="ExportCsv" class="btn btn-outline-secondary btn-sm">
+        <a asp-controller="MembersMvc" asp-action="ExportCsv" id="member-export-btn" class="btn btn-outline-secondary btn-sm">
             <i class="fa-solid fa-file-csv me-1"></i>Export CSV
         </a>
-        <a asp-controller="MembersMvc" asp-action="Register" class="btn btn-navy btn-sm fw-semibold">
-            <i class="fa-solid fa-user-plus me-1"></i>Member Registration
-        </a>
+        @if (canEdit)
+        {
+            <a asp-controller="MembersMvc" asp-action="Register" class="btn btn-navy btn-sm fw-semibold">
+                <i class="fa-solid fa-user-plus me-1"></i>Member Registration
+            </a>
+        }
     </div>
 </div>
 
+<div id="member-alert-host"></div>
+
 <div class="mms-card">
     <div class="mms-card-header">
-        <form method="get" asp-controller="MembersMvc" asp-action="Index" class="d-flex flex-wrap gap-2 w-100">
-            <input type="text" name="search" value="@ViewBag.Search" class="form-control form-control-sm" style="max-width:260px" placeholder="Search ID, name, NID, phone..." />
-            <select name="status" class="form-select form-select-sm" style="max-width:155px">
-                <option value="">All Statuses</option>
-                <option value="1" selected="@(stFilter == MemberStatus.Active)">Active</option>
-                <option value="0" selected="@(stFilter == MemberStatus.Inactive)">Inactive</option>
-                <option value="2" selected="@(stFilter == MemberStatus.Suspended)">Suspended</option>
-                <option value="3" selected="@(stFilter == MemberStatus.Closed)">Closed</option>
+        <form id="member-filter-form" method="get" asp-controller="MembersMvc" asp-action="Index" class="d-flex flex-wrap align-items-center gap-2 w-100">
+            <input type="text" id="member-search-input" name="search" value="@Model.Search" class="form-control form-control-sm" style="max-width:240px" placeholder="Search ID, name, বাংলা, NID, phone..." />
+            <select id="member-branch-filter" name="branchId" class="form-select form-select-sm" style="max-width:190px" disabled="@Model.IsBranchLocked">
+                @if (!Model.IsBranchLocked)
+                {
+                    <option value="">All Branches</option>
+                }
+                @foreach (var b in Model.Branches)
+                {
+                    <option value="@b.Id" selected="@(Model.EffectiveBranchId == b.Id)">@b.Label</option>
+                }
             </select>
-            <select name="verificationStatus" class="form-select form-select-sm" style="max-width:170px">
+            <select id="member-samity-filter" name="samityId" class="form-select form-select-sm" style="max-width:190px">
+                <option value="">All Samities / Groups</option>
+                @foreach (var s in Model.Samities)
+                {
+                    <option value="@s.Id" selected="@(Model.SamityId == s.Id)">@s.Label</option>
+                }
+            </select>
+            <select id="member-status-filter" name="status" class="form-select form-select-sm" style="max-width:145px">
+                <option value="">All Statuses</option>
+                <option value="1" selected="@(Model.Status == MemberStatus.Active)">Active</option>
+                <option value="0" selected="@(Model.Status == MemberStatus.Inactive)">Inactive</option>
+                <option value="2" selected="@(Model.Status == MemberStatus.Suspended)">Suspended</option>
+                <option value="3" selected="@(Model.Status == MemberStatus.Closed)">Closed</option>
+            </select>
+            <select id="member-verify-filter" name="verificationStatus" class="form-select form-select-sm" style="max-width:155px">
                 <option value="">All Verification</option>
-                <option value="1" selected="@(vfFilter == KycVerificationStatus.Verified)">Verified</option>
-                <option value="0" selected="@(vfFilter == KycVerificationStatus.Pending)">Pending</option>
-                <option value="2" selected="@(vfFilter == KycVerificationStatus.Returned)">Returned</option>
-                <option value="3" selected="@(vfFilter == KycVerificationStatus.Rejected)">Rejected</option>
+                <option value="1" selected="@(Model.VerificationStatus == KycVerificationStatus.Verified)">Verified</option>
+                <option value="0" selected="@(Model.VerificationStatus == KycVerificationStatus.Pending)">Pending</option>
+                <option value="2" selected="@(Model.VerificationStatus == KycVerificationStatus.Returned)">Returned</option>
+                <option value="3" selected="@(Model.VerificationStatus == KycVerificationStatus.Rejected)">Rejected</option>
             </select>
             <button class="btn btn-outline-navy btn-sm" type="submit"><i class="fa-solid fa-filter me-1"></i>Filter</button>
+            <button class="btn btn-outline-secondary btn-sm" type="button" id="member-reset-btn" title="Reset Filters"><i class="fa-solid fa-rotate-left"></i></button>
+            <span class="ms-auto small text-muted">Total: <strong id="member-total-badge">@Model.TotalCount</strong></span>
         </form>
     </div>
+
+    <div id="member-loading-bar" class="d-none px-3 py-2 bg-light border-bottom small text-muted">
+        <i class="fa-solid fa-spinner fa-spin me-1"></i>Loading members...
+    </div>
+
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
             <thead>
@@ -60,14 +86,12 @@
                     <th class="text-end">ACTIONS</th>
                 </tr>
             </thead>
-            <tbody>
-                @if (Model.Any())
+            <tbody id="member-table-body">
+                @if (Model.Members.Any())
                 {
-                    foreach (var m in Model)
+                    foreach (var m in Model.Members)
                     {
                         var initials = string.Concat(m.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
-                        var actLn = loanCounts.GetValueOrDefault(m.Id, 0);
-                        var savBal = savTotals.GetValueOrDefault(m.Id, 0m);
                         <tr>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
@@ -81,24 +105,30 @@
                                     }
                                     <div>
                                         <div class="fw-semibold">@m.FullName @if (!string.IsNullOrEmpty(m.FullNameBn)) { <span class="text-muted small">(@m.FullNameBn)</span> }</div>
-                                        <div class="xsmall text-muted"><code>@m.MemberCode</code> &bull; Joined @m.RegistrationDate.ToString("yyyy-MM-dd")</div>
+                                        <div class="xsmall text-muted">
+                                            <code>@m.MemberCode</code> &bull; Joined @m.RegistrationDate.ToString("yyyy-MM-dd")
+                                            @if (!string.IsNullOrEmpty(m.SamityName))
+                                            {
+                                                <span>&bull; <i class="fa-solid fa-people-group me-1"></i>@m.SamityName</span>
+                                            }
+                                        </div>
                                     </div>
                                 </div>
                             </td>
-                            <td class="small">@m.Branch?.NameEn</td>
+                            <td class="small">@m.BranchName</td>
                             <td class="small"><div>@m.Phone</div><div class="xsmall text-muted">NID: @m.NidNumber</div></td>
                             <td>
-                                <span class="status-badge @(m.VerificationStatus == KycVerificationStatus.Verified ? "badge-verified" : "badge-pending")">
+                                <span class="status-badge @(m.VerificationStatus == "Verified" ? "badge-verified" : "badge-pending")">
                                     @m.VerificationStatus
                                 </span>
                             </td>
                             <td>
-                                <span class="status-badge @(m.Status == MemberStatus.Active ? "badge-active" : "badge-inactive")">
+                                <span class="status-badge @(m.Status == "Active" ? "badge-active" : "badge-inactive")">
                                     &bull; @m.Status
                                 </span>
                             </td>
-                            <td class="num-col fw-semibold">@actLn</td>
-                            <td class="num-col fw-semibold text-success">৳ @savBal.ToString("N2")</td>
+                            <td class="num-col fw-semibold">@m.ActiveLoanCount</td>
+                            <td class="num-col fw-semibold text-success">&#2547; @m.SavingsBalance.ToString("N2")</td>
                             <td class="text-end">
                                 <div class="btn-group btn-group-sm">
                                     <a asp-controller="MembersMvc" asp-action="Details" asp-route-id="@m.Id" class="btn btn-outline-navy" title="View Profile">
@@ -125,13 +155,13 @@
                                                 data-permanent="@m.PermanentAddress"
                                                 data-nid="@m.NidNumber"
                                                 data-nid-verified="@(m.NidVerified ? "true" : "false")"
-                                                data-nominee-name="@(m.Nominee?.FullName ?? "")"
-                                                data-nominee-relation="@(m.Nominee?.Relation ?? "")"
-                                                data-nominee-phone="@(m.Nominee?.Phone ?? "")">
+                                                data-nominee-name="@(m.NomineeName ?? "")"
+                                                data-nominee-relation="@(m.NomineeRelation ?? "")"
+                                                data-nominee-phone="@(m.NomineePhone ?? "")">
                                             <i class="fa-solid fa-pen-to-square"></i>
                                         </button>
                                     }
-                                    @if (m.VerificationStatus != KycVerificationStatus.Verified)
+                                    @if (canVerify && m.VerificationStatus != "Verified")
                                     {
                                         <form asp-controller="MembersMvc" asp-action="VerifyKyc" asp-route-id="@m.Id" method="post" class="d-inline">
                                             @Html.AntiForgeryToken()
@@ -155,7 +185,25 @@
             </tbody>
         </table>
     </div>
+
+    <div class="d-flex justify-content-between align-items-center px-3 py-2 border-top small text-muted flex-wrap gap-2" id="member-pagination-bar">
+        <div id="member-page-info">
+            Page @Model.Page of @Model.TotalPages (@Model.TotalCount total)
+        </div>
+        <div class="btn-group btn-group-sm" id="member-page-buttons">
+            <button type="button" class="btn btn-outline-secondary member-page-btn" data-page="@(Model.Page - 1)" disabled="@(Model.Page <= 1)">
+                <i class="fa-solid fa-chevron-left"></i> Prev
+            </button>
+            <button type="button" class="btn btn-outline-secondary member-page-btn" data-page="@(Model.Page + 1)" disabled="@(Model.Page >= Model.TotalPages)">
+                Next <i class="fa-solid fa-chevron-right"></i>
+            </button>
+        </div>
+    </div>
 </div>
+
+<form id="member-antiforgery-form" class="d-none">
+    @Html.AntiForgeryToken()
+</form>
 
 @if (canEdit)
 {
@@ -208,9 +256,9 @@
                         <div class="col-md-4">
                             <label class="form-label small fw-semibold">Branch *</label>
                             <select name="branchId" id="em-branch" class="form-select form-select-sm" required>
-                                @foreach (var b in branches)
+                                @foreach (var b in Model.Branches)
                                 {
-                                    <option value="@b.Id">@b.NameEn (@b.BranchCode)</option>
+                                    <option value="@b.Id">@b.Label</option>
                                 }
                             </select>
                         </div>
@@ -219,7 +267,7 @@
                             <input type="text" name="occupation" id="em-occupation" class="form-control form-control-sm" required />
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Monthly Income (৳) *</label>
+                            <label class="form-label small fw-semibold">Monthly Income (&#2547;) *</label>
                             <input type="number" step="0.01" min="0" name="monthlyIncome" id="em-income" class="form-control form-control-sm" required />
                         </div>
                         <div class="col-md-6">
@@ -266,37 +314,17 @@
             </form>
         </div>
     </div>
+}
 
+@section Scripts {
     <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const modalEl = document.getElementById('editMemberModal');
-            if (!modalEl) return;
-
-            document.querySelectorAll('.btn-edit-member').forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    document.getElementById('em-id').value = btn.dataset.id || '';
-                    document.getElementById('em-code-badge').textContent = btn.dataset.code || '';
-                    document.getElementById('em-branch').value = btn.dataset.branch || '';
-                    document.getElementById('em-name').value = btn.dataset.name || '';
-                    document.getElementById('em-name-bn').value = btn.dataset.nameBn || '';
-                    document.getElementById('em-father').value = btn.dataset.father || '';
-                    document.getElementById('em-dob').value = btn.dataset.dob || '';
-                    document.getElementById('em-gender').value = btn.dataset.gender || 'Female';
-                    document.getElementById('em-occupation').value = btn.dataset.occupation || '';
-                    document.getElementById('em-income').value = btn.dataset.income || '0';
-                    document.getElementById('em-phone').value = btn.dataset.phone || '';
-                    document.getElementById('em-email').value = btn.dataset.email || '';
-                    document.getElementById('em-present').value = btn.dataset.present || '';
-                    document.getElementById('em-permanent').value = btn.dataset.permanent || '';
-                    document.getElementById('em-nid').value = btn.dataset.nid || '';
-                    document.getElementById('em-nid-verified').checked = btn.dataset.nidVerified === 'true';
-                    document.getElementById('em-nominee-name').value = btn.dataset.nomineeName || '';
-                    document.getElementById('em-nominee-relation').value = btn.dataset.nomineeRelation || '';
-                    document.getElementById('em-nominee-phone').value = btn.dataset.nomineePhone || '';
-
-                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
-                });
-            });
-        });
+        window.__memberConfig = {
+            canEdit: @canEdit.ToString().ToLower(),
+            canVerify: @canVerify.ToString().ToLower(),
+            currentPage: @Model.Page,
+            pageSize: @Model.PageSize,
+            isBranchLocked: @Model.IsBranchLocked.ToString().ToLower()
+        };
     </script>
+    <script src="~/js/members.js" asp-append-version="true"></script>
 }
