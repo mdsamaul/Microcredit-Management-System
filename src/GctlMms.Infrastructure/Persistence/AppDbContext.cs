@@ -251,6 +251,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.CollectorName).HasMaxLength(120).IsRequired();
             e.Property(x => x.VerifiedBy).HasMaxLength(120);
             e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.ReferenceNo).HasMaxLength(64);
             e.Property(x => x.ReversalReason).HasMaxLength(500);
             e.Property(x => x.RowVersion).IsRowVersion();
 
