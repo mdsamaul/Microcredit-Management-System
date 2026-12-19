@@ -21,19 +21,22 @@ public class LoansController : ControllerBase
     private readonly ILoanProductService _productService;
     private readonly ILoanApplicationService _loanAppService;
     private readonly ILoanDisbursementService _disbursementService;
+    private readonly ILoanLifecycleService _lifecycleService;
 
     public LoansController(
         AppDbContext db,
         ITenantContext tenant,
         ILoanProductService productService,
         ILoanApplicationService loanAppService,
-        ILoanDisbursementService? disbursementService = null)
+        ILoanDisbursementService? disbursementService = null,
+        ILoanLifecycleService? lifecycleService = null)
     {
         _db = db;
         _tenant = tenant;
         _productService = productService;
         _loanAppService = loanAppService;
         _disbursementService = disbursementService ?? new LoanDisbursementService(db, tenant);
+        _lifecycleService = lifecycleService ?? new LoanLifecycleService(db, tenant);
     }
 
     [HttpGet("products")]
@@ -202,59 +205,96 @@ public class LoansController : ControllerBase
         });
     }
 
+    [HttpPost("reschedule/preview")]
+    public async Task<IActionResult> PreviewReschedule([FromBody] ReschedulePreviewRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.PreviewRescheduleAsync(req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
+    [HttpPost("reschedule")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    public async Task<IActionResult> SubmitReschedule([FromBody] SubmitRescheduleRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.SubmitRescheduleAsync(req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
+    [HttpPost("reschedule/{id:guid}/review")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> ReviewReschedule(Guid id, [FromBody] ReviewLifecycleRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.ReviewRescheduleAsync(id, req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
+    [HttpPost("writeoff")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> SubmitWriteOff([FromBody] SubmitWriteOffRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.SubmitWriteOffAsync(req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
+    [HttpPost("writeoff/{id:guid}/review")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> ReviewWriteOff(Guid id, [FromBody] ReviewLifecycleRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.ReviewWriteOffAsync(id, req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
+    [HttpPost("settlement-quote")]
+    public async Task<IActionResult> SettlementQuote([FromBody] SettlementQuoteRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.CalculateSettlementQuoteAsync(req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
+    [HttpPost("{id:guid}/settle")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    public async Task<IActionResult> SettleLoan(Guid id, [FromBody] PostSettlementRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.SettleLoanAsync(req with { LoanId = id }, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Ok(result);
+    }
+
     [HttpPost("{id:guid}/close")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
-    public async Task<IActionResult> CloseLoan(Guid id, [FromBody] CloseLoanRequest req)
+    public async Task<IActionResult> CloseLoan(Guid id, [FromBody] CloseLoanRequest req, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
-        if (loan.Status != LoanStatus.Active)
-            return BadRequest(new { message = "Only Active loans can be closed." });
+        var result = await _lifecycleService.SettleLoanAsync(
+            new PostSettlementRequest(
+                id,
+                IsPartial: false,
+                PartialAmount: null,
+                IsEarlyClosure: req.IsEarlyClosure,
+                RebatePercent: req.EarlyClosureRebatePercent,
+                Charges: req.OtherCharges,
+                OverduePenalty: 0m,
+                PaymentMethod: "Cash",
+                SettlementDate: null,
+                ReferenceNo: null,
+                Reason: req.Remarks),
+            ct);
 
-        var unpaidRows = loan.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
-        var remPrincipal = unpaidRows.Sum(s => s.PrincipalDue - s.PrincipalPaid);
-        var remInterest = unpaidRows.Sum(s => s.InterestDue - s.InterestPaid);
-        var rebate = req.IsEarlyClosure
-            ? Math.Round(remInterest * Math.Clamp(req.EarlyClosureRebatePercent, 0m, 100m) / 100m, 2, MidpointRounding.AwayFromZero)
-            : 0m;
-        var netSettlement = Math.Max(0m, remPrincipal + remInterest - rebate + req.OtherCharges);
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
 
-        foreach (var row in unpaidRows)
-        {
-            row.PrincipalPaid = row.PrincipalDue;
-            row.InterestPaid = row.InterestDue;
-            row.TotalPaid = row.TotalDue;
-            row.PaidDate = today;
-            row.Status = ScheduleItemStatus.Paid;
-        }
-
-        loan.EarlyClosureRebate = rebate;
-        loan.ClosedDate = today;
-        loan.Status = LoanStatus.Closed;
-
-        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = "Closed",
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Amount = netSettlement,
-            Remarks = req.Remarks ?? "Final loan settlement and closure."
-        });
-
-        await _db.SaveChangesAsync();
-        return Ok(new
-        {
-            loan.Id,
-            loan.LoanCode,
-            status = loan.Status.ToString(),
-            remPrincipal,
-            remInterest,
-            rebate,
-            netSettlement,
-            loan.ClosedDate
-        });
+        return Ok(result);
     }
 }

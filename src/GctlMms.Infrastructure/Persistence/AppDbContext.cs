@@ -28,6 +28,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<LoanScheduleItem> LoanScheduleItems => Set<LoanScheduleItem>();
     public DbSet<LoanApprovalHistory> LoanApprovalHistories => Set<LoanApprovalHistory>();
     public DbSet<LoanCollection> LoanCollections => Set<LoanCollection>();
+    public DbSet<LoanRescheduleRequest> LoanRescheduleRequests => Set<LoanRescheduleRequest>();
+    public DbSet<LoanWriteOffRequest> LoanWriteOffRequests => Set<LoanWriteOffRequest>();
+    public DbSet<LoanSettlement> LoanSettlements => Set<LoanSettlement>();
     public DbSet<RecoveryCase> RecoveryCases => Set<RecoveryCase>();
     public DbSet<SavingsAccount> SavingsAccounts => Set<SavingsAccount>();
     public DbSet<SavingsTransaction> SavingsTransactions => Set<SavingsTransaction>();
@@ -198,6 +201,102 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.LoanProduct).WithMany().HasForeignKey(x => x.LoanProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // LoanRescheduleRequest Configuration
+        builder.Entity<LoanRescheduleRequest>(e =>
+        {
+            e.ToTable("LoanRescheduleRequests");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RequestCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+            e.Property(x => x.PreviousOutstandingPrincipal).HasPrecision(18, 2);
+            e.Property(x => x.PreviousOutstandingInterest).HasPrecision(18, 2);
+            e.Property(x => x.ProposedPrincipalTotal).HasPrecision(18, 2);
+            e.Property(x => x.ProposedInterestTotal).HasPrecision(18, 2);
+            e.Property(x => x.RequestedByUserId).HasMaxLength(64);
+            e.Property(x => x.RequestedByName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ReviewedByUserId).HasMaxLength(64);
+            e.Property(x => x.ReviewedByName).HasMaxLength(120);
+            e.Property(x => x.ReviewRemarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.RequestCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.LoanId })
+                .HasDatabaseName("IX_LoanRescheduleRequests_TenantId_LoanId_Pending")
+                .IsUnique()
+                .HasFilter("[Status] = 0");
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // LoanWriteOffRequest Configuration
+        builder.Entity<LoanWriteOffRequest>(e =>
+        {
+            e.ToTable("LoanWriteOffRequests");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RequestCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.OutstandingPrincipal).HasPrecision(18, 2);
+            e.Property(x => x.OutstandingInterest).HasPrecision(18, 2);
+            e.Property(x => x.OverduePenalty).HasPrecision(18, 2);
+            e.Property(x => x.TotalOutstanding).HasPrecision(18, 2);
+            e.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RequestedByUserId).HasMaxLength(64);
+            e.Property(x => x.RequestedByName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ApprovedByUserId).HasMaxLength(64);
+            e.Property(x => x.ApprovedByName).HasMaxLength(120);
+            e.Property(x => x.ApprovalRemarks).HasMaxLength(500);
+            e.Property(x => x.VoucherNo).HasMaxLength(40);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.RequestCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.LoanId })
+                .HasDatabaseName("IX_LoanWriteOffRequests_TenantId_LoanId_Pending")
+                .IsUnique()
+                .HasFilter("[Status] = 0");
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // LoanSettlement Configuration
+        builder.Entity<LoanSettlement>(e =>
+        {
+            e.ToTable("LoanSettlements");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SettlementCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.SettlementType).HasMaxLength(20).IsRequired();
+            e.Property(x => x.OutstandingPrincipal).HasPrecision(18, 2);
+            e.Property(x => x.OutstandingInterest).HasPrecision(18, 2);
+            e.Property(x => x.OverduePenalty).HasPrecision(18, 2);
+            e.Property(x => x.Charges).HasPrecision(18, 2);
+            e.Property(x => x.RebateAmount).HasPrecision(18, 2);
+            e.Property(x => x.PrincipalPaid).HasPrecision(18, 2);
+            e.Property(x => x.InterestPaid).HasPrecision(18, 2);
+            e.Property(x => x.PenaltyPaid).HasPrecision(18, 2);
+            e.Property(x => x.ChargesPaid).HasPrecision(18, 2);
+            e.Property(x => x.TotalPaid).HasPrecision(18, 2);
+            e.Property(x => x.PaymentMethod).HasMaxLength(30).IsRequired();
+            e.Property(x => x.ReferenceNo).HasMaxLength(80);
+            e.Property(x => x.Reason).HasMaxLength(500);
+            e.Property(x => x.VoucherNo).HasMaxLength(40);
+            e.Property(x => x.ReceiptNo).HasMaxLength(40);
+            e.Property(x => x.CreatedByName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.SettlementCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.SettlementDate });
+            e.HasIndex(x => new { x.TenantId, x.LoanId });
+
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
         });
 
         // LoanScheduleItem Configuration

@@ -46,3 +46,10 @@ public enum ScheduleItemStatus
     Overdue = 3,
     Advance = 4
 }
+
+public enum LoanLifecycleRequestStatus
+{
+    Pending = 0,
+    Approved = 1,
+    Rejected = 2
+}

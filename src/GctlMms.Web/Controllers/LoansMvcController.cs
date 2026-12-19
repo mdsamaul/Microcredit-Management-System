@@ -19,17 +19,20 @@ public class LoansMvcController : Controller
     private readonly ITenantContext _tenant;
     private readonly ILoanApplicationService _loanAppService;
     private readonly ILoanDisbursementService _disbursementService;
+    private readonly ILoanLifecycleService _lifecycleService;
 
     public LoansMvcController(
         AppDbContext db,
         ITenantContext tenant,
         ILoanApplicationService loanAppService,
-        ILoanDisbursementService? disbursementService = null)
+        ILoanDisbursementService? disbursementService = null,
+        ILoanLifecycleService? lifecycleService = null)
     {
         _db = db;
         _tenant = tenant;
         _loanAppService = loanAppService;
         _disbursementService = disbursementService ?? new LoanDisbursementService(db, tenant);
+        _lifecycleService = lifecycleService ?? new LoanLifecycleService(db, tenant);
     }
 
     private bool IsHeadOfficeRole =>
@@ -475,26 +478,223 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> Closing(Guid? id = null)
+    public async Task<IActionResult> SearchEligibleLoansJson(string? search = null, CancellationToken ct = default)
+    {
+        var items = await _lifecycleService.SearchEligibleLoansAsync(search, null, ct);
+        return Json(items);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> LoanLifecycleSummaryJson(Guid id, CancellationToken ct = default)
+    {
+        var summary = await _lifecycleService.GetLoanSummaryAsync(id, ct);
+        if (summary is null) return NotFound();
+        return Json(summary);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Rescheduling(Guid? loanId = null, CancellationToken ct = default)
+    {
+        ViewData["Title"] = "Loan Rescheduling";
+        var eligible = await _lifecycleService.SearchEligibleLoansAsync(null, null, ct);
+        var requests = await _lifecycleService.GetRescheduleRequestsAsync(null, ct);
+        var selected = loanId.HasValue ? await _lifecycleService.GetLoanSummaryAsync(loanId.Value, ct) : eligible.FirstOrDefault();
+        var vm = new LoanReschedulingViewModel
+        {
+            EligibleLoans = eligible,
+            Requests = requests,
+            SelectedLoanId = selected?.LoanId,
+            SelectedLoan = selected,
+            CanApprove = _tenant.UserRole is AppRoles.Admin or AppRoles.Manager
+        };
+        return View("~/Views/Loans/Rescheduling.cshtml", vm);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> PreviewReschedule([FromBody] ReschedulePreviewRequest req, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.PreviewRescheduleAsync(req, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+        return Json(result);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    public async Task<IActionResult> SubmitReschedule(
+        Guid loanId,
+        InstallmentFrequency proposedFrequency,
+        int proposedInstallmentCount,
+        DateOnly proposedFirstInstallmentDate,
+        string reason,
+        CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.SubmitRescheduleAsync(
+            new SubmitRescheduleRequest(loanId, proposedFrequency, proposedInstallmentCount, proposedFirstInstallmentDate, reason),
+            ct);
+
+        if (!result.Succeeded)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.ErrorMessage ?? "Unable to submit rescheduling request.";
+        }
+        else
+        {
+            TempData["Success"] = $"Rescheduling request {result.RequestCode} submitted for approval.";
+        }
+        return RedirectToAction(nameof(Rescheduling), new { loanId });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> ReviewReschedule(Guid id, bool approve, string? remarks = null, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.ReviewRescheduleAsync(id, new ReviewLifecycleRequest(approve, remarks), ct);
+        if (!result.Succeeded)
+        {
+            if (result.StatusCode == 403 && result.ErrorMessage?.Contains("another branch", StringComparison.OrdinalIgnoreCase) == true)
+                return Forbid();
+            TempData["Error"] = result.ErrorMessage ?? "Unable to review rescheduling request.";
+        }
+        else
+        {
+            TempData["Success"] = $"Rescheduling request {result.RequestCode} {result.Status}.";
+        }
+        return RedirectToAction(nameof(Rescheduling));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> WriteOff(Guid? loanId = null, CancellationToken ct = default)
+    {
+        ViewData["Title"] = "Loan Write-off";
+        var eligible = await _lifecycleService.SearchEligibleLoansAsync(null, null, ct);
+        var requests = await _lifecycleService.GetWriteOffRequestsAsync(null, ct);
+        var selected = loanId.HasValue ? await _lifecycleService.GetLoanSummaryAsync(loanId.Value, ct) : eligible.FirstOrDefault();
+        var vm = new LoanWriteOffViewModel
+        {
+            EligibleLoans = eligible,
+            Requests = requests,
+            SelectedLoanId = selected?.LoanId,
+            SelectedLoan = selected,
+            CanApprove = _tenant.UserRole is AppRoles.Admin or AppRoles.Manager
+        };
+        return View("~/Views/Loans/WriteOff.cshtml", vm);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> SubmitWriteOff(
+        Guid loanId,
+        string reason,
+        string? remarks = null,
+        DateOnly? writeOffDate = null,
+        decimal overduePenalty = 0m,
+        CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.SubmitWriteOffAsync(
+            new SubmitWriteOffRequest(loanId, reason, remarks, writeOffDate, overduePenalty),
+            ct);
+
+        if (!result.Succeeded)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.ErrorMessage ?? "Unable to submit write-off request.";
+        }
+        else
+        {
+            TempData["Success"] = $"Write-off request {result.RequestCode} submitted for maker-checker approval.";
+        }
+        return RedirectToAction(nameof(WriteOff), new { loanId });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> ReviewWriteOff(Guid id, bool approve, string? remarks = null, CancellationToken ct = default)
+    {
+        var result = await _lifecycleService.ReviewWriteOffAsync(id, new ReviewLifecycleRequest(approve, remarks), ct);
+        if (!result.Succeeded)
+        {
+            if (result.StatusCode == 403 && result.ErrorMessage?.Contains("another branch", StringComparison.OrdinalIgnoreCase) == true)
+                return Forbid();
+            TempData["Error"] = result.ErrorMessage ?? "Unable to process write-off request.";
+        }
+        else
+        {
+            var vMsg = string.IsNullOrEmpty(result.VoucherNo) ? "" : $" (Voucher: {result.VoucherNo})";
+            TempData["Success"] = $"Write-off request {result.RequestCode} {result.Status}{vMsg}.";
+        }
+        return RedirectToAction(nameof(WriteOff));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Closing(Guid? id = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Settlement & Closure";
-        var activeLoans = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Include(l => l.LoanProduct)
-            .Include(l => l.ScheduleItems)
-            .Where(l => l.Status == LoanStatus.Active)
-            .OrderBy(l => l.LoanCode)
-            .ToListAsync();
+        var activeLoans = await _lifecycleService.SearchEligibleLoansAsync(null, null, ct);
+        var settlements = await _lifecycleService.GetSettlementsAsync(null, ct);
 
-        var closedLoans = await _db.Loans.AsNoTracking()
+        var closedQ = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
-            .Where(l => l.Status == LoanStatus.Closed)
+            .Where(l => l.Status == LoanStatus.Closed);
+        if (IsBranchLocked)
+            closedQ = closedQ.Where(l => l.BranchId == _tenant.BranchId!.Value);
+
+        var closedLoans = await closedQ
             .OrderByDescending(l => l.ClosedDate)
-            .ToListAsync();
+            .Take(100)
+            .Select(l => new ClosedLoanSummaryRow(
+                l.Id,
+                l.LoanCode,
+                l.Member != null ? l.Member.FullName : string.Empty,
+                l.ApprovedAmount,
+                l.ClosedDate))
+            .ToListAsync(ct);
 
-        ViewBag.SelectedLoanId = id;
-        ViewBag.ClosedLoans = closedLoans;
-        return View("~/Views/Loans/Closing.cshtml", activeLoans);
+        var vm = new LoanSettlementViewModel
+        {
+            EligibleLoans = activeLoans,
+            Settlements = settlements,
+            ClosedLoans = closedLoans,
+            SelectedLoanId = id
+        };
+        return View("~/Views/Loans/Closing.cshtml", vm);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> SettlementQuoteJson(
+        Guid loanId,
+        bool isEarlyClosure = false,
+        decimal rebatePercent = 0m,
+        decimal charges = 0m,
+        decimal overduePenalty = 0m,
+        CancellationToken ct = default)
+    {
+        var quote = await _lifecycleService.CalculateSettlementQuoteAsync(
+            new SettlementQuoteRequest(loanId, isEarlyClosure, rebatePercent, charges, overduePenalty),
+            ct);
+        if (!quote.Succeeded)
+            return StatusCode(quote.StatusCode, new { message = quote.ErrorMessage });
+        return Json(quote);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> SettlementReceipt(Guid id, CancellationToken ct = default)
+    {
+        var dto = await _lifecycleService.GetSettlementReceiptAsync(id, ct);
+        if (dto is null) return NotFound();
+        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
+        ViewData["Title"] = $"Loan Settlement Receipt — {dto.SettlementCode}";
+        return View("~/Views/Loans/SettlementReceipt.cshtml", new LoanSettlementReceiptViewModel
+        {
+            Settlement = dto,
+            TenantName = tenant?.NameEn ?? "GCTL Microcredit",
+            MraLicense = tenant?.MraLicenseNumber
+        });
     }
 
     [HttpGet]
@@ -547,95 +747,43 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
-    public async Task<IActionResult> CloseLoan(Guid id, bool isEarlyClosure, decimal rebatePercent, decimal otherCharges)
+    public async Task<IActionResult> CloseLoan(
+        Guid id,
+        bool isEarlyClosure = false,
+        decimal rebatePercent = 0m,
+        decimal otherCharges = 0m,
+        decimal overduePenalty = 0m,
+        bool isPartial = false,
+        decimal? partialAmount = null,
+        string paymentMethod = "Cash",
+        DateOnly? settlementDate = null,
+        string? referenceNo = null,
+        string? reason = null,
+        CancellationToken ct = default)
     {
-        var loan = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null || loan.Status != LoanStatus.Active)
+        var result = await _lifecycleService.SettleLoanAsync(
+            new PostSettlementRequest(
+                id,
+                isPartial,
+                partialAmount,
+                isEarlyClosure,
+                rebatePercent,
+                otherCharges,
+                overduePenalty,
+                paymentMethod,
+                settlementDate,
+                referenceNo,
+                reason),
+            ct);
+
+        if (!result.Succeeded)
         {
-            TempData["Error"] = "Only Active loans can be closed.";
-            return RedirectToAction(nameof(Index));
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.ErrorMessage ?? "Unable to post loan settlement.";
+            return RedirectToAction(nameof(Closing), new { id });
         }
 
-        var unpaid = loan.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).ToList();
-        var remPrincipal = Math.Round(unpaid.Sum(s => Math.Max(0m, s.PrincipalDue - s.PrincipalPaid)), 2, MidpointRounding.AwayFromZero);
-        var remInt = unpaid.Sum(s => Math.Max(0m, s.InterestDue - s.InterestPaid));
-        var rebate = isEarlyClosure ? Math.Round(remInt * Math.Clamp(rebatePercent, 0m, 100m) / 100m, 2, MidpointRounding.AwayFromZero) : 0m;
-        var netInterest = Math.Round(Math.Max(0m, remInt - rebate), 2, MidpointRounding.AwayFromZero);
-        var charges = Math.Round(Math.Max(0m, otherCharges), 2, MidpointRounding.AwayFromZero);
-        var totalCollected = Math.Round(remPrincipal + netInterest + charges, 2, MidpointRounding.AwayFromZero);
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-
-        foreach (var row in unpaid)
-        {
-            row.PrincipalPaid = row.PrincipalDue;
-            row.InterestPaid = row.InterestDue;
-            row.TotalPaid = row.TotalDue;
-            row.PaidDate = today;
-            row.Status = ScheduleItemStatus.Paid;
-        }
-
-        loan.EarlyClosureRebate = rebate;
-        loan.ClosedDate = today;
-        loan.Status = LoanStatus.Closed;
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = loan.BranchId,
-            Module = "Loan Management",
-            Action = isEarlyClosure ? "Early Loan Settlement & Closure" : "Closed Loan",
-            RefId = loan.LoanCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
-            Details = $"Closed {loan.LoanCode}: Principal={remPrincipal:N2}, NetInterest={netInterest:N2}, Rebate={rebate:N2}, Charges={charges:N2}"
-        });
-
-        if (totalCollected > 0m)
-        {
-            var coa = await _db.ChartOfAccounts.AsNoTracking()
-                .Where(a => a.AccountCode == "1010" || a.AccountCode == "1030" || a.AccountCode == "4010" || a.AccountCode == "4030")
-                .ToDictionaryAsync(a => a.AccountCode, a => a.Id);
-
-            if (coa.TryGetValue("1010", out var cashAccId) && coa.TryGetValue("1030", out var portfolioAccId))
-            {
-                var lines = new List<VoucherLine>
-                {
-                    new() { TenantId = _tenant.TenantId, AccountId = cashAccId, Debit = totalCollected, Credit = 0m, Memo = $"Loan settlement {loan.LoanCode}" }
-                };
-                if (remPrincipal > 0m)
-                    lines.Add(new() { TenantId = _tenant.TenantId, AccountId = portfolioAccId, Debit = 0m, Credit = remPrincipal, Memo = $"Principal settled ({loan.LoanCode})" });
-
-                var interestCredit = netInterest + (charges > 0m && !coa.ContainsKey("4030") ? charges : 0m);
-                if (interestCredit > 0m && coa.TryGetValue("4010", out var intAccId))
-                    lines.Add(new() { TenantId = _tenant.TenantId, AccountId = intAccId, Debit = 0m, Credit = interestCredit, Memo = $"Interest settled ({loan.LoanCode})" });
-
-                if (charges > 0m && coa.TryGetValue("4030", out var penAccId))
-                    lines.Add(new() { TenantId = _tenant.TenantId, AccountId = penAccId, Debit = 0m, Credit = charges, Memo = $"Closure charges ({loan.LoanCode})" });
-
-                var totalCr = lines.Sum(l => l.Credit);
-                if (Math.Abs(totalCollected - totalCr) < 0.01m)
-                {
-                    _db.Vouchers.Add(new Voucher
-                    {
-                        TenantId = _tenant.TenantId,
-                        BranchId = loan.BranchId,
-                        VoucherNo = await NextVoucherNoAsync(VoucherType.RV),
-                        VoucherType = VoucherType.RV,
-                        PostingDate = today,
-                        Narration = $"Loan Settlement & Closure — {loan.LoanCode}",
-                        TotalDebit = totalCollected,
-                        TotalCredit = totalCr,
-                        Status = VoucherStatus.Posted,
-                        PostedBy = _tenant.UserName ?? "system",
-                        Lines = lines
-                    });
-                }
-            }
-        }
-
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Loan {loan.LoanCode} settled & closed (Rebate: ৳ {rebate:N2}).";
+        TempData["Success"] = $"Settlement {result.SettlementCode} posted (৳ {result.TotalPaid:N2}, Voucher: {result.VoucherNo}).";
         return RedirectToAction(nameof(Closing));
     }
 
