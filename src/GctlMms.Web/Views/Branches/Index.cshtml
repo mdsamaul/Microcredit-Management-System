@@ -1,7 +1,10 @@
-@model List<GctlMms.Web.Controllers.BranchDirectoryRow>
+@model GctlMms.Web.Models.BranchViewModel
 @{
-    var canManage = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
-                 || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager);
+    var canManage = (User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+                  || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager))
+                 && !Model.IsBranchLocked;
+    var canEditBranch = User.IsInRole(GctlMms.Domain.Enums.AppRoles.Admin)
+                     || User.IsInRole(GctlMms.Domain.Enums.AppRoles.Manager);
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -17,37 +20,58 @@
     }
 </div>
 
+<div id="branch-alert-host"></div>
+
 <div class="row g-3 mb-4">
     <div class="col-6 col-md-3">
         <div class="kpi-card kpi-blue h-100">
-            <div><div class="kpi-label">TOTAL BRANCHES</div><div class="kpi-value">@ViewBag.TotalBranches</div></div>
+            <div><div class="kpi-label">TOTAL BRANCHES</div><div class="kpi-value" id="kpi-total-branches">@Model.TotalBranches</div></div>
             <div class="kpi-icon"><i class="fa-solid fa-building"></i></div>
         </div>
     </div>
     <div class="col-6 col-md-3">
         <div class="kpi-card kpi-green h-100">
-            <div><div class="kpi-label">ACTIVE BRANCHES</div><div class="kpi-value">@ViewBag.ActiveBranches</div></div>
+            <div><div class="kpi-label">ACTIVE BRANCHES</div><div class="kpi-value" id="kpi-active-branches">@Model.ActiveBranches</div></div>
             <div class="kpi-icon"><i class="fa-solid fa-circle-check"></i></div>
         </div>
     </div>
     <div class="col-6 col-md-3">
         <div class="kpi-card kpi-blue h-100">
-            <div><div class="kpi-label">TOTAL NETWORK MEMBERS</div><div class="kpi-value">@ViewBag.TotalMembers</div></div>
+            <div><div class="kpi-label">TOTAL NETWORK MEMBERS</div><div class="kpi-value" id="kpi-total-members">@Model.TotalMembers</div></div>
             <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
         </div>
     </div>
     <div class="col-6 col-md-3">
         <div class="kpi-card kpi-amber h-100">
-            <div><div class="kpi-label">GROSS LOAN PORTFOLIO</div><div class="kpi-value">&#2547; @(((decimal)ViewBag.GrossPortfolio).ToString("N2"))</div></div>
+            <div><div class="kpi-label">GROSS LOAN PORTFOLIO</div><div class="kpi-value" id="kpi-gross-portfolio">&#2547; @Model.GrossPortfolio.ToString("N2")</div></div>
             <div class="kpi-icon"><i class="fa-solid fa-hand-holding-dollar"></i></div>
         </div>
     </div>
 </div>
 
 <div class="mms-card">
-    <div class="mms-card-header">
-        <h6>Accessible Branches (@Model.Count)</h6>
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0">Accessible Branches (<span id="branch-count-badge">@Model.TotalCount</span>)</h6>
+        <form id="branch-filter-form" class="d-flex align-items-center flex-wrap gap-2" method="get" asp-action="Index">
+            <div class="input-group input-group-sm" style="width: 240px;">
+                <span class="input-group-text bg-white"><i class="fa-solid fa-magnifying-glass text-muted"></i></span>
+                <input type="text" id="branch-search-input" name="search" value="@Model.Search" class="form-control" placeholder="Search code, name, manager, phone..." />
+            </div>
+            <select id="branch-status-filter" name="status" class="form-select form-select-sm" style="width: 140px;">
+                <option value="" selected="@(string.IsNullOrEmpty(Model.Status))">All Status</option>
+                <option value="active" selected="@(Model.Status == "active")">Active</option>
+                <option value="inactive" selected="@(Model.Status == "inactive")">Inactive</option>
+            </select>
+            <button type="button" id="branch-reset-btn" class="btn btn-outline-secondary btn-sm" title="Reset Filters">
+                <i class="fa-solid fa-rotate-left"></i>
+            </button>
+        </form>
     </div>
+
+    <div id="branch-loading-bar" class="d-none px-3 py-2 bg-light border-bottom small text-muted">
+        <i class="fa-solid fa-spinner fa-spin me-1"></i>Loading branches...
+    </div>
+
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
             <thead>
@@ -63,110 +87,254 @@
                     <th>Actions</th>
                 </tr>
             </thead>
-            <tbody>
-                @foreach (var r in Model)
+            <tbody id="branch-table-body">
+                @if (Model.Branches.Count == 0)
                 {
-                    var b = r.Branch;
                     <tr>
-                        <td>
-                            <code>@b.BranchCode</code>
-                            <span class="xsmall text-muted">(@b.ShortCode)</span>
-                        </td>
-                        <td>
-                            <div class="fw-semibold">@b.NameEn</div>
-                            <div class="xsmall text-muted">@b.NameBn &bull; @b.Address</div>
-                        </td>
-                        <td class="small">
-                            <div>@b.ManagerName</div>
-                            <div class="xsmall text-muted">@(string.IsNullOrWhiteSpace(b.Phone) ? "-" : b.Phone)</div>
-                        </td>
-                        <td class="small">@b.OpenedDate.ToString("dd-MM-yyyy")</td>
-                        <td class="num-col fw-semibold">@r.MemberCount</td>
-                        <td class="num-col fw-semibold text-navy">&#2547; @r.Outstanding.ToString("N2")</td>
-                        <td class="num-col text-success">&#2547; @r.CashBalance.ToString("N2")</td>
-                        <td>
-                            <span class="status-badge @(b.IsActive ? "badge-active" : "badge-inactive")">
-                                @(b.IsActive ? "Active" : "Inactive")
-                            </span>
-                        </td>
-                        <td>
-                            <div class="btn-group btn-group-sm">
-                                <a asp-controller="MembersMvc" asp-action="Index" asp-route-branchId="@b.Id" class="btn btn-outline-navy" title="Filter Branch Members">
-                                    <i class="fa-solid fa-filter"></i>
-                                </a>
-                                @if (canManage)
-                                {
-                                    <button type="button" class="btn btn-outline-secondary edit-branch-btn"
-                                            data-id="@b.Id" data-code="@b.BranchCode" data-name="@b.NameEn" data-namebn="@b.NameBn"
-                                            data-manager="@b.ManagerName" data-phone="@b.Phone" data-address="@b.Address" data-active="@b.IsActive.ToString().ToLower()"
-                                            title="Edit">
-                                        <i class="fa-solid fa-pen"></i>
-                                    </button>
-                                }
-                            </div>
-                        </td>
+                        <td colspan="9" class="text-center text-muted py-4">No branches match your current filter.</td>
                     </tr>
+                }
+                else
+                {
+                    @foreach (var b in Model.Branches)
+                    {
+                        <tr>
+                            <td>
+                                <code>@b.BranchCode</code>
+                                <span class="xsmall text-muted">(@b.ShortCode)</span>
+                            </td>
+                            <td>
+                                <div class="fw-semibold">@b.NameEn</div>
+                                <div class="xsmall text-muted">@b.NameBn &bull; @b.Address</div>
+                            </td>
+                            <td class="small">
+                                <div>@b.ManagerName</div>
+                                <div class="xsmall text-muted">@(string.IsNullOrWhiteSpace(b.Phone) ? "-" : b.Phone)</div>
+                            </td>
+                            <td class="small">@b.OpenedDate.ToString("dd-MM-yyyy")</td>
+                            <td class="num-col fw-semibold">@b.MemberCount</td>
+                            <td class="num-col fw-semibold text-navy">&#2547; @b.OutstandingPortfolio.ToString("N2")</td>
+                            <td class="num-col text-success">&#2547; @b.CashBalance.ToString("N2")</td>
+                            <td>
+                                <span class="status-badge @(b.IsActive ? "badge-active" : "badge-inactive")">
+                                    @(b.IsActive ? "Active" : "Inactive")
+                                </span>
+                            </td>
+                            <td>
+                                <div class="btn-group btn-group-sm">
+                                    <button type="button" class="btn btn-outline-primary view-branch-btn"
+                                            data-id="@b.Id" title="Branch Details">
+                                        <i class="fa-solid fa-eye"></i>
+                                    </button>
+                                    <a asp-controller="MembersMvc" asp-action="Index" asp-route-branchId="@b.Id" class="btn btn-outline-navy" title="Filter Branch Members">
+                                        <i class="fa-solid fa-filter"></i>
+                                    </a>
+                                    @if (canEditBranch)
+                                    {
+                                        <button type="button" class="btn btn-outline-secondary edit-branch-btn"
+                                                data-id="@b.Id" data-code="@b.BranchCode" data-name="@b.NameEn" data-namebn="@b.NameBn"
+                                                data-manager="@b.ManagerName" data-phone="@b.Phone" data-address="@b.Address" data-active="@b.IsActive.ToString().ToLower()"
+                                                title="Edit">
+                                            <i class="fa-solid fa-pen"></i>
+                                        </button>
+                                        <button type="button" class="btn @(b.IsActive ? "btn-outline-warning" : "btn-outline-success") toggle-branch-btn"
+                                                data-id="@b.Id" data-code="@b.BranchCode" data-name="@b.NameEn" data-next-active="@((!b.IsActive).ToString().ToLower())"
+                                                title="@(b.IsActive ? "Deactivate Branch" : "Activate Branch")">
+                                            <i class="fa-solid @(b.IsActive ? "fa-ban" : "fa-check")"></i>
+                                        </button>
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                    }
                 }
             </tbody>
         </table>
     </div>
+
+    <div class="d-flex justify-content-between align-items-center px-3 py-2 border-top small text-muted flex-wrap gap-2" id="branch-pagination-bar">
+        <div id="branch-page-info">
+            Page @Model.Page of @Model.TotalPages (@Model.TotalCount total)
+        </div>
+        <div class="btn-group btn-group-sm" id="branch-page-buttons">
+            <button type="button" class="btn btn-outline-secondary branch-page-btn" data-page="@(Model.Page - 1)" disabled="@(Model.Page <= 1)">
+                <i class="fa-solid fa-chevron-left"></i> Prev
+            </button>
+            <button type="button" class="btn btn-outline-secondary branch-page-btn" data-page="@(Model.Page + 1)" disabled="@(Model.Page >= Model.TotalPages)">
+                Next <i class="fa-solid fa-chevron-right"></i>
+            </button>
+        </div>
+    </div>
 </div>
 
-@if (canManage)
-{
-    <!-- Create Branch Modal -->
-    <div class="modal fade" id="addBranchModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header bg-navy text-white">
-                    <h5 class="modal-title">Create Branch</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+<form id="branch-antiforgery-form" class="d-none">
+    @Html.AntiForgeryToken()
+</form>
+
+<!-- Branch Details Modal -->
+<div class="modal fade" id="branchDetailsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title"><i class="fa-solid fa-building me-2"></i>Branch Details &mdash; <span id="db-code"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div id="db-loading" class="text-center py-4 d-none">
+                    <i class="fa-solid fa-spinner fa-spin me-2"></i>Loading branch details...
                 </div>
-                <form asp-controller="BranchesMvc" asp-action="Create" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="modal-body">
-                        <div class="row g-2">
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">Code *</label>
-                                <input name="shortCode" class="form-control form-control-sm text-uppercase" placeholder="e.g., RJ" maxlength="4" required />
+                <div id="db-error" class="alert alert-danger d-none"></div>
+                <div id="db-content">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <div class="small text-muted">Branch Name</div>
+                            <div class="fw-semibold" id="db-name"></div>
+                            <div class="xsmall text-muted" id="db-namebn"></div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="small text-muted">Short Code</div>
+                            <div class="fw-semibold" id="db-shortcode"></div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="small text-muted">Status</div>
+                            <div id="db-status"></div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">Branch Manager</div>
+                            <div class="fw-semibold" id="db-manager"></div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">Phone</div>
+                            <div id="db-phone"></div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="small text-muted">Opened Date</div>
+                            <div id="db-opened"></div>
+                        </div>
+                        <div class="col-12">
+                            <div class="small text-muted">Address</div>
+                            <div id="db-address"></div>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 border rounded bg-light">
+                                <div class="xsmall text-muted">Members (Active)</div>
+                                <div class="fw-bold" id="db-members">0</div>
                             </div>
-                            <div class="col-md-8">
-                                <label class="form-label small fw-semibold">Branch Name (EN) *</label>
-                                <input name="nameEn" class="form-control form-control-sm" placeholder="e.g., Rajshahi Branch" required />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 border rounded bg-light">
+                                <div class="xsmall text-muted">Active Loans</div>
+                                <div class="fw-bold" id="db-loans">0</div>
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Branch Name (BN)</label>
-                                <input name="nameBn" class="form-control form-control-sm" placeholder="যেমন: রাজশাহী শাখা" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 border rounded bg-light">
+                                <div class="xsmall text-muted">Savings Accounts</div>
+                                <div class="fw-bold" id="db-savings-count">0</div>
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Manager *</label>
-                                <input name="managerName" class="form-control form-control-sm" required />
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Phone</label>
-                                <input name="phone" class="form-control form-control-sm" placeholder="017XX-XXXXXX" />
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Status</label>
-                                <select name="isActive" class="form-select form-select-sm">
-                                    <option value="true" selected>Active</option>
-                                    <option value="false">Inactive</option>
-                                </select>
-                            </div>
-                            <div class="col-12">
-                                <label class="form-label small fw-semibold">Address *</label>
-                                <input name="address" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 border rounded bg-light">
+                                <div class="xsmall text-muted">Cash (1010)</div>
+                                <div class="fw-bold text-success" id="db-cash">&#2547; 0.00</div>
                             </div>
                         </div>
                     </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-navy btn-sm">Save</button>
+
+                    <h6 class="small fw-bold text-uppercase text-muted mb-2">Assigned Users</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Full Name</th>
+                                    <th>Username</th>
+                                    <th>Email</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="db-users-body">
+                                <tr><td colspan="4" class="text-center text-muted">No users assigned.</td></tr>
+                            </tbody>
+                        </table>
                     </div>
-                </form>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>
+</div>
+
+@if (canEditBranch)
+{
+    @if (canManage)
+    {
+        <!-- Create Branch Modal -->
+        <div class="modal fade" id="addBranchModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-lg modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header bg-navy text-white">
+                        <h5 class="modal-title">Create Branch</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    </div>
+                    <form asp-controller="BranchesMvc" asp-action="Create" method="post">
+                        @Html.AntiForgeryToken()
+                        <div class="modal-body">
+                            <div class="row g-2">
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Branch Code (Optional)</label>
+                                    <input name="branchCode" class="form-control form-control-sm text-uppercase" placeholder="Auto (e.g., BR-04)" maxlength="20" />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Short Code *</label>
+                                    <input name="shortCode" class="form-control form-control-sm text-uppercase" placeholder="e.g., RJ" maxlength="10" required />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Opened Date</label>
+                                    <input name="openedDate" type="date" class="form-control form-control-sm" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold">Branch Name (EN) *</label>
+                                    <input name="nameEn" class="form-control form-control-sm" placeholder="e.g., Rajshahi Branch" required />
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold">Branch Name (BN)</label>
+                                    <input name="nameBn" class="form-control form-control-sm" placeholder="যেমন: রাজশাহী শাখা" />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Manager *</label>
+                                    <input name="managerName" class="form-control form-control-sm" required />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Phone</label>
+                                    <input name="phone" class="form-control form-control-sm" placeholder="017XX-XXXXXX" />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small fw-semibold">Status</label>
+                                    <select name="isActive" class="form-select form-select-sm">
+                                        <option value="true" selected>Active</option>
+                                        <option value="false">Inactive</option>
+                                    </select>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label small fw-semibold">Address *</label>
+                                    <input name="address" class="form-control form-control-sm" required />
+                                </div>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                            <button type="submit" class="btn btn-navy btn-sm">Save</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    }
 
     <!-- Edit Branch Modal -->
     <div class="modal fade" id="editBranchModal" tabindex="-1" aria-hidden="true">
@@ -194,8 +362,8 @@
                                 <input name="managerName" id="eb-manager" class="form-control form-control-sm" required />
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Phone *</label>
-                                <input name="phone" id="eb-phone" class="form-control form-control-sm" required />
+                                <label class="form-label small fw-semibold">Phone</label>
+                                <input name="phone" id="eb-phone" class="form-control form-control-sm" />
                             </div>
                             <div class="col-12">
                                 <label class="form-label small fw-semibold">Address *</label>
@@ -217,22 +385,15 @@
             </div>
         </div>
     </div>
+}
 
-    @section Scripts {
+@section Scripts {
     <script>
-        document.querySelectorAll('.edit-branch-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                document.getElementById('eb-id').value = btn.dataset.id;
-                document.getElementById('eb-code').textContent = btn.dataset.code;
-                document.getElementById('eb-name').value = btn.dataset.name;
-                document.getElementById('eb-namebn').value = btn.dataset.namebn;
-                document.getElementById('eb-manager').value = btn.dataset.manager;
-                document.getElementById('eb-phone').value = btn.dataset.phone;
-                document.getElementById('eb-address').value = btn.dataset.address;
-                document.getElementById('eb-active').checked = btn.dataset.active === 'true';
-                bootstrap.Modal.getOrCreateInstance(document.getElementById('editBranchModal')).show();
-            });
-        });
+        window.__branchConfig = {
+            canEdit: @canEditBranch.ToString().ToLower(),
+            currentPage: @Model.Page,
+            pageSize: @Model.PageSize
+        };
     </script>
-    }
+    <script src="~/js/branches.js" asp-append-version="true"></script>
 }

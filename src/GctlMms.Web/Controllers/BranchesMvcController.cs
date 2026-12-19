@@ -1,121 +1,132 @@
 using GctlMms.Application.Common.Interfaces;
-using GctlMms.Domain.Entities;
+using GctlMms.Application.DTOs;
 using GctlMms.Domain.Enums;
-using GctlMms.Infrastructure.Persistence;
+using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace GctlMms.Web.Controllers;
 
 [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
 public class BranchesMvcController : Controller
 {
-    private readonly AppDbContext _db;
-    private readonly ITenantContext _tenant;
+    private readonly IBranchService _branchService;
 
-    public BranchesMvcController(AppDbContext db, ITenantContext tenant)
+    public BranchesMvcController(IBranchService branchService)
     {
-        _db = db;
-        _tenant = tenant;
+        _branchService = branchService;
     }
 
-    public async Task<IActionResult> Index()
+    [HttpGet]
+    public async Task<IActionResult> Index(string? search = null, string? status = null, int page = 1, int pageSize = 10, CancellationToken ct = default)
     {
         ViewData["Title"] = "Branch Management";
-        var branches = await _db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
-        var members = await _db.Members.AsNoTracking().ToListAsync();
-        var loans = await _db.Loans.AsNoTracking().Include(l => l.ScheduleItems).ToListAsync();
-        var savings = await _db.SavingsAccounts.AsNoTracking().ToListAsync();
-        var cashAcc = await _db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(c => c.AccountCode == "1010");
-        var cashByBranch = cashAcc is null
-            ? new Dictionary<Guid, decimal>()
-            : await _db.VoucherLines.AsNoTracking()
-                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
-                .GroupBy(l => l.Voucher!.BranchId)
-                .Select(g => new { BranchId = g.Key, Bal = g.Sum(x => x.Debit - x.Credit) })
-                .ToDictionaryAsync(x => x.BranchId, x => x.Bal);
+        var dto = await _branchService.GetBranchesAsync(new BranchFilterRequest(search, status, page, pageSize), ct);
+        var vm = BranchViewModel.FromDto(dto, search, status);
+        return View("~/Views/Branches/Index.cshtml", vm);
+    }
 
-        var rows = branches.Select(b =>
-        {
-            var bActiveLoans = loans.Where(l => l.BranchId == b.Id && l.Status == LoanStatus.Active).ToList();
-            var outstanding = bActiveLoans.Sum(l => l.ScheduleItems.Sum(s => s.PrincipalDue - s.PrincipalPaid));
-            var savTotal = savings.Where(s => s.BranchId == b.Id).Sum(s => s.Balance);
-            var cashBal = cashByBranch.GetValueOrDefault(b.Id, 0m);
-            return new BranchDirectoryRow(
-                b,
-                members.Count(m => m.BranchId == b.Id),
-                bActiveLoans.Count,
-                outstanding,
-                savTotal,
-                cashBal
-            );
-        }).ToList();
+    [HttpGet]
+    public async Task<IActionResult> ListJson(string? search = null, string? status = null, int page = 1, int pageSize = 10, CancellationToken ct = default)
+    {
+        var dto = await _branchService.GetBranchesAsync(new BranchFilterRequest(search, status, page, pageSize), ct);
+        return Json(dto);
+    }
 
-        ViewBag.TotalBranches = branches.Count;
-        ViewBag.ActiveBranches = branches.Count(b => b.IsActive);
-        ViewBag.TotalMembers = members.Count;
-        ViewBag.GrossPortfolio = rows.Sum(r => r.Outstanding);
+    [HttpGet]
+    public async Task<IActionResult> Details(Guid id, CancellationToken ct = default)
+    {
+        var details = await _branchService.GetDetailsAsync(id, ct);
+        if (details is null)
+            return NotFound(new { message = "Branch not found or access denied." });
 
-        return View("~/Views/Branches/Index.cshtml", rows);
+        return Json(details);
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> Create(string shortCode, string nameEn, string? nameBn, string address, string? phone, string managerName, bool isActive = true)
+    public async Task<IActionResult> Create(
+        string? branchCode,
+        string shortCode,
+        string nameEn,
+        string? nameBn,
+        string address,
+        string? phone,
+        string managerName,
+        DateOnly? openedDate = null,
+        bool isActive = true,
+        CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(shortCode) || string.IsNullOrWhiteSpace(nameEn))
+        var req = new CreateBranchRequest(
+            branchCode ?? string.Empty,
+            shortCode ?? string.Empty,
+            nameEn ?? string.Empty,
+            nameBn ?? string.Empty,
+            address ?? string.Empty,
+            phone ?? string.Empty,
+            managerName ?? string.Empty,
+            openedDate);
+
+        var result = await _branchService.CreateAsync(req, ct);
+        if (!result.Succeeded)
         {
-            TempData["Error"] = "Branch Code and Name are required.";
+            TempData["Error"] = result.ErrorMessage ?? "Failed to create branch.";
             return RedirectToAction(nameof(Index));
         }
 
-        var sc = shortCode.Trim().ToUpperInvariant();
-        var seq = await _db.Branches.CountAsync() + 1;
-        var code = $"BR-{seq:D2}";
-        while (await _db.Branches.AnyAsync(b => b.BranchCode == code))
+        if (!isActive && result.Branch is not null)
         {
-            seq++;
-            code = $"BR-{seq:D2}";
+            await _branchService.ToggleStatusAsync(result.Branch.Id, false, ct);
         }
 
-        _db.Branches.Add(new Branch
-        {
-            TenantId = _tenant.TenantId,
-            BranchCode = code,
-            ShortCode = sc,
-            NameEn = nameEn.Trim(),
-            NameBn = string.IsNullOrWhiteSpace(nameBn) ? nameEn.Trim() : nameBn.Trim(),
-            Address = (address ?? "").Trim(),
-            Phone = (phone ?? "").Trim(),
-            ManagerName = (managerName ?? "").Trim(),
-            IsActive = isActive
-        });
-        await _db.SaveChangesAsync();
-        TempData["Success"] = $"Branch {code} ({sc}) created successfully.";
+        TempData["Success"] = $"Branch {result.Branch!.BranchCode} ({result.Branch.ShortCode}) created successfully.";
         return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> Edit(Guid id, string nameEn, string nameBn, string address, string phone, string managerName, bool isActive)
+    public async Task<IActionResult> Edit(
+        Guid id,
+        string nameEn,
+        string? nameBn,
+        string address,
+        string? phone,
+        string managerName,
+        bool isActive = false,
+        CancellationToken ct = default)
     {
-        var b = await _db.Branches.FirstOrDefaultAsync(x => x.Id == id);
-        if (b is null) return NotFound();
+        var req = new UpdateBranchRequest(
+            nameEn ?? string.Empty,
+            nameBn ?? string.Empty,
+            address ?? string.Empty,
+            phone ?? string.Empty,
+            managerName ?? string.Empty,
+            isActive);
 
-        b.NameEn = nameEn.Trim();
-        b.NameBn = string.IsNullOrWhiteSpace(nameBn) ? nameEn.Trim() : nameBn.Trim();
-        b.Address = (address ?? "").Trim();
-        b.Phone = (phone ?? "").Trim();
-        b.ManagerName = (managerName ?? "").Trim();
-        b.IsActive = isActive;
-        await _db.SaveChangesAsync();
+        var result = await _branchService.UpdateAsync(id, req, ct);
+        if (!result.Succeeded)
+        {
+            TempData["Error"] = result.ErrorMessage ?? "Failed to update branch.";
+            return RedirectToAction(nameof(Index));
+        }
 
-        TempData["Success"] = $"Branch {b.BranchCode} updated.";
+        TempData["Success"] = $"Branch {result.Branch!.BranchCode} updated.";
         return RedirectToAction(nameof(Index));
     }
-}
 
-public record BranchDirectoryRow(Branch Branch, int MemberCount, int ActiveLoanCount, decimal Outstanding, decimal Savings, decimal CashBalance);
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> ToggleStatus(Guid id, bool isActive, CancellationToken ct = default)
+    {
+        var result = await _branchService.ToggleStatusAsync(id, isActive, ct);
+        if (!result.Succeeded)
+        {
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage ?? "Unable to update branch status." });
+        }
+
+        return Json(new { succeeded = true, branch = result.Branch });
+    }
+}
