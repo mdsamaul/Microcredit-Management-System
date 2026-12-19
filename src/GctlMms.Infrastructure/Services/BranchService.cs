@@ -112,7 +112,7 @@ public sealed class BranchService : IBranchService
         var cashByBranch = cashAcc is null
             ? new Dictionary<Guid, decimal>()
             : await _db.VoucherLines.AsNoTracking()
-                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted && accessibleIds.Contains(l.Voucher.BranchId))
+                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed) && accessibleIds.Contains(l.Voucher.BranchId))
                 .GroupBy(l => l.Voucher!.BranchId)
                 .Select(g => new { BranchId = g.Key, Balance = g.Sum(x => x.Debit - x.Credit) })
                 .ToDictionaryAsync(x => x.BranchId, x => x.Balance, ct);
@@ -208,7 +208,7 @@ public sealed class BranchService : IBranchService
         var cashBalance = cashAcc is null
             ? 0m
             : await _db.VoucherLines.AsNoTracking()
-                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted && l.Voucher.BranchId == id)
+                .Where(l => l.AccountId == cashAcc.Id && l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed) && l.Voucher.BranchId == id)
                 .SumAsync(l => (decimal?)(l.Debit - l.Credit), ct) ?? 0m;
 
         var assignedUsers = await _db.Users.AsNoTracking()
@@ -276,8 +276,9 @@ public sealed class BranchService : IBranchService
             return new BranchOperationResult(false, "Branch Address is required.", 400);
         }
 
+        var isAutoCode = string.IsNullOrWhiteSpace(request.BranchCode);
         var branchCode = (request.BranchCode ?? string.Empty).Trim().ToUpperInvariant();
-        if (string.IsNullOrWhiteSpace(branchCode))
+        if (isAutoCode)
         {
             var seq = await _db.Branches.CountAsync(ct) + 1;
             branchCode = $"BR-{seq:D2}";
@@ -307,36 +308,63 @@ public sealed class BranchService : IBranchService
             return new BranchOperationResult(false, $"Short code '{shortCode}' already exists.", 409);
         }
 
-        var branch = new Branch
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            TenantId = _tenant.TenantId,
-            BranchCode = branchCode,
-            ShortCode = shortCode,
-            NameEn = nameEn,
-            NameBn = string.IsNullOrWhiteSpace(request.NameBn) ? nameEn : request.NameBn.Trim(),
-            Address = address,
-            Phone = phone,
-            ManagerName = managerName,
-            OpenedDate = request.OpenedDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
-            IsActive = true
-        };
+            var branch = new Branch
+            {
+                TenantId = _tenant.TenantId,
+                BranchCode = branchCode,
+                ShortCode = shortCode,
+                NameEn = nameEn,
+                NameBn = string.IsNullOrWhiteSpace(request.NameBn) ? nameEn : request.NameBn.Trim(),
+                Address = address,
+                Phone = phone,
+                ManagerName = managerName,
+                OpenedDate = request.OpenedDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
+                IsActive = true
+            };
 
-        _db.Branches.Add(branch);
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = branch.Id,
-            Module = "Branch Management",
-            Action = "Created Branch",
-            RefId = branch.BranchCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Admin,
-            Details = $"Created branch {branch.NameEn} ({branch.BranchCode} / {branch.ShortCode})"
-        });
+            var audit = new AuditLog
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = branch.Id,
+                Module = "Branch Management",
+                Action = "Created Branch",
+                RefId = branch.BranchCode,
+                ActorName = _tenant.UserName ?? "system",
+                ActorRole = _tenant.UserRole ?? AppRoles.Admin,
+                Details = $"Created branch {branch.NameEn} ({branch.BranchCode} / {branch.ShortCode})"
+            };
 
-        await _db.SaveChangesAsync(ct);
+            _db.Branches.Add(branch);
+            _db.AuditLogs.Add(audit);
 
-        return new BranchOperationResult(true, null, 201, ToDto(branch));
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+                return new BranchOperationResult(true, null, 201, ToDto(branch));
+            }
+            catch (DbUpdateException)
+            {
+                _db.Entry(branch).State = EntityState.Detached;
+                _db.Entry(audit).State = EntityState.Detached;
+
+                if (!isAutoCode || attempt == 2)
+                {
+                    return new BranchOperationResult(false, $"Branch code '{branchCode}' already exists.", 409);
+                }
+
+                var seq = await _db.Branches.CountAsync(ct) + 1 + attempt;
+                branchCode = $"BR-{seq:D2}";
+                while (await _db.Branches.AnyAsync(b => b.BranchCode == branchCode, ct))
+                {
+                    seq++;
+                    branchCode = $"BR-{seq:D2}";
+                }
+            }
+        }
+
+        return new BranchOperationResult(false, $"Branch code '{branchCode}' already exists.", 409);
     }
 
     public async Task<BranchOperationResult> UpdateAsync(Guid id, UpdateBranchRequest request, CancellationToken ct = default)
@@ -451,12 +479,19 @@ public sealed class BranchService : IBranchService
         var activeLoans = await _db.Loans.AsNoTracking()
             .CountAsync(l => l.BranchId == branchId && l.Status == LoanStatus.Active, ct);
 
+        var pendingLoans = await _db.Loans.AsNoTracking()
+            .CountAsync(l => l.BranchId == branchId &&
+                (l.Status == LoanStatus.Pending || l.Status == LoanStatus.Verified || l.Status == LoanStatus.Approved || l.Status == LoanStatus.Returned), ct);
+
         var activeSavings = await _db.SavingsAccounts.AsNoTracking()
             .CountAsync(s => s.BranchId == branchId && s.IsActive, ct);
 
-        if (activeLoans > 0 || activeSavings > 0)
+        var pendingWithdrawals = await _db.SavingsWithdrawalRequests.AsNoTracking()
+            .CountAsync(w => w.BranchId == branchId && w.Status == WithdrawalRequestStatus.Pending, ct);
+
+        if (activeLoans > 0 || pendingLoans > 0 || activeSavings > 0 || pendingWithdrawals > 0)
         {
-            return $"Cannot deactivate branch: {activeLoans} active loan(s) and {activeSavings} active savings account(s) exist.";
+            return $"Cannot deactivate branch: {activeLoans} active loan(s), {pendingLoans} pending loan(s), {activeSavings} active savings account(s), and {pendingWithdrawals} pending withdrawal(s) exist.";
         }
 
         return null;

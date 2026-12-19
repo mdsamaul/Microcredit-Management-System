@@ -276,4 +276,106 @@ public class BranchTests
         Assert.Single(searchRes.Items);
         Assert.Equal("BR-01", searchRes.Items[0].BranchCode);
     }
+
+    [Fact]
+    public async Task BranchService_CashBalance_HandlesReversedVouchers_AndMatchesAccountingParity()
+    {
+        await using var db = CreateDbContext(new StubTenantContext());
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var svc = new BranchService(db, new StubTenantContext());
+
+        var cashAcc = await db.ChartOfAccounts.AsNoTracking().FirstOrDefaultAsync(c => c.AccountCode == "1010");
+        if (cashAcc is null) return;
+
+        var created = await svc.CreateAsync(new CreateBranchRequest("BR-94", "T94", "Cash Parity", "", "Addr", "017", "Mgr", null));
+        Assert.True(created.Succeeded);
+        var branchId = created.Branch!.Id;
+
+        var origVoucher = new Voucher
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branchId,
+            VoucherNo = "JV-TEST-001",
+            VoucherType = VoucherType.JV,
+            PostingDate = new DateOnly(2026, 12, 1),
+            Narration = "Original",
+            Status = VoucherStatus.Reversed
+        };
+        origVoucher.Lines.Add(new VoucherLine
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            AccountId = cashAcc.Id,
+            Debit = 5000m,
+            Credit = 0m
+        });
+
+        var revVoucher = new Voucher
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = branchId,
+            VoucherNo = "RV-TEST-001",
+            VoucherType = VoucherType.JV,
+            PostingDate = new DateOnly(2026, 12, 1),
+            Narration = "Reversal",
+            Status = VoucherStatus.Posted,
+            ReversedVoucherId = origVoucher.Id
+        };
+        revVoucher.Lines.Add(new VoucherLine
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            AccountId = cashAcc.Id,
+            Debit = 0m,
+            Credit = 5000m
+        });
+
+        db.Vouchers.AddRange(origVoucher, revVoucher);
+        await db.SaveChangesAsync();
+
+        var list = await svc.GetBranchesAsync(new BranchFilterRequest(Search: "BR-94"));
+        Assert.Single(list.Items);
+        Assert.Equal(0m, list.Items[0].CashBalance);
+
+        var details = await svc.GetDetailsAsync(branchId);
+        Assert.NotNull(details);
+        Assert.Equal(0m, details!.CashBalance);
+
+        await tx.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task BranchService_Deactivation_BlockedByPendingLoan()
+    {
+        await using var db = CreateDbContext(new StubTenantContext());
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var svc = new BranchService(db, new StubTenantContext());
+
+        var member = await db.Members.AsNoTracking().FirstOrDefaultAsync();
+        var product = await db.LoanProducts.AsNoTracking().FirstOrDefaultAsync();
+        if (member is null || product is null) return;
+
+        var created = await svc.CreateAsync(new CreateBranchRequest("BR-93", "T93", "Pending Loan Block", "", "Addr", "017", "Mgr", null));
+        Assert.True(created.Succeeded);
+
+        db.Loans.Add(new Loan
+        {
+            TenantId = DbSeeder.DefaultTenantId,
+            BranchId = created.Branch!.Id,
+            MemberId = member.Id,
+            LoanProductId = product.Id,
+            LoanCode = "LN-TEST-BR93",
+            Purpose = "QA Test",
+            RequestedAmount = 10000m,
+            AnnualInterestRate = 12m,
+            InstallmentCount = 12,
+            FirstInstallmentDate = new DateOnly(2027, 1, 1),
+            Status = LoanStatus.Pending
+        });
+        await db.SaveChangesAsync();
+
+        var blocked = await svc.ToggleStatusAsync(created.Branch.Id, false);
+        Assert.False(blocked.Succeeded);
+        Assert.Equal(400, blocked.StatusCode);
+
+        await tx.RollbackAsync();
+    }
 }
