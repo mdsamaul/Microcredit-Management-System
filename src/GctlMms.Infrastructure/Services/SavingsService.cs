@@ -772,7 +772,44 @@ public sealed class SavingsService : ISavingsService
                 Details = $"Posted {accounts.Count} deposits totaling {grandTotal:N2}"
             });
 
-            await _db.SaveChangesAsync(ct);
+            var activeTx = tx ?? _db.Database.CurrentTransaction;
+            const int maxRetries = 5;
+            for (var attempt = 0; attempt < maxRetries; attempt++)
+            {
+                if (activeTx is not null)
+                    await activeTx.CreateSavepointAsync("SavingsBatchDepSave", ct);
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                    if (activeTx is not null)
+                        await activeTx.ReleaseSavepointAsync("SavingsBatchDepSave", ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (IsUniqueCodeConflict(ex))
+                {
+                    if (activeTx is not null)
+                        await activeTx.RollbackToSavepointAsync("SavingsBatchDepSave", ct);
+                    if (attempt == maxRetries - 1)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new SavingsOperationResult(false, "Unable to allocate unique batch receipt or voucher numbers under concurrent requests. Please retry.", 409);
+                    }
+                    var nextTxSeq = await GetNextTxSeqAsync("STX", ct) + attempt + 1;
+                    foreach (var stx in txs)
+                    {
+                        var refNo = $"STX-{DateTime.UtcNow.Year}-{nextTxSeq++:D4}";
+                        while (await _db.SavingsTransactions.AnyAsync(t => t.RefNo == refNo, ct))
+                            refNo = $"STX-{DateTime.UtcNow.Year}-{nextTxSeq++:D4}";
+                        stx.RefNo = refNo;
+                    }
+                    var retryVOffset = attempt + 1;
+                    foreach (var v in vouchers)
+                    {
+                        v.VoucherNo = await NextVoucherNoAsync(VoucherType.RV, ct, retryVOffset++);
+                    }
+                }
+            }
+
             if (tx is not null) await tx.CommitAsync(ct);
 
             return new SavingsOperationResult(
@@ -808,33 +845,48 @@ public sealed class SavingsService : ISavingsService
         if (string.IsNullOrWhiteSpace(request.Reason))
             return new SavingsOperationResult(false, "Withdrawal reason is required.", 400);
 
-        var acc = await _db.SavingsAccounts
-            .Include(a => a.Branch)
-            .FirstOrDefaultAsync(a => a.Id == request.SavingsAccountId, ct);
-        if (acc is null)
-            return new SavingsOperationResult(false, "Savings account not found.", 404);
-
-        if (!CanAccessBranch(acc.BranchId))
-            return new SavingsOperationResult(false, "You are not authorized to request withdrawals for another branch.", 403);
-
-        if (!acc.IsActive)
-            return new SavingsOperationResult(false, "Savings account is inactive.", 400);
-
-        var reserved = await _db.SavingsWithdrawalRequests.AsNoTracking()
-            .Where(w => w.SavingsAccountId == acc.Id &&
-                        (w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved))
-            .SumAsync(w => (decimal?)w.Amount, ct) ?? 0m;
-
-        var available = R2(acc.Balance - reserved);
-        if (amt > available)
-            return new SavingsOperationResult(false, $"Requested withdrawal ({amt:N2}) exceeds available balance ({available:N2}) after pending/approved requests.", 400);
-
-        var actor = _tenant.UserName ?? "system";
         var ownsTx = _db.Database.CurrentTransaction is null;
         await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
 
         try
         {
+            // Serialize concurrent withdrawal requests on the same SavingsAccount row
+            await AcquireSavingsAccountUpdateLockAsync(request.SavingsAccountId, ct);
+
+            var acc = await _db.SavingsAccounts
+                .Include(a => a.Branch)
+                .FirstOrDefaultAsync(a => a.Id == request.SavingsAccountId, ct);
+            if (acc is null)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "Savings account not found.", 404);
+            }
+
+            if (!CanAccessBranch(acc.BranchId))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "You are not authorized to request withdrawals for another branch.", 403);
+            }
+
+            if (!acc.IsActive)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "Savings account is inactive.", 400);
+            }
+
+            var reserved = await _db.SavingsWithdrawalRequests.AsNoTracking()
+                .Where(w => w.SavingsAccountId == acc.Id &&
+                            (w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved))
+                .SumAsync(w => (decimal?)w.Amount, ct) ?? 0m;
+
+            var available = R2(acc.Balance - reserved);
+            if (amt > available)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, $"Requested withdrawal ({amt:N2}) exceeds available balance ({available:N2}) after pending/approved requests.", 400);
+            }
+
+            var actor = _tenant.UserName ?? "system";
             var reqCode = await NextRequestCodeAsync(ct, 0);
             var wr = new SavingsWithdrawalRequest
             {
@@ -916,51 +968,104 @@ public sealed class SavingsService : ISavingsService
         ReviewWithdrawalDto request,
         CancellationToken ct = default)
     {
-        var wr = await _db.SavingsWithdrawalRequests.FirstOrDefaultAsync(w => w.Id == requestId, ct);
-        if (wr is null)
-            return new SavingsOperationResult(false, "Withdrawal request not found.", 404);
-
-        if (!CanAccessBranch(wr.BranchId))
-            return new SavingsOperationResult(false, "You are not authorized to review withdrawal requests in another branch.", 403);
-
-        if (wr.Status != WithdrawalRequestStatus.Pending)
-            return new SavingsOperationResult(false, $"Only Pending withdrawal requests can be reviewed (current: {wr.Status}).", 409);
-
-        var currentActor = _tenant.UserName ?? "system";
-        if (string.Equals(wr.RequestedBy, currentActor, StringComparison.OrdinalIgnoreCase))
-            return new SavingsOperationResult(false, "Maker-Checker violation: You cannot approve or reject your own withdrawal request.", 403);
-
-        wr.Status = request.Approve ? WithdrawalRequestStatus.Approved : WithdrawalRequestStatus.Rejected;
-        wr.ApprovedBy = currentActor;
-        wr.ApprovedAtUtc = DateTime.UtcNow;
-        if (!string.IsNullOrWhiteSpace(request.Remarks))
-            wr.Remarks = request.Remarks.Trim();
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = wr.BranchId,
-            Module = "Savings",
-            Action = request.Approve ? "Approved Withdrawal" : "Rejected Withdrawal",
-            RefId = wr.RequestCode,
-            ActorName = currentActor,
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Details = $"Withdrawal {wr.RequestCode} ({wr.Amount:N2}) {(request.Approve ? "Approved" : "Rejected")}"
-        });
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
 
         try
         {
+            var wr = await _db.SavingsWithdrawalRequests.FirstOrDefaultAsync(w => w.Id == requestId, ct);
+            if (wr is null)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "Withdrawal request not found.", 404);
+            }
+
+            if (!CanAccessBranch(wr.BranchId))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "You are not authorized to review withdrawal requests in another branch.", 403);
+            }
+
+            if (wr.Status != WithdrawalRequestStatus.Pending)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, $"Only Pending withdrawal requests can be reviewed (current: {wr.Status}).", 409);
+            }
+
+            var currentActor = _tenant.UserName ?? "system";
+            if (string.Equals(wr.RequestedBy, currentActor, StringComparison.OrdinalIgnoreCase))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "Maker-Checker violation: You cannot approve or reject your own withdrawal request.", 403);
+            }
+
+            if (request.Approve)
+            {
+                await AcquireSavingsAccountUpdateLockAsync(wr.SavingsAccountId, ct);
+
+                var acc = await _db.SavingsAccounts.AsNoTracking()
+                    .FirstOrDefaultAsync(a => a.Id == wr.SavingsAccountId, ct);
+                if (acc is null || !acc.IsActive)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Cannot approve withdrawal: savings account is missing or inactive.", 400);
+                }
+
+                var otherApprovedOrPending = await _db.SavingsWithdrawalRequests.AsNoTracking()
+                    .Where(w => w.SavingsAccountId == wr.SavingsAccountId &&
+                                w.Id != wr.Id &&
+                                w.Status == WithdrawalRequestStatus.Approved)
+                    .SumAsync(w => (decimal?)w.Amount, ct) ?? 0m;
+
+                var availableForApproval = R2(acc.Balance - otherApprovedOrPending);
+                if (wr.Amount > availableForApproval)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, $"Cannot approve withdrawal ({wr.Amount:N2}): available balance ({availableForApproval:N2}) is insufficient.", 400);
+                }
+            }
+
+            wr.Status = request.Approve ? WithdrawalRequestStatus.Approved : WithdrawalRequestStatus.Rejected;
+            wr.ApprovedBy = currentActor;
+            wr.ApprovedAtUtc = DateTime.UtcNow;
+            if (!string.IsNullOrWhiteSpace(request.Remarks))
+                wr.Remarks = request.Remarks.Trim();
+
+            _db.AuditLogs.Add(new AuditLog
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = wr.BranchId,
+                Module = "Savings",
+                Action = request.Approve ? "Approved Withdrawal" : "Rejected Withdrawal",
+                RefId = wr.RequestCode,
+                ActorName = currentActor,
+                ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+                Details = $"Withdrawal {wr.RequestCode} ({wr.Amount:N2}) {(request.Approve ? "Approved" : "Rejected")}"
+            });
+
             await _db.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
+
+            return new SavingsOperationResult(
+                true, null, 200,
+                RequestId: wr.Id, RequestCode: wr.RequestCode,
+                Status: wr.Status.ToString(), Amount: wr.Amount);
         }
         catch (DbUpdateConcurrencyException)
         {
+            if (tx is not null) await tx.RollbackAsync(ct);
             return new SavingsOperationResult(false, "Withdrawal request was modified concurrently. Please refresh.", 409);
         }
-
-        return new SavingsOperationResult(
-            true, null, 200,
-            RequestId: wr.Id, RequestCode: wr.RequestCode,
-            Status: wr.Status.ToString(), Amount: wr.Amount);
+        catch (Exception ex) when (IsDeadlockException(ex))
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new SavingsOperationResult(false, "Concurrent withdrawal review conflict. Please retry.", 409);
+        }
+        catch
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            throw;
+        }
     }
 
     public async Task<SavingsOperationResult> DisburseWithdrawalAsync(
@@ -1160,6 +1265,7 @@ public sealed class SavingsService : ISavingsService
             var byBranch = new Dictionary<Guid, decimal>();
             int creditedCount = 0;
 
+            var intTxs = new List<SavingsTransaction>();
             foreach (var acc in eligible)
             {
                 var interest = R2(acc.Balance * (request.AnnualRatePercent / 100m) * (request.PeriodMonths / 12m));
@@ -1174,7 +1280,7 @@ public sealed class SavingsService : ISavingsService
                 while (await _db.SavingsTransactions.AnyAsync(t => t.RefNo == refNo, ct))
                     refNo = $"SINT-RCP-{txSeq++:D4}";
 
-                _db.SavingsTransactions.Add(new SavingsTransaction
+                var intTx = new SavingsTransaction
                 {
                     TenantId = _tenant.TenantId,
                     BranchId = acc.BranchId,
@@ -1188,7 +1294,9 @@ public sealed class SavingsService : ISavingsService
                     PaymentMethod = "Interest Credit",
                     PerformedBy = actor,
                     Remarks = $"Savings interest ({runCode})"
-                });
+                };
+                intTxs.Add(intTx);
+                _db.SavingsTransactions.Add(intTx);
             }
 
             if (creditedCount == 0 || totInt <= 0m)
@@ -1199,11 +1307,12 @@ public sealed class SavingsService : ISavingsService
 
             var vOffset = 0;
             string? firstVoucherNo = null;
+            var intVouchers = new List<Voucher>();
             foreach (var kv in byBranch)
             {
                 var vNo = await NextVoucherNoAsync(VoucherType.JV, ct, vOffset++);
                 firstVoucherNo ??= vNo;
-                _db.Vouchers.Add(BuildBalancedVoucher(
+                var v = BuildBalancedVoucher(
                     kv.Key,
                     VoucherType.JV,
                     vNo,
@@ -1213,10 +1322,12 @@ public sealed class SavingsService : ISavingsService
                     coa["5030"],
                     coa["2010"],
                     kv.Value,
-                    actor));
+                    actor);
+                intVouchers.Add(v);
+                _db.Vouchers.Add(v);
             }
 
-            _db.SavingsInterestRuns.Add(new SavingsInterestRun
+            var interestRun = new SavingsInterestRun
             {
                 TenantId = _tenant.TenantId,
                 RunCode = runCode,
@@ -1226,9 +1337,10 @@ public sealed class SavingsService : ISavingsService
                 AccountsCredited = creditedCount,
                 TotalInterestPosted = totInt,
                 PostedBy = actor
-            });
+            };
+            _db.SavingsInterestRuns.Add(interestRun);
 
-            _db.AuditLogs.Add(new AuditLog
+            var intAudit = new AuditLog
             {
                 TenantId = _tenant.TenantId,
                 BranchId = _tenant.BranchId ?? eligible[0].BranchId,
@@ -1238,9 +1350,55 @@ public sealed class SavingsService : ISavingsService
                 ActorName = actor,
                 ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
                 Details = $"Credited {totInt:N2} across {creditedCount} accounts ({request.AnnualRatePercent}% / {request.PeriodMonths}m)"
-            });
+            };
+            _db.AuditLogs.Add(intAudit);
 
-            await _db.SaveChangesAsync(ct);
+            var activeTx = tx ?? _db.Database.CurrentTransaction;
+            const int maxRetries = 5;
+            for (var attempt = 0; attempt < maxRetries; attempt++)
+            {
+                if (activeTx is not null)
+                    await activeTx.CreateSavepointAsync("SavingsIntSave", ct);
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                    if (activeTx is not null)
+                        await activeTx.ReleaseSavepointAsync("SavingsIntSave", ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (IsUniqueCodeConflict(ex))
+                {
+                    if (activeTx is not null)
+                        await activeTx.RollbackToSavepointAsync("SavingsIntSave", ct);
+                    if (attempt == maxRetries - 1)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new SavingsOperationResult(false, "Unable to allocate unique interest run, receipt, or voucher number under concurrent requests. Please retry.", 409);
+                    }
+                    runCode = await NextInterestRunCodeAsync(ct, attempt + 1);
+                    interestRun.RunCode = runCode;
+                    intAudit.RefId = runCode;
+                    var nextTxSeq = await GetNextTxSeqAsync("SINT-RCP-", ct) + attempt + 1;
+                    foreach (var stx in intTxs)
+                    {
+                        var refNo = $"SINT-RCP-{nextTxSeq++:D4}";
+                        while (await _db.SavingsTransactions.AnyAsync(t => t.RefNo == refNo, ct))
+                            refNo = $"SINT-RCP-{nextTxSeq++:D4}";
+                        stx.RefNo = refNo;
+                        stx.Remarks = $"Savings interest ({runCode})";
+                    }
+                    var retryVOffset = attempt + 1;
+                    firstVoucherNo = null;
+                    foreach (var v in intVouchers)
+                    {
+                        v.VoucherNo = await NextVoucherNoAsync(VoucherType.JV, ct, retryVOffset++);
+                        v.ReferenceNo = runCode;
+                        v.Narration = $"Savings Interest Credit ({runCode})";
+                        firstVoucherNo ??= v.VoucherNo;
+                    }
+                }
+            }
+
             if (tx is not null) await tx.CommitAsync(ct);
 
             return new SavingsOperationResult(
@@ -1324,12 +1482,30 @@ public sealed class SavingsService : ISavingsService
         t.Remarks,
         voucherNo);
 
+    private async Task AcquireSavingsAccountUpdateLockAsync(Guid savingsAccountId, CancellationToken ct)
+    {
+        if (_db.Database.IsSqlServer())
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT TOP 1 Id FROM SavingsAccounts WITH (UPDLOCK, ROWLOCK) WHERE Id = {savingsAccountId} AND TenantId = {_tenant.TenantId}",
+                ct);
+        }
+    }
+
     private static bool IsUniqueCodeConflict(Exception ex)
     {
         for (var cur = ex; cur is not null; cur = cur.InnerException)
         {
-            if (cur is SqlException sqlEx && (sqlEx.Number == 2601 || sqlEx.Number == 2627))
+            if (cur is SqlException sqlEx &&
+                (sqlEx.Number == 2601 || sqlEx.Number == 2627) &&
+                (sqlEx.Message.Contains("AccountNo", StringComparison.OrdinalIgnoreCase) ||
+                 sqlEx.Message.Contains("RefNo", StringComparison.OrdinalIgnoreCase) ||
+                 sqlEx.Message.Contains("RequestCode", StringComparison.OrdinalIgnoreCase) ||
+                 sqlEx.Message.Contains("RunCode", StringComparison.OrdinalIgnoreCase) ||
+                 sqlEx.Message.Contains("VoucherNo", StringComparison.OrdinalIgnoreCase)))
+            {
                 return true;
+            }
         }
         return false;
     }

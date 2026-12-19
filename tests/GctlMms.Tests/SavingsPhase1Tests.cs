@@ -304,4 +304,188 @@ public class SavingsPhase1Tests
             Assert.NotNull(method!.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).FirstOrDefault());
         }
     }
+
+    [Fact]
+    public async Task Savings_ConcurrentWithdrawalRequests_PreventOverReservation()
+    {
+        var (isoConn, branch, member) = await CreateIsolatedLocalDbAsync();
+        var adminCtx = new StubTenantContext { BranchId = branch.Id, UserId = "adm", UserName = "adm", UserRole = AppRoles.Admin };
+        await using var setupDb = CreateIsolatedDbContext(isoConn, adminCtx);
+        try
+        {
+            var openRes = await new SavingsService(setupDb, adminCtx).OpenAccountAsync(
+                new OpenSavingsAccountRequest(member.Id, SavingsAccountType.General, 1000m, "Cash"));
+            Assert.True(openRes.Succeeded);
+            var accId = openRes.AccountId!.Value;
+
+            using var gate = new Barrier(2);
+            var t1 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "o1", UserName = "o1", UserRole = AppRoles.LoanOfficer };
+                await using var d1 = CreateIsolatedDbContext(isoConn, c);
+                gate.SignalAndWait();
+                return await new SavingsService(d1, c).RequestWithdrawalAsync(new RequestWithdrawalDto(accId, 800m, "Need 1"));
+            });
+            var t2 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "o2", UserName = "o2", UserRole = AppRoles.LoanOfficer };
+                await using var d2 = CreateIsolatedDbContext(isoConn, c);
+                gate.SignalAndWait();
+                return await new SavingsService(d2, c).RequestWithdrawalAsync(new RequestWithdrawalDto(accId, 800m, "Need 2"));
+            });
+
+            var results = await Task.WhenAll(t1, t2);
+            Assert.Single(results, r => r.Succeeded);
+            Assert.Single(results, r => !r.Succeeded);
+            Assert.Equal(400, results.Single(r => !r.Succeeded).StatusCode);
+
+            var pendingTotal = await setupDb.SavingsWithdrawalRequests.AsNoTracking()
+                .Where(w => w.SavingsAccountId == accId && w.Status == WithdrawalRequestStatus.Pending)
+                .SumAsync(w => w.Amount);
+            Assert.Equal(800m, pendingTotal);
+        }
+        finally
+        {
+            await setupDb.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Savings_WithdrawalApproval_ReChecksBalanceAndActiveStatus_And_HandlesConcurrentApproval()
+    {
+        var (isoConn, branch, member) = await CreateIsolatedLocalDbAsync();
+        var officerCtx = new StubTenantContext { BranchId = branch.Id, UserId = "off", UserName = "off", UserRole = AppRoles.LoanOfficer };
+        var mgrCtx = new StubTenantContext { BranchId = branch.Id, UserId = "mgr", UserName = "mgr", UserRole = AppRoles.Manager };
+        await using var setupDb = CreateIsolatedDbContext(isoConn, officerCtx);
+        try
+        {
+            var openRes = await new SavingsService(setupDb, officerCtx).OpenAccountAsync(
+                new OpenSavingsAccountRequest(member.Id, SavingsAccountType.General, 1000m, "Cash"));
+            Assert.True(openRes.Succeeded);
+            var accId = openRes.AccountId!.Value;
+
+            var reqRes = await new SavingsService(setupDb, officerCtx).RequestWithdrawalAsync(new RequestWithdrawalDto(accId, 600m, "Medical"));
+            Assert.True(reqRes.Succeeded);
+            var reqId = reqRes.RequestId!.Value;
+
+            // Inactive account blocks approval (400)
+            var acc = await setupDb.SavingsAccounts.SingleAsync(a => a.Id == accId);
+            acc.IsActive = false;
+            await setupDb.SaveChangesAsync();
+
+            await using (var mgrDb = CreateIsolatedDbContext(isoConn, mgrCtx))
+            {
+                var inactiveApprove = await new SavingsService(mgrDb, mgrCtx).ReviewWithdrawalAsync(reqId, new ReviewWithdrawalDto(true, "Try inactive"));
+                Assert.False(inactiveApprove.Succeeded);
+                Assert.Equal(400, inactiveApprove.StatusCode);
+            }
+
+            // Re-activate but lower balance below 600 -> blocks approval (400)
+            acc.IsActive = true;
+            acc.Balance = 400m;
+            await setupDb.SaveChangesAsync();
+
+            await using (var mgrDb = CreateIsolatedDbContext(isoConn, mgrCtx))
+            {
+                var lowBalApprove = await new SavingsService(mgrDb, mgrCtx).ReviewWithdrawalAsync(reqId, new ReviewWithdrawalDto(true, "Try low balance"));
+                Assert.False(lowBalApprove.Succeeded);
+                Assert.Equal(400, lowBalApprove.StatusCode);
+            }
+
+            // Restore balance to 1000 -> concurrent approvals allow only one
+            acc.Balance = 1000m;
+            await setupDb.SaveChangesAsync();
+
+            using var gate = new Barrier(2);
+            var a1 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "m1", UserName = "m1", UserRole = AppRoles.Manager };
+                await using var d1 = CreateIsolatedDbContext(isoConn, c);
+                gate.SignalAndWait();
+                return await new SavingsService(d1, c).ReviewWithdrawalAsync(reqId, new ReviewWithdrawalDto(true, "Approve 1"));
+            });
+            var a2 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "m2", UserName = "m2", UserRole = AppRoles.Manager };
+                await using var d2 = CreateIsolatedDbContext(isoConn, c);
+                gate.SignalAndWait();
+                return await new SavingsService(d2, c).ReviewWithdrawalAsync(reqId, new ReviewWithdrawalDto(true, "Approve 2"));
+            });
+
+            var appResults = await Task.WhenAll(a1, a2);
+            Assert.Single(appResults, r => r.Succeeded);
+            Assert.Single(appResults, r => !r.Succeeded);
+            Assert.Equal(409, appResults.Single(r => !r.Succeeded).StatusCode);
+        }
+        finally
+        {
+            await setupDb.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Savings_BatchPeriodicDeposit_And_Interest_ConcurrentSavepointSafe()
+    {
+        var (isoConn, branch, member) = await CreateIsolatedLocalDbAsync();
+        var adminCtx = new StubTenantContext { BranchId = branch.Id, UserId = "adm", UserName = "adm", UserRole = AppRoles.Admin };
+        await using var setupDb = CreateIsolatedDbContext(isoConn, adminCtx);
+        try
+        {
+            var openRes = await new SavingsService(setupDb, adminCtx).OpenAccountAsync(
+                new OpenSavingsAccountRequest(member.Id, SavingsAccountType.Weekly, 1000m, "Cash"));
+            Assert.True(openRes.Succeeded);
+            var accId = openRes.AccountId!.Value;
+
+            using var gate1 = new Barrier(2);
+            var b1 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "c1", UserName = "c1", UserRole = AppRoles.Cashier };
+                await using var d1 = CreateIsolatedDbContext(isoConn, c);
+                gate1.SignalAndWait();
+                return await new SavingsService(d1, c).PostBatchPeriodicDepositAsync(
+                    new BatchPeriodicDepositRequest(new DateOnly(2026, 12, 19), new List<BatchPeriodicDepositItem> { new(accId, 100m) }));
+            });
+            var b2 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "c2", UserName = "c2", UserRole = AppRoles.Cashier };
+                await using var d2 = CreateIsolatedDbContext(isoConn, c);
+                gate1.SignalAndWait();
+                return await new SavingsService(d2, c).PostBatchPeriodicDepositAsync(
+                    new BatchPeriodicDepositRequest(new DateOnly(2026, 12, 19), new List<BatchPeriodicDepositItem> { new(accId, 200m) }));
+            });
+
+            var batchResults = await Task.WhenAll(b1, b2);
+            Assert.Contains(batchResults, r => r.Succeeded);
+            Assert.All(batchResults.Where(r => !r.Succeeded), r => Assert.Equal(409, r.StatusCode));
+
+            // Concurrent batch interest runs
+            using var gate2 = new Barrier(2);
+            var i1 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "a1", UserName = "a1", UserRole = AppRoles.Accountant };
+                await using var d1 = CreateIsolatedDbContext(isoConn, c);
+                gate2.SignalAndWait();
+                return await new SavingsService(d1, c).PostBatchInterestAsync(new PostSavingsInterestRequest(12m, 1, 500m));
+            });
+            var i2 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { BranchId = branch.Id, UserId = "a2", UserName = "a2", UserRole = AppRoles.Accountant };
+                await using var d2 = CreateIsolatedDbContext(isoConn, c);
+                gate2.SignalAndWait();
+                return await new SavingsService(d2, c).PostBatchInterestAsync(new PostSavingsInterestRequest(12m, 1, 500m));
+            });
+
+            var intResults = await Task.WhenAll(i1, i2);
+            Assert.Contains(intResults, r => r.Succeeded);
+            Assert.All(intResults.Where(r => !r.Succeeded), r => Assert.Equal(409, r.StatusCode));
+
+            // Every posted voucher must be balanced
+            var vouchers = await setupDb.Vouchers.AsNoTracking().ToListAsync();
+            Assert.All(vouchers, v => Assert.Equal(v.TotalDebit, v.TotalCredit));
+        }
+        finally
+        {
+            await setupDb.Database.EnsureDeletedAsync();
+        }
+    }
 }
