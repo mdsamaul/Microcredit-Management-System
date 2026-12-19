@@ -58,10 +58,12 @@ public record ApproveLoanRequest(
 );
 
 public record DisburseLoanRequest(
-    string DisbursementMethod, // Cash / Bank
+    string DisbursementMethod, // Cash / Bank / Cheque
     decimal ProcessingFee,
     decimal OtherDeductions,
-    DateOnly? DisbursedDate
+    DateOnly? DisbursedDate,
+    string? ReferenceNo = null,
+    string? Remarks = null
 );
 
 public record CloseLoanRequest(
@@ -294,4 +296,107 @@ public record LoanOperationResult(
     Guid? LoanId = null,
     string? LoanCode = null,
     string? Status = null
+);
+
+// ---- Loan Disbursement & Schedule Management DTOs ----
+
+public record LoanDisbursementFilterRequest(
+    string? Search = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    Guid? BranchId = null,
+    string? Method = null,
+    int Page = 1,
+    int PageSize = 15
+);
+
+public record LoanDisbursementReadyItemDto(
+    Guid Id,
+    string LoanCode,
+    Guid BranchId,
+    string BranchName,
+    string MemberCode,
+    string MemberName,
+    string ProductName,
+    decimal ApprovedAmount,
+    decimal EstimatedProcessingFee,
+    DateOnly? ApprovedDate
+);
+
+public record LoanDisbursementHistoryItemDto(
+    Guid Id,
+    string LoanCode,
+    Guid BranchId,
+    string BranchName,
+    string MemberCode,
+    string MemberName,
+    string ProductName,
+    string DisbursementMethod,
+    decimal ApprovedAmount,
+    decimal TotalDeductions,
+    decimal NetDisbursedAmount,
+    DateOnly? DisbursedDate,
+    string Status
+);
+
+public record LoanDisbursementPageResultDto(
+    List<LoanDisbursementReadyItemDto> ReadyLoans,
+    List<LoanDisbursementHistoryItemDto> HistoryLoans,
+    int BlockedUnapprovedCount,
+    int TotalHistoryCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    bool IsBranchLocked,
+    Guid? EffectiveBranchId,
+    List<LoanOptionDto> Branches
+);
+
+public record LoanDisbursementResult(
+    bool Succeeded,
+    string? ErrorMessage = null,
+    int StatusCode = 200,
+    Guid? LoanId = null,
+    string? LoanCode = null,
+    string? Status = null,
+    decimal ApprovedAmount = 0m,
+    decimal NetDisbursedAmount = 0m,
+    decimal TotalInterest = 0m,
+    decimal TotalPayable = 0m,
+    int InstallmentsGenerated = 0,
+    string? VoucherNo = null
+);
+
+public record LoanScheduleOptionDto(
+    Guid Id,
+    string LoanCode,
+    string MemberName,
+    decimal ApprovedAmount,
+    string Status
+);
+
+public record LoanSchedulePageResultDto(
+    bool Found,
+    bool AccessDenied,
+    Guid? LoanId,
+    string LoanCode,
+    Guid BranchId,
+    string MemberCode,
+    string MemberName,
+    string? NomineeName,
+    string ProductName,
+    decimal ApprovedAmount,
+    decimal AnnualInterestRate,
+    string InterestMethod,
+    string RepaymentMethod,
+    string Frequency,
+    string Status,
+    decimal TotalPrincipal,
+    decimal TotalInterest,
+    decimal TotalPayable,
+    decimal FirstInstallment,
+    decimal TotalPaid,
+    decimal TotalOutstanding,
+    List<LoanScheduleRowDto> Rows,
+    List<LoanScheduleOptionDto> AllLoans
 );

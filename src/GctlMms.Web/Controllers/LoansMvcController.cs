@@ -4,6 +4,7 @@ using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Domain.Services;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Infrastructure.Services;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,12 +18,18 @@ public class LoansMvcController : Controller
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
     private readonly ILoanApplicationService _loanAppService;
+    private readonly ILoanDisbursementService _disbursementService;
 
-    public LoansMvcController(AppDbContext db, ITenantContext tenant, ILoanApplicationService loanAppService)
+    public LoansMvcController(
+        AppDbContext db,
+        ITenantContext tenant,
+        ILoanApplicationService loanAppService,
+        ILoanDisbursementService? disbursementService = null)
     {
         _db = db;
         _tenant = tenant;
         _loanAppService = loanAppService;
+        _disbursementService = disbursementService ?? new LoanDisbursementService(db, tenant);
     }
 
     private bool IsHeadOfficeRole =>
@@ -138,36 +145,17 @@ public class LoansMvcController : Controller
         return View("~/Views/Loans/Application.cshtml");
     }
 
-    public async Task<IActionResult> Schedule(Guid? id = null)
+    public async Task<IActionResult> Schedule(Guid? id = null, CancellationToken ct = default)
     {
-        var query = _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Include(l => l.LoanProduct)
-            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed);
-
-        if (IsBranchLocked)
-            query = query.Where(l => l.BranchId == _tenant.BranchId!.Value);
-
-        var allLoans = await query
-            .OrderByDescending(l => l.DisbursedDate)
-            .ToListAsync();
-
-        var targetId = id ?? allLoans.FirstOrDefault()?.Id;
-        if (!targetId.HasValue)
+        var dto = await _disbursementService.GetScheduleAsync(id, ct);
+        if (!dto.Found)
             return RedirectToAction(nameof(Simulator));
+        if (dto.AccessDenied)
+            return Forbid();
 
-        var loan = await _db.Loans.AsNoTracking()
-            .Include(l => l.Member!).ThenInclude(m => m.Nominee)
-            .Include(l => l.LoanProduct)
-            .Include(l => l.ScheduleItems)
-            .FirstOrDefaultAsync(l => l.Id == targetId.Value);
-        if (loan is null) return RedirectToAction(nameof(Simulator));
-        if (!CanAccessBranch(loan.BranchId)) return Forbid();
-
-        ViewData["Title"] = $"Loan Schedule & Interest Engine — {loan.LoanCode}";
-        ViewBag.AllLoans = allLoans;
-        await LoadLoanSignaturesAsync(loan.BranchId);
-        return View("~/Views/Loans/Schedule.cshtml", loan);
+        ViewData["Title"] = $"Loan Schedule & Interest Engine — {dto.LoanCode}";
+        await LoadLoanSignaturesAsync(dto.BranchId);
+        return View("~/Views/Loans/Schedule.cshtml", LoanScheduleViewModel.FromDto(dto));
     }
 
     [HttpPost]
@@ -247,146 +235,82 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> Disbursement()
+    public async Task<IActionResult> Disbursement(
+        string? search = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        Guid? branchId = null,
+        string? method = null,
+        int page = 1,
+        int pageSize = 15,
+        CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Disbursement";
-        var query = _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Include(l => l.Branch)
-            .Include(l => l.LoanProduct)
-            .AsQueryable();
+        var filter = new LoanDisbursementFilterRequest(search, fromDate, toDate, branchId, method, page, pageSize);
+        try
+        {
+            var dto = await _disbursementService.GetDisbursementPageAsync(filter, ct);
+            return View("~/Views/Loans/Disbursement.cshtml", LoanDisbursementViewModel.FromDto(dto, filter));
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+            var fallback = new LoanDisbursementFilterRequest(search, null, null, branchId, method, page, pageSize);
+            var dto = await _disbursementService.GetDisbursementPageAsync(fallback, ct);
+            return View("~/Views/Loans/Disbursement.cshtml", LoanDisbursementViewModel.FromDto(dto, filter));
+        }
+    }
 
-        if (IsBranchLocked)
-            query = query.Where(l => l.BranchId == _tenant.BranchId!.Value);
-
-        var loans = await query
-            .OrderByDescending(l => l.CreatedAtUtc)
-            .ToListAsync();
-        return View("~/Views/Loans/Disbursement.cshtml", loans);
+    [HttpGet]
+    public async Task<IActionResult> DisbursementJson(
+        string? search = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        Guid? branchId = null,
+        string? method = null,
+        int page = 1,
+        int pageSize = 15,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var dto = await _disbursementService.GetDisbursementPageAsync(
+                new LoanDisbursementFilterRequest(search, fromDate, toDate, branchId, method, page, pageSize), ct);
+            return Json(dto);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
-    public async Task<IActionResult> Disburse(Guid id, string disbursementMethod = "Cash", decimal processingFee = 0m, decimal otherDeductions = 0m, DateOnly? disbursedDate = null)
+    public async Task<IActionResult> Disburse(
+        Guid id,
+        string disbursementMethod = "Cash",
+        decimal processingFee = 0m,
+        decimal otherDeductions = 0m,
+        DateOnly? disbursedDate = null,
+        string? referenceNo = null,
+        string? remarks = null,
+        CancellationToken ct = default)
     {
-        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null)
+        var result = await _disbursementService.DisburseAsync(
+            id,
+            new DisburseLoanRequest(disbursementMethod, processingFee, otherDeductions, disbursedDate, referenceNo, remarks),
+            ct);
+
+        if (!result.Succeeded)
         {
-            TempData["Error"] = "Loan not found.";
+            if (result.StatusCode == 403) return Forbid();
+            if (result.StatusCode == 404) return NotFound();
+            TempData["Error"] = result.ErrorMessage ?? "Failed to disburse loan.";
             return RedirectToAction(nameof(Disbursement));
         }
 
-        if (!CanAccessBranch(loan.BranchId))
-            return Forbid();
-
-        if (loan.Status != LoanStatus.Approved)
-        {
-            TempData["Error"] = "Only Approved loans can be disbursed.";
-            return RedirectToAction(nameof(Disbursement));
-        }
-
-        var net = loan.ApprovedAmount - processingFee - otherDeductions;
-        if (net <= 0m)
-        {
-            TempData["Error"] = "Net disbursement must be positive.";
-            return RedirectToAction(nameof(Disbursement));
-        }
-
-        var sched = LoanScheduleCalculator.Generate(
-            loan.ApprovedAmount, loan.AnnualInterestRate, loan.InstallmentCount,
-            loan.InterestMethod, loan.RepaymentMethod, loan.Frequency,
-            loan.FirstInstallmentDate.AddDays(Math.Max(0, loan.GracePeriodDays)),
-            loan.HolidayRule, loan.MonthEndRule);
-
-        loan.DisbursementMethod = string.IsNullOrWhiteSpace(disbursementMethod) ? "Cash" : disbursementMethod.Trim();
-        loan.ProcessingFee = Math.Round(Math.Max(0m, processingFee), 2, MidpointRounding.AwayFromZero);
-        loan.OtherDeductions = Math.Round(Math.Max(0m, otherDeductions), 2, MidpointRounding.AwayFromZero);
-        loan.NetDisbursedAmount = Math.Round(net, 2, MidpointRounding.AwayFromZero);
-        loan.DisbursedDate = disbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        loan.Status = LoanStatus.Active;
-
-        foreach (var r in sched.Rows)
-        {
-            _db.LoanScheduleItems.Add(new LoanScheduleItem
-            {
-                TenantId = _tenant.TenantId,
-                LoanId = loan.Id,
-                InstallmentNo = r.InstallmentNo,
-                DueDate = r.DueDate,
-                OpeningBalance = r.OpeningBalance,
-                PrincipalDue = r.PrincipalDue,
-                InterestDue = r.InterestDue,
-                TotalDue = r.TotalDue,
-                ClosingBalance = r.ClosingBalance,
-                Status = ScheduleItemStatus.Due
-            });
-        }
-
-        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = "Disbursed",
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
-            Amount = loan.NetDisbursedAmount,
-            Remarks = $"Disbursed via {loan.DisbursementMethod}; Fee={loan.ProcessingFee:N2}; {sched.Rows.Count} installments."
-        });
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = loan.BranchId,
-            Module = "Loan Management",
-            Action = "Disbursed Loan",
-            RefId = loan.LoanCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
-            Details = $"Disbursed {loan.LoanCode}: Approved={loan.ApprovedAmount:N2}, Net={loan.NetDisbursedAmount:N2}, Method={loan.DisbursementMethod}"
-        });
-
-        // Post balanced Double-Entry Disbursement Voucher (PV)
-        var payCode = loan.DisbursementMethod.Equals("Bank", StringComparison.OrdinalIgnoreCase)
-                   || loan.DisbursementMethod.Equals("Cheque", StringComparison.OrdinalIgnoreCase)
-            ? "1020"
-            : "1010";
-        var coa = await _db.ChartOfAccounts.AsNoTracking()
-            .Where(a => a.AccountCode == payCode || a.AccountCode == "1030" || a.AccountCode == "4020")
-            .ToDictionaryAsync(a => a.AccountCode, a => a.Id);
-
-        if (coa.TryGetValue("1030", out var portfolioAccId) && coa.TryGetValue(payCode, out var cashBankAccId))
-        {
-            var feeTotal = loan.ProcessingFee + loan.OtherDeductions;
-            var hasFeeAcc = feeTotal > 0m && coa.TryGetValue("4020", out var feeAccId);
-            var lines = new List<VoucherLine>
-            {
-                new() { TenantId = _tenant.TenantId, AccountId = portfolioAccId, Debit = loan.ApprovedAmount, Credit = 0m, Memo = $"Loan disbursement {loan.LoanCode}" },
-                new() { TenantId = _tenant.TenantId, AccountId = cashBankAccId, Debit = 0m, Credit = hasFeeAcc ? loan.NetDisbursedAmount : loan.ApprovedAmount, Memo = $"Disbursed via {loan.DisbursementMethod} ({loan.LoanCode})" }
-            };
-            if (hasFeeAcc)
-            {
-                lines.Add(new() { TenantId = _tenant.TenantId, AccountId = coa["4020"], Debit = 0m, Credit = feeTotal, Memo = $"Processing/other fees ({loan.LoanCode})" });
-            }
-
-            _db.Vouchers.Add(new Voucher
-            {
-                TenantId = _tenant.TenantId,
-                BranchId = loan.BranchId,
-                VoucherNo = await NextVoucherNoAsync(VoucherType.PV),
-                VoucherType = VoucherType.PV,
-                PostingDate = loan.DisbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
-                Narration = $"Loan Disbursement — {loan.LoanCode}",
-                TotalDebit = loan.ApprovedAmount,
-                TotalCredit = loan.ApprovedAmount,
-                Status = VoucherStatus.Posted,
-                PostedBy = _tenant.UserName ?? "system",
-                Lines = lines
-            });
-        }
-
-        await _db.SaveChangesAsync();
-        TempData["Success"] = $"Loan {loan.LoanCode} Disbursed (Net: ৳ {loan.NetDisbursedAmount:N2}) with {sched.Rows.Count} installments.";
+        TempData["Success"] = $"Loan {result.LoanCode} Disbursed (Net: ৳ {result.NetDisbursedAmount:N2}, Voucher: {result.VoucherNo}) with {result.InstallmentsGenerated} installments.";
         return RedirectToAction(nameof(Disbursement));
     }
 
@@ -595,6 +519,7 @@ public class LoansMvcController : Controller
             .Include(l => l.LoanProduct)
             .FirstOrDefaultAsync(l => l.Id == id);
         if (loan is null) return NotFound();
+        if (!CanAccessBranch(loan.BranchId)) return Forbid();
 
         ViewData["Title"] = $"Loan Agreement & Application Form — {loan.LoanCode}";
         ViewBag.Tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
@@ -611,6 +536,7 @@ public class LoansMvcController : Controller
             .Include(l => l.LoanProduct)
             .FirstOrDefaultAsync(l => l.Id == id);
         if (loan is null) return NotFound();
+        if (!CanAccessBranch(loan.BranchId)) return Forbid();
 
         ViewData["Title"] = $"Loan Disbursement Receipt — {loan.LoanCode}";
         ViewBag.Tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
