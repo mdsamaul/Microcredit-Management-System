@@ -6,6 +6,7 @@
     var savings = ViewBag.Savings as List<SavingsAccount> ?? new();
     var savTx = ViewBag.SavingsTransactions as List<SavingsTransaction> ?? new();
     var audits = ViewBag.Audits as List<AuditLog> ?? new();
+    var samities = ViewBag.Samities as List<GctlMms.Application.DTOs.MemberSamityDto> ?? new();
 
     var totalSav = savings.Sum(s => s.Balance);
     var totalLoanOut = loans.Where(l => l.Status == LoanStatus.Active)
@@ -86,6 +87,20 @@
                     <div><i class="fa-solid fa-briefcase text-muted me-2"></i>@Model.Occupation (৳ @Model.MonthlyIncome.ToString("N2")/mo)</div>
                     <div><i class="fa-solid fa-location-dot text-muted me-2"></i>@Model.PresentAddress</div>
                     <div><i class="fa-solid fa-calendar text-muted me-2"></i>Registered: @Model.RegistrationDate.ToString("yyyy-MM-dd")</div>
+                    <div>
+                        <i class="fa-solid fa-people-group text-muted me-2"></i>Samity / Group:
+                        @if (samities.Any())
+                        {
+                            foreach (var sm in samities)
+                            {
+                                <span class="badge bg-light text-navy border">@sm.SamityName (@sm.SamityCode)</span>
+                            }
+                        }
+                        else
+                        {
+                            <span class="text-muted">Not assigned</span>
+                        }
+                    </div>
                 </div>
             </div>
         </div>

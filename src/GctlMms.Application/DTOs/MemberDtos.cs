@@ -107,3 +107,86 @@ public record ChangeMemberStatusRequest(
     MemberStatus NewStatus,
     string Reason
 );
+
+public record MemberFilterRequest(
+    string? Search = null,
+    MemberStatus? Status = null,
+    KycVerificationStatus? VerificationStatus = null,
+    Guid? BranchId = null,
+    Guid? SamityId = null,
+    int Page = 1,
+    int PageSize = 15
+);
+
+public record MemberOptionDto(Guid Id, string Label);
+
+public record MemberSamityDto(Guid SamityId, string SamityCode, string SamityName, string CenterName);
+
+public record MemberDirectoryItemDto(
+    Guid Id,
+    string MemberCode,
+    string FullName,
+    string? FullNameBn,
+    string FatherOrSpouseName,
+    DateOnly DateOfBirth,
+    string Gender,
+    string Occupation,
+    decimal MonthlyIncome,
+    Guid BranchId,
+    string BranchName,
+    string Phone,
+    string? Email,
+    string PresentAddress,
+    string PermanentAddress,
+    string NidNumber,
+    bool NidVerified,
+    string VerificationStatus,
+    string Status,
+    DateOnly RegistrationDate,
+    string? PhotoBase64,
+    string? PortalUsername,
+    int ActiveLoanCount,
+    decimal SavingsBalance,
+    string? SamityName,
+    string? NomineeName,
+    string? NomineeRelation,
+    string? NomineePhone
+);
+
+public record MemberListResultDto(
+    List<MemberDirectoryItemDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    bool IsBranchLocked,
+    Guid? EffectiveBranchId,
+    List<MemberOptionDto> Branches,
+    List<MemberOptionDto> Samities
+);
+
+public record MemberOperationResult(
+    bool Succeeded,
+    string? ErrorMessage = null,
+    int StatusCode = 200,
+    MemberDetailDto? Member = null,
+    string? PortalUsername = null,
+    string? DefaultPassword = null
+);
+
+public record MemberDetailsSnapshot(
+    GctlMms.Domain.Entities.Member Member,
+    List<GctlMms.Domain.Entities.Member> AllMembers,
+    List<GctlMms.Domain.Entities.Branch> Branches,
+    List<GctlMms.Domain.Entities.Loan> Loans,
+    List<GctlMms.Domain.Entities.SavingsAccount> Savings,
+    List<GctlMms.Domain.Entities.SavingsTransaction> SavingsTransactions,
+    List<GctlMms.Domain.Entities.AuditLog> Audits,
+    List<MemberSamityDto> Samities
+);
+
+public record MemberSubPageSnapshot(
+    List<GctlMms.Domain.Entities.Member> Members,
+    Dictionary<Guid, int> LoanCounts,
+    Dictionary<Guid, decimal> SavingsTotals
+);
