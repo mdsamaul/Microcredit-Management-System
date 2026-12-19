@@ -697,6 +697,15 @@ public sealed class CollectionService : ICollectionService
         if (c.Status == CollectionStatus.Reversed)
             return new CollectionReversalResult(false, "Receipt is already reversed.", 409);
 
+        var isSettlementReceipt = await _db.LoanSettlements.AsNoTracking().AnyAsync(s => s.ReceiptNo == c.ReceiptNo, ct);
+        if (isSettlementReceipt)
+        {
+            return new CollectionReversalResult(
+                false,
+                "Loan settlement receipts cannot be reversed through the ordinary installment collection reversal workflow.",
+                400);
+        }
+
         var hasLaterPosted = await _db.LoanCollections.AsNoTracking()
             .AnyAsync(x => x.LoanId == c.LoanId && x.Status == CollectionStatus.Posted && x.CreatedAtUtc > c.CreatedAtUtc, ct);
         if (hasLaterPosted)

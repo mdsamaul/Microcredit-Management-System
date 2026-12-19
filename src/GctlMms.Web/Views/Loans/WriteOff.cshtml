@@ -1,0 +1,179 @@
+@using GctlMms.Web.Models
+@model LoanWriteOffViewModel
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-file-circle-xmark text-danger me-2"></i>Loan Write-off</h1>
+        <div class="page-subtitle">Controlled bad-debt write-off with maker-checker approval and strict fail-closed GL accounting validation</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <!-- Left: Submit Write-off Request -->
+    <div class="col-lg-5">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Submit Loan Write-off Request</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="LoansMvc" asp-action="SubmitWriteOff" method="post" id="wo-form">
+                    @Html.AntiForgeryToken()
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Search Active Loan (Loan Code / Member / NID)</label>
+                        <input type="text" id="wo-search" class="form-control form-control-sm" placeholder="Type to search eligible loans..." autocomplete="off" />
+                        <div id="wo-search-status" class="xsmall text-muted mt-1"></div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Select Active Loan *</label>
+                        <select name="loanId" id="wo-loan" class="form-select form-select-sm" required>
+                            @if (Model.EligibleLoans.Any())
+                            {
+                                foreach (var l in Model.EligibleLoans)
+                                {
+                                    <option value="@l.LoanId" selected="@(Model.SelectedLoanId == l.LoanId)">
+                                        @l.LoanCode — @l.MemberName (@l.MemberCode, Out: ৳ @l.TotalOutstanding.ToString("N2"))
+                                    </option>
+                                }
+                            }
+                            else
+                            {
+                                <option value="">No active loans available</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="p-2 rounded bg-light border mb-2 small" id="wo-loan-summary">
+                        @if (Model.SelectedLoan is not null)
+                        {
+                            <div class="d-flex justify-content-between"><span>Member / Branch:</span><strong>@Model.SelectedLoan.MemberName (@Model.SelectedLoan.BranchName)</strong></div>
+                            <div class="d-flex justify-content-between"><span>Outstanding Principal:</span><strong>৳ @Model.SelectedLoan.OutstandingPrincipal.ToString("N2")</strong></div>
+                            <div class="d-flex justify-content-between"><span>Outstanding Interest:</span><strong>৳ @Model.SelectedLoan.OutstandingInterest.ToString("N2")</strong></div>
+                            <div class="d-flex justify-content-between border-top pt-1 mt-1"><span>Total Outstanding:</span><strong class="text-danger">৳ @Model.SelectedLoan.TotalOutstanding.ToString("N2")</strong></div>
+                        }
+                        else
+                        {
+                            <span class="text-muted">Select an active loan to inspect outstanding balances.</span>
+                        }
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Write-off Date *</label>
+                            <input type="date" name="writeOffDate" class="form-control form-control-sm" value="@DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd")" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">Overdue Penalty (৳)</label>
+                            <input type="number" step="0.01" min="0" name="overduePenalty" class="form-control form-control-sm" value="0.00" />
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Write-off Reason *</label>
+                        <textarea name="reason" class="form-control form-control-sm" rows="2" maxlength="500" placeholder="Mandatory justification for write-off..." required></textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Supporting Remarks</label>
+                        <input type="text" name="remarks" class="form-control form-control-sm" maxlength="500" placeholder="Recovery committee / field verification reference..." />
+                    </div>
+
+                    <button type="submit" class="btn btn-danger btn-sm w-100 fw-semibold" disabled="@(!Model.EligibleLoans.Any())">
+                        <i class="fa-solid fa-paper-plane me-1"></i>Submit Write-off Request
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right: Write-off Requests & Maker-Checker Queue -->
+    <div class="col-lg-7">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Write-off Requests &amp; History (@Model.Requests.Count)</h6></div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>CODE</th>
+                            <th>LOAN / MEMBER</th>
+                            <th class="num-col">PRIN</th>
+                            <th class="num-col">INT</th>
+                            <th class="num-col">TOTAL</th>
+                            <th>REASON / MAKER</th>
+                            <th>STATUS</th>
+                            <th class="text-end">ACTIONS</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (Model.Requests.Any())
+                        {
+                            foreach (var w in Model.Requests)
+                            {
+                                <tr>
+                                    <td><code>@w.RequestCode</code></td>
+                                    <td>
+                                        <div class="small fw-semibold">@w.LoanCode</div>
+                                        <div class="xsmall text-muted">@w.MemberName (@w.MemberCode)</div>
+                                    </td>
+                                    <td class="num-col">৳ @w.OutstandingPrincipal.ToString("N2")</td>
+                                    <td class="num-col">৳ @w.OutstandingInterest.ToString("N2")</td>
+                                    <td class="num-col fw-semibold">৳ @w.TotalOutstanding.ToString("N2")</td>
+                                    <td class="small">
+                                        <div>@w.Reason</div>
+                                        <div class="xsmall text-muted">By @w.RequestedByName on @w.WriteOffDate.ToString("yyyy-MM-dd")</div>
+                                    </td>
+                                    <td>
+                                        @if (w.Status == "Pending")
+                                        {
+                                            <span class="badge-soft badge-soft-warning">Pending</span>
+                                        }
+                                        else if (w.Status == "Approved")
+                                        {
+                                            <span class="badge-soft badge-soft-success">Approved</span>
+                                            @if (!string.IsNullOrEmpty(w.VoucherNo))
+                                            {
+                                                <div class="xsmall text-muted">@w.VoucherNo</div>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <span class="badge-soft badge-soft-danger">Rejected</span>
+                                        }
+                                    </td>
+                                    <td class="text-end">
+                                        @if (w.Status == "Pending" && Model.CanApprove)
+                                        {
+                                            <form asp-controller="LoansMvc" asp-action="ReviewWriteOff" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="id" value="@w.Id" />
+                                                <input type="hidden" name="approve" value="true" />
+                                                <button type="submit" class="btn btn-success btn-sm">Approve</button>
+                                            </form>
+                                            <form asp-controller="LoansMvc" asp-action="ReviewWriteOff" method="post" class="d-inline ms-1">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="id" value="@w.Id" />
+                                                <input type="hidden" name="approve" value="false" />
+                                                <button type="submit" class="btn btn-outline-danger btn-sm">Reject</button>
+                                            </form>
+                                        }
+                                        else
+                                        {
+                                            <span class="xsmall text-muted">@(w.ApprovedByName ?? "-")</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="8" class="text-center text-muted py-4">No write-off requests found.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/loan-writeoff.js" asp-append-version="true"></script>
+}

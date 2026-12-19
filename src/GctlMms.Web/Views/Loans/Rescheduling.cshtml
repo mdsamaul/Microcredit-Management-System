@@ -1,0 +1,233 @@
+@using GctlMms.Web.Models
+@model LoanReschedulingViewModel
+@using GctlMms.Domain.Enums
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-calendar-days text-primary me-2"></i>Loan Rescheduling</h1>
+        <div class="page-subtitle">Restructure active loan installments (Weekly / Monthly), compare schedules, and enforce maker-checker approval</div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <!-- Left: Submit Rescheduling Request -->
+    <div class="col-lg-5">
+        <div class="mms-card">
+            <div class="mms-card-header"><h6>Submit Rescheduling Request</h6></div>
+            <div class="mms-card-body">
+                <form asp-controller="LoansMvc" asp-action="SubmitReschedule" method="post" id="rs-form">
+                    @Html.AntiForgeryToken()
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Search Active Loan (Loan Code / Member / NID)</label>
+                        <input type="text" id="rs-search" class="form-control form-control-sm" placeholder="Type to search eligible active loans..." autocomplete="off" />
+                        <div id="rs-search-status" class="xsmall text-muted mt-1"></div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Select Active Loan *</label>
+                        <select name="loanId" id="rs-loan" class="form-select form-select-sm" required>
+                            @if (Model.EligibleLoans.Any())
+                            {
+                                foreach (var l in Model.EligibleLoans)
+                                {
+                                    <option value="@l.LoanId" selected="@(Model.SelectedLoanId == l.LoanId)">
+                                        @l.LoanCode — @l.MemberName (@l.MemberCode, Out: ৳ @l.TotalOutstanding.ToString("N2"))
+                                    </option>
+                                }
+                            }
+                            else
+                            {
+                                <option value="">No active loans available</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="p-2 rounded bg-light border mb-2 small" id="rs-loan-summary">
+                        @if (Model.SelectedLoan is not null)
+                        {
+                            <div class="d-flex justify-content-between"><span>Member / Branch:</span><strong>@Model.SelectedLoan.MemberName (@Model.SelectedLoan.BranchName)</strong></div>
+                            <div class="d-flex justify-content-between"><span>Current Terms:</span><strong>@Model.SelectedLoan.Frequency &times; @Model.SelectedLoan.InstallmentCount (@Model.SelectedLoan.RemainingInstallments left)</strong></div>
+                            <div class="d-flex justify-content-between"><span>Outstanding Principal:</span><strong id="rs-out-prin">৳ @Model.SelectedLoan.OutstandingPrincipal.ToString("N2")</strong></div>
+                            <div class="d-flex justify-content-between"><span>Outstanding Interest:</span><strong id="rs-out-int">৳ @Model.SelectedLoan.OutstandingInterest.ToString("N2")</strong></div>
+                            <div class="d-flex justify-content-between"><span>Overdue Amount:</span><strong class="text-danger" id="rs-overdue">৳ @Model.SelectedLoan.OverdueAmount.ToString("N2")</strong></div>
+                        }
+                        else
+                        {
+                            <span class="text-muted">Select an active loan to view balance details.</span>
+                        }
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-4">
+                            <label class="form-label small fw-semibold">Proposed Frequency *</label>
+                            <select name="proposedFrequency" id="rs-freq" class="form-select form-select-sm" required>
+                                <option value="@((int)InstallmentFrequency.Monthly)">Monthly</option>
+                                <option value="@((int)InstallmentFrequency.Weekly)">Weekly</option>
+                            </select>
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small fw-semibold">Installments *</label>
+                            <input type="number" name="proposedInstallmentCount" id="rs-count" class="form-control form-control-sm" value="12" min="1" max="120" required />
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small fw-semibold">1st Due Date *</label>
+                            <input type="date" name="proposedFirstInstallmentDate" id="rs-first-date" class="form-control form-control-sm" value="@DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)).ToString("yyyy-MM-dd")" required />
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Rescheduling Reason *</label>
+                        <textarea name="reason" id="rs-reason" class="form-control form-control-sm" rows="2" maxlength="500" placeholder="Reason for rescheduling (e.g., seasonal cashflow disruption)..." required></textarea>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="button" id="rs-preview-btn" class="btn btn-outline-navy btn-sm flex-fill fw-semibold" disabled="@(!Model.EligibleLoans.Any())">
+                            <i class="fa-solid fa-calculator me-1"></i>Preview Schedule
+                        </button>
+                        <button type="submit" id="rs-submit-btn" class="btn btn-navy btn-sm flex-fill fw-semibold" disabled="@(!Model.EligibleLoans.Any())">
+                            <i class="fa-solid fa-paper-plane me-1"></i>Submit Request
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right: Schedule Comparison -->
+    <div class="col-lg-7">
+        <div class="mms-card">
+            <div class="mms-card-header d-flex justify-content-between align-items-center">
+                <h6>Old vs Proposed Repayment Schedule</h6>
+                <span class="small text-muted" id="rs-preview-totals">Click "Preview Schedule" to compare</span>
+            </div>
+            <div class="mms-card-body">
+                <div id="rs-preview-error" class="alert alert-danger py-2 small d-none"></div>
+                <div class="row g-2">
+                    <div class="col-md-6">
+                        <div class="small fw-semibold mb-1 text-muted">Existing Schedule</div>
+                        <div class="table-responsive" style="max-height: 290px; overflow-y: auto;">
+                            <table class="table table-mms table-sm mb-0">
+                                <thead><tr><th>#</th><th>DUE</th><th class="num-col">TOTAL</th><th>STATUS</th></tr></thead>
+                                <tbody id="rs-old-tbody">
+                                    @if (Model.SelectedLoan?.ExistingSchedule.Any() == true)
+                                    {
+                                        foreach (var row in Model.SelectedLoan.ExistingSchedule)
+                                        {
+                                            <tr>
+                                                <td>@row.InstallmentNo</td>
+                                                <td class="small">@row.DueDate.ToString("yyyy-MM-dd")</td>
+                                                <td class="num-col">৳ @row.TotalDue.ToString("N2")</td>
+                                                <td class="small">@row.Status</td>
+                                            </tr>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <tr><td colspan="4" class="text-center text-muted py-3">No schedule items.</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="small fw-semibold mb-1 text-primary">Proposed Schedule (Server-Calculated)</div>
+                        <div class="table-responsive" style="max-height: 290px; overflow-y: auto;">
+                            <table class="table table-mms table-sm mb-0">
+                                <thead><tr><th>#</th><th>DUE</th><th class="num-col">PRIN</th><th class="num-col">INT</th><th class="num-col">TOTAL</th></tr></thead>
+                                <tbody id="rs-new-tbody">
+                                    <tr><td colspan="5" class="text-center text-muted py-3">Click "Preview Schedule" to calculate.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Rescheduling History & Maker-Checker Queue -->
+<div class="mms-card mt-3">
+    <div class="mms-card-header"><h6>Rescheduling Requests &amp; History (@Model.Requests.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>REQ CODE</th>
+                    <th>LOAN / MEMBER</th>
+                    <th>OLD TERMS</th>
+                    <th>PROPOSED TERMS</th>
+                    <th class="num-col">OUT. PRINCIPAL</th>
+                    <th>REASON</th>
+                    <th>REQUESTED BY</th>
+                    <th>STATUS</th>
+                    <th class="text-end">ACTIONS</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Requests.Any())
+                {
+                    foreach (var r in Model.Requests)
+                    {
+                        <tr>
+                            <td><code>@r.RequestCode</code></td>
+                            <td>
+                                <div class="small fw-semibold">@r.LoanCode</div>
+                                <div class="xsmall text-muted">@r.MemberName (@r.MemberCode)</div>
+                            </td>
+                            <td class="small">@r.PreviousFrequency &times; @r.PreviousInstallmentCount</td>
+                            <td class="small">@r.ProposedFrequency &times; @r.ProposedInstallmentCount<div class="xsmall text-muted">From @r.ProposedFirstInstallmentDate.ToString("yyyy-MM-dd")</div></td>
+                            <td class="num-col fw-semibold">৳ @r.PreviousOutstandingPrincipal.ToString("N2")</td>
+                            <td class="small">@r.Reason</td>
+                            <td class="small">@r.RequestedByName</td>
+                            <td>
+                                @if (r.Status == "Pending")
+                                {
+                                    <span class="badge-soft badge-soft-warning">Pending</span>
+                                }
+                                else if (r.Status == "Approved")
+                                {
+                                    <span class="badge-soft badge-soft-success">Approved</span>
+                                }
+                                else
+                                {
+                                    <span class="badge-soft badge-soft-danger">Rejected</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                @if (r.Status == "Pending" && Model.CanApprove)
+                                {
+                                    <form asp-controller="LoansMvc" asp-action="ReviewReschedule" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="id" value="@r.Id" />
+                                        <input type="hidden" name="approve" value="true" />
+                                        <button type="submit" class="btn btn-success btn-sm" title="Approve Rescheduling">Approve</button>
+                                    </form>
+                                    <form asp-controller="LoansMvc" asp-action="ReviewReschedule" method="post" class="d-inline ms-1">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="id" value="@r.Id" />
+                                        <input type="hidden" name="approve" value="false" />
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" title="Reject Rescheduling">Reject</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <span class="xsmall text-muted">@(r.ReviewedByName ?? "-")</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="9" class="text-center text-muted py-4">No rescheduling requests found.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/loan-rescheduling.js" asp-append-version="true"></script>
+}
