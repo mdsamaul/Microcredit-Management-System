@@ -170,6 +170,11 @@ public class LoanPhase2Tests
         Assert.False(resExcess.Succeeded);
         Assert.Equal(400, resExcess.StatusCode);
 
+        // Option A: OtherDeductions > 0 rejected with 400 (no deduction liability GL account configured)
+        var resOtherDed = await svc.DisburseAsync(validLoan.Id, new DisburseLoanRequest("Cash", 300m, 150m, null));
+        Assert.False(resOtherDed.Succeeded);
+        Assert.Equal(400, resOtherDed.StatusCode);
+
         await tx.RollbackAsync();
     }
 
@@ -213,11 +218,11 @@ public class LoanPhase2Tests
         var (_, _, _, loan) = await SeedApprovedLoanAsync(db, branch.Id);
         var svc = new LoanDisbursementService(db, new StubTenantContext { BranchId = branch.Id, UserRole = AppRoles.Cashier, UserName = "cashier-1" });
 
-        var res = await svc.DisburseAsync(loan.Id, new DisburseLoanRequest("Bank", 300m, 150m, new DateOnly(2027, 2, 1), "CHQ-991", "Bank transfer"));
+        var res = await svc.DisburseAsync(loan.Id, new DisburseLoanRequest("Bank", 300m, 0m, new DateOnly(2027, 2, 1), "CHQ-991", "Bank transfer"));
         Assert.True(res.Succeeded);
         Assert.Equal(200, res.StatusCode);
         Assert.Equal(30000m, res.ApprovedAmount);
-        Assert.Equal(29550m, res.NetDisbursedAmount);
+        Assert.Equal(29700m, res.NetDisbursedAmount);
         Assert.Equal(12, res.InstallmentsGenerated);
         Assert.False(string.IsNullOrWhiteSpace(res.VoucherNo));
 
@@ -229,7 +234,7 @@ public class LoanPhase2Tests
         Assert.Equal(30000m, sched.TotalPrincipal);
         Assert.Equal(0m, sched.Rows.Last().ClosingBalance);
 
-        // Verify balanced PV voucher (Dr 1030 = 30000, Cr 1020 = 29550, Cr 4020 = 450)
+        // Verify balanced PV voucher (Dr 1030 = 30000, Cr 1020 = 29700, Cr 4020 = 300)
         var voucher = await db.Vouchers.AsNoTracking()
             .Include(v => v.Lines).ThenInclude(vl => vl.Account)
             .FirstOrDefaultAsync(v => v.VoucherNo == res.VoucherNo);
@@ -239,11 +244,11 @@ public class LoanPhase2Tests
         Assert.Equal(30000m, voucher.TotalDebit);
         Assert.Equal(30000m, voucher.TotalCredit);
         Assert.Equal(30000m, voucher.Lines.First(l => l.Account!.AccountCode == "1030").Debit);
-        Assert.Equal(29550m, voucher.Lines.First(l => l.Account!.AccountCode == "1020").Credit);
-        Assert.Equal(450m, voucher.Lines.First(l => l.Account!.AccountCode == "4020").Credit);
+        Assert.Equal(29700m, voucher.Lines.First(l => l.Account!.AccountCode == "1020").Credit);
+        Assert.Equal(300m, voucher.Lines.First(l => l.Account!.AccountCode == "4020").Credit);
 
         // Duplicate disbursement returns 409 Conflict
-        var dupRes = await svc.DisburseAsync(loan.Id, new DisburseLoanRequest("Bank", 300m, 150m, new DateOnly(2027, 2, 1)));
+        var dupRes = await svc.DisburseAsync(loan.Id, new DisburseLoanRequest("Bank", 300m, 0m, new DateOnly(2027, 2, 1)));
         Assert.False(dupRes.Succeeded);
         Assert.Equal(409, dupRes.StatusCode);
 
@@ -298,27 +303,56 @@ public class LoanPhase2Tests
         await tx.RollbackAsync();
     }
 
+    private static AppDbContext CreateIsolatedDbContext(string connStr, ITenantContext tenant)
+    {
+        var opts = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(connStr)
+            .Options;
+        return new AppDbContext(opts, tenant);
+    }
+
+    private static async Task<(string ConnStr, Branch Branch)> CreateIsolatedLocalDbAsync()
+    {
+        var dbName = $"GctlMmsDb_Test_{Guid.NewGuid():N}";
+        var connStr = $"Server=(localdb)\\MSSQLLocalDB;Database={dbName};Trusted_Connection=True;MultipleActiveResultSets=true";
+        var adminCtx = new StubTenantContext { UserRole = AppRoles.Admin };
+        await using var db = CreateIsolatedDbContext(connStr, adminCtx);
+        await db.Database.EnsureCreatedAsync();
+
+        db.Tenants.Add(new Tenant { Id = DbSeeder.DefaultTenantId, Code = "T1", NameEn = "Test Tenant", IsActive = true });
+        var branch = new Branch { TenantId = DbSeeder.DefaultTenantId, BranchCode = "BR-01", NameEn = "Test Branch", IsActive = true };
+        db.Branches.Add(branch);
+        db.ChartOfAccounts.AddRange(
+            new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1010", NameEn = "Cash in Hand", Category = AccountCategory.Asset, IsSystemAccount = true, IsActive = true },
+            new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1020", NameEn = "Cash at Bank", Category = AccountCategory.Asset, IsSystemAccount = true, IsActive = true },
+            new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1030", NameEn = "Loan Portfolio Receivable", Category = AccountCategory.Asset, IsSystemAccount = true, IsActive = true },
+            new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "4020", NameEn = "Loan Processing Fee Income", Category = AccountCategory.Income, IsSystemAccount = true, IsActive = true }
+        );
+        await db.SaveChangesAsync();
+        return (connStr, branch);
+    }
+
     [Fact]
     public async Task LoanDisbursementService_ConcurrentDisbursement_AllowsOnlyOne()
     {
         var adminCtx = new StubTenantContext { UserRole = AppRoles.Admin };
-        await using var setupDb = CreateDbContext(adminCtx);
-        var branch = await setupDb.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
-        var (_, product, member, loan) = await SeedApprovedLoanAsync(setupDb, branch.Id);
+        var (isolatedConn, branch) = await CreateIsolatedLocalDbAsync();
+        await using var setupDb = CreateIsolatedDbContext(isolatedConn, adminCtx);
 
         try
         {
+            var (_, _, _, loan) = await SeedApprovedLoanAsync(setupDb, branch.Id);
             var req = new DisburseLoanRequest("Cash", 300m, 0m, new DateOnly(2027, 2, 1));
             var t1 = Task.Run(async () =>
             {
                 var ctx = new StubTenantContext { BranchId = branch.Id, UserId = "c1", UserName = "c1", UserRole = AppRoles.Cashier };
-                await using var db1 = CreateDbContext(ctx);
+                await using var db1 = CreateIsolatedDbContext(isolatedConn, ctx);
                 return await new LoanDisbursementService(db1, ctx).DisburseAsync(loan.Id, req);
             });
             var t2 = Task.Run(async () =>
             {
                 var ctx = new StubTenantContext { BranchId = branch.Id, UserId = "c2", UserName = "c2", UserRole = AppRoles.Cashier };
-                await using var db2 = CreateDbContext(ctx);
+                await using var db2 = CreateIsolatedDbContext(isolatedConn, ctx);
                 return await new LoanDisbursementService(db2, ctx).DisburseAsync(loan.Id, req);
             });
 
@@ -333,20 +367,46 @@ public class LoanPhase2Tests
         }
         finally
         {
-            await using var cleanDb = CreateDbContext(adminCtx);
-            var vouchers = await cleanDb.Vouchers.Include(v => v.Lines).Where(v => v.ReferenceNo == loan.LoanCode).ToListAsync();
-            foreach (var v in vouchers) cleanDb.VoucherLines.RemoveRange(v.Lines);
-            cleanDb.Vouchers.RemoveRange(vouchers);
-            cleanDb.LoanScheduleItems.RemoveRange(await cleanDb.LoanScheduleItems.Where(s => s.LoanId == loan.Id).ToListAsync());
-            cleanDb.LoanApprovalHistories.RemoveRange(await cleanDb.LoanApprovalHistories.Where(h => h.LoanId == loan.Id).ToListAsync());
-            cleanDb.AuditLogs.RemoveRange(await cleanDb.AuditLogs.Where(a => a.RefId == loan.LoanCode).ToListAsync());
-            var dbLoan = await cleanDb.Loans.FirstOrDefaultAsync(l => l.Id == loan.Id);
-            if (dbLoan is not null) cleanDb.Loans.Remove(dbLoan);
-            var dbMember = await cleanDb.Members.FirstOrDefaultAsync(m => m.Id == member.Id);
-            if (dbMember is not null) cleanDb.Members.Remove(dbMember);
-            var dbProduct = await cleanDb.LoanProducts.FirstOrDefaultAsync(p => p.Id == product.Id);
-            if (dbProduct is not null) cleanDb.LoanProducts.Remove(dbProduct);
-            await cleanDb.SaveChangesAsync();
+            await setupDb.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LoanDisbursementService_ConcurrentDifferentLoans_AllocateUniqueVoucherNumbers()
+    {
+        var adminCtx = new StubTenantContext { UserRole = AppRoles.Admin };
+        var (isolatedConn, branch) = await CreateIsolatedLocalDbAsync();
+        await using var setupDb = CreateIsolatedDbContext(isolatedConn, adminCtx);
+
+        try
+        {
+            var (_, _, _, loan1) = await SeedApprovedLoanAsync(setupDb, branch.Id);
+            var (_, _, _, loan2) = await SeedApprovedLoanAsync(setupDb, branch.Id);
+            var req = new DisburseLoanRequest("Cash", 300m, 0m, new DateOnly(2027, 2, 1));
+
+            var t1 = Task.Run(async () =>
+            {
+                var ctx = new StubTenantContext { BranchId = branch.Id, UserId = "c1", UserName = "c1", UserRole = AppRoles.Cashier };
+                await using var db1 = CreateIsolatedDbContext(isolatedConn, ctx);
+                return await new LoanDisbursementService(db1, ctx).DisburseAsync(loan1.Id, req);
+            });
+            var t2 = Task.Run(async () =>
+            {
+                var ctx = new StubTenantContext { BranchId = branch.Id, UserId = "c2", UserName = "c2", UserRole = AppRoles.Cashier };
+                await using var db2 = CreateIsolatedDbContext(isolatedConn, ctx);
+                return await new LoanDisbursementService(db2, ctx).DisburseAsync(loan2.Id, req);
+            });
+
+            var results = await Task.WhenAll(t1, t2);
+            Assert.All(results, r => Assert.True(r.Succeeded, r.ErrorMessage));
+            Assert.NotEqual(results[0].VoucherNo, results[1].VoucherNo);
+
+            var voucherCount = await setupDb.Vouchers.CountAsync(v => v.VoucherType == VoucherType.PV);
+            Assert.Equal(2, voucherCount);
+        }
+        finally
+        {
+            await setupDb.Database.EnsureDeletedAsync();
         }
     }
 

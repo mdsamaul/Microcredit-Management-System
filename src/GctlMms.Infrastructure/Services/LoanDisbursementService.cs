@@ -189,8 +189,15 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
 
         var fee = R2(request.ProcessingFee);
         var otherDed = R2(request.OtherDeductions);
-        var totalDeductions = R2(fee + otherDed);
-        var netDisbursed = R2(loan.ApprovedAmount - totalDeductions);
+        if (otherDed > 0m)
+        {
+            return new LoanDisbursementResult(
+                false,
+                "Other deductions are not permitted: no deduction liability GL account is configured in Chart of Accounts.",
+                400);
+        }
+
+        var netDisbursed = R2(loan.ApprovedAmount - fee);
         if (netDisbursed <= 0m)
             return new LoanDisbursementResult(false, "Net disbursement amount must be positive.", 400);
 
@@ -213,13 +220,13 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
         }
 
         Guid? feeAccId = null;
-        if (totalDeductions > 0m)
+        if (fee > 0m)
         {
             if (!coa.TryGetValue("4020", out var resolvedFeeAccId))
             {
                 return new LoanDisbursementResult(
                     false,
-                    "Accounting configuration incomplete: active GL account 4020 is required for processing/other deductions.",
+                    "Accounting configuration incomplete: active GL account 4020 is required for processing fee income.",
                     400);
             }
             feeAccId = resolvedFeeAccId;
@@ -273,15 +280,15 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
             }
         };
 
-        if (totalDeductions > 0m && feeAccId.HasValue)
+        if (fee > 0m && feeAccId.HasValue)
         {
             lines.Add(new VoucherLine
             {
                 TenantId = _tenant.TenantId,
                 AccountId = feeAccId.Value,
                 Debit = 0m,
-                Credit = totalDeductions,
-                Memo = $"Processing/other fees ({loan.LoanCode})"
+                Credit = fee,
+                Memo = $"Processing fee ({loan.LoanCode})"
             });
         }
 
@@ -295,13 +302,12 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
 
         try
         {
-            var voucherNo = await NextVoucherNoAsync(VoucherType.PV, ct);
             var refNote = string.IsNullOrWhiteSpace(request.ReferenceNo) ? string.Empty : $" Ref: {request.ReferenceNo.Trim()}.";
             var remNote = string.IsNullOrWhiteSpace(request.Remarks) ? string.Empty : $" {request.Remarks.Trim()}";
 
             loan.DisbursementMethod = normalizedMethod;
             loan.ProcessingFee = fee;
-            loan.OtherDeductions = otherDed;
+            loan.OtherDeductions = 0m;
             loan.NetDisbursedAmount = netDisbursed;
             loan.DisbursedDate = disbursedDate;
             loan.Status = LoanStatus.Active;
@@ -331,10 +337,11 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
                 ActorName = _tenant.UserName ?? "system",
                 ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
                 Amount = netDisbursed,
-                Remarks = $"Disbursed via {normalizedMethod}; Fee={fee:N2}; Ded={otherDed:N2}; {sched.Rows.Count} installments.{refNote}{remNote}"
+                Remarks = $"Disbursed via {normalizedMethod}; ProcessingFee={fee:N2}; {sched.Rows.Count} installments.{refNote}{remNote}"
             });
 
-            _db.AuditLogs.Add(new AuditLog
+            var voucherNo = await NextVoucherNoAsync(VoucherType.PV, ct, 0);
+            var auditLog = new AuditLog
             {
                 TenantId = _tenant.TenantId,
                 BranchId = loan.BranchId,
@@ -344,9 +351,10 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
                 ActorName = _tenant.UserName ?? "system",
                 ActorRole = _tenant.UserRole ?? AppRoles.Cashier,
                 Details = $"Disbursed {loan.LoanCode}: Approved={loan.ApprovedAmount:N2}, Net={netDisbursed:N2}, Voucher={voucherNo}, Method={normalizedMethod}.{refNote}"
-            });
+            };
+            _db.AuditLogs.Add(auditLog);
 
-            _db.Vouchers.Add(new Voucher
+            var voucher = new Voucher
             {
                 TenantId = _tenant.TenantId,
                 BranchId = loan.BranchId,
@@ -360,9 +368,40 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
                 Status = VoucherStatus.Posted,
                 PostedBy = _tenant.UserName ?? "system",
                 Lines = lines
-            });
+            };
+            _db.Vouchers.Add(voucher);
 
-            await _db.SaveChangesAsync(ct);
+            const int maxVoucherRetries = 5;
+            var activeTx = tx ?? _db.Database.CurrentTransaction;
+            for (var attempt = 0; attempt < maxVoucherRetries; attempt++)
+            {
+                if (activeTx is not null)
+                    await activeTx.CreateSavepointAsync("DisburseSave", ct);
+
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                    if (activeTx is not null)
+                        await activeTx.ReleaseSavepointAsync("DisburseSave", ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (IsVoucherNoUniqueConflict(ex))
+                {
+                    if (activeTx is not null)
+                        await activeTx.RollbackToSavepointAsync("DisburseSave", ct);
+
+                    if (attempt == maxVoucherRetries - 1)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanDisbursementResult(false, "Unable to allocate a unique voucher number due to concurrent disbursements. Please retry.", 409);
+                    }
+
+                    voucherNo = await NextVoucherNoAsync(VoucherType.PV, ct, attempt + 1);
+                    voucher.VoucherNo = voucherNo;
+                    auditLog.Details = $"Disbursed {loan.LoanCode}: Approved={loan.ApprovedAmount:N2}, Net={netDisbursed:N2}, Voucher={voucherNo}, Method={normalizedMethod}.{refNote}";
+                }
+            }
+
             if (tx is not null) await tx.CommitAsync(ct);
 
             return new LoanDisbursementResult(
@@ -496,6 +535,20 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
             allLoans);
     }
 
+    private static bool IsVoucherNoUniqueConflict(Exception ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is Microsoft.Data.SqlClient.SqlException sqlEx &&
+                (sqlEx.Number == 2601 || sqlEx.Number == 2627) &&
+                sqlEx.Message.Contains("VoucherNo", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static bool IsDeadlockException(Exception ex)
     {
         for (var cur = ex; cur is not null; cur = cur.InnerException)
@@ -506,10 +559,10 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
         return false;
     }
 
-    private async Task<string> NextVoucherNoAsync(VoucherType type, CancellationToken ct)
+    private async Task<string> NextVoucherNoAsync(VoucherType type, CancellationToken ct, int offset = 0)
     {
         var prefix = $"{type}-{DateTime.UtcNow:yyyyMMdd}-";
-        var seq = await _db.Vouchers.CountAsync(v => v.VoucherNo.StartsWith(prefix), ct) + 1;
+        var seq = await _db.Vouchers.CountAsync(v => v.VoucherNo.StartsWith(prefix), ct) + 1 + offset;
         var vNo = $"{prefix}{seq:D3}";
         while (await _db.Vouchers.AnyAsync(v => v.VoucherNo == vNo, ct))
         {
