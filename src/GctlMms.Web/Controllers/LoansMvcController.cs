@@ -1,8 +1,10 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Domain.Services;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,54 +16,95 @@ public class LoansMvcController : Controller
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly ILoanApplicationService _loanAppService;
 
-    public LoansMvcController(AppDbContext db, ITenantContext tenant)
+    public LoansMvcController(AppDbContext db, ITenantContext tenant, ILoanApplicationService loanAppService)
     {
         _db = db;
         _tenant = tenant;
+        _loanAppService = loanAppService;
     }
 
-    public async Task<IActionResult> Index(LoanStatus? status = null)
+    [HttpGet]
+    public async Task<IActionResult> Index(
+        string? search = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        Guid? branchId = null,
+        Guid? loanProductId = null,
+        LoanStatus? status = null,
+        int page = 1,
+        int pageSize = 15,
+        CancellationToken ct = default)
     {
-        ViewData["Title"] = status switch
+        var title = status switch
         {
             LoanStatus.Pending => "Loan Verification",
             LoanStatus.Verified => "Loan Approval",
             LoanStatus.Approved => "Loan Disbursement",
             LoanStatus.Active => "Loan Settlement & Closure",
-            _ => "Loan Management"
+            _ => "Loan Applications"
         };
-        ViewBag.FilterStatus = status;
-        ViewBag.Members = await _db.Members.AsNoTracking()
-            .Where(m => m.Status == MemberStatus.Active && m.VerificationStatus == KycVerificationStatus.Verified)
-            .OrderBy(m => m.MemberCode)
-            .ToListAsync();
-        ViewBag.Products = await _db.LoanProducts.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Code).ToListAsync();
+        ViewData["Title"] = title;
 
-        var q = _db.Loans.AsNoTracking()
-            .Include(l => l.Member)
-            .Include(l => l.LoanProduct)
-            .AsQueryable();
-
-        if (status.HasValue) q = q.Where(l => l.Status == status.Value);
-
-        var loans = await q.OrderByDescending(l => l.CreatedAtUtc).ToListAsync();
-        return View("~/Views/Loans/Index.cshtml", loans);
+        var filter = new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize);
+        var dto = await _loanAppService.GetApplicationsAsync(filter, ct);
+        return View("~/Views/Loans/Index.cshtml", LoanApplicationViewModel.FromDto(dto, filter, title));
     }
 
     [HttpGet]
-    public async Task<IActionResult> Application()
+    public async Task<IActionResult> ListJson(
+        string? search = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        Guid? branchId = null,
+        Guid? loanProductId = null,
+        LoanStatus? status = null,
+        int page = 1,
+        int pageSize = 15,
+        CancellationToken ct = default)
+    {
+        var dto = await _loanAppService.GetApplicationsAsync(
+            new LoanApplicationFilterRequest(search, fromDate, toDate, branchId, loanProductId, status, page, pageSize), ct);
+        return Json(dto);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Details(Guid id, CancellationToken ct = default)
+    {
+        var details = await _loanAppService.GetDetailsAsync(id, ct);
+        if (details is null)
+            return NotFound(new { message = "Loan application not found or access denied." });
+
+        return Json(details);
+    }
+
+    [HttpPost]
+    public IActionResult SimulateSchedule([FromBody] SimulateScheduleRequest req)
+    {
+        try
+        {
+            var result = LoanScheduleCalculator.Generate(
+                req.Principal, req.AnnualInterestRate, req.Installments,
+                req.InterestMethod, req.RepaymentMethod, req.Frequency,
+                req.FirstInstallmentDate, req.HolidayRule);
+            return Json(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> Application(CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Application";
-        ViewBag.Members = await _db.Members.AsNoTracking()
-            .Include(m => m.Branch)
-            .Where(m => m.Status == MemberStatus.Active && m.VerificationStatus == KycVerificationStatus.Verified)
-            .OrderBy(m => m.MemberCode)
-            .ToListAsync();
-        ViewBag.Products = await _db.LoanProducts.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Code).ToListAsync();
-
-        var nextNum = await _db.Loans.CountAsync() + 1;
-        ViewBag.NextLoanCode = $"LN-{DateTime.UtcNow.Year}-{nextNum:D4}";
+        var ctx = await _loanAppService.GetApplicationFormContextAsync(ct);
+        ViewBag.MemberOptions = ctx.Members;
+        ViewBag.ProductOptions = ctx.Products;
+        ViewBag.NextLoanCode = ctx.NextLoanCode;
         return View("~/Views/Loans/Application.cshtml");
     }
 
@@ -94,49 +137,39 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> Apply(Guid memberId, Guid loanProductId, string purpose, decimal requestedAmount, decimal annualInterestRate, InterestMethod interestMethod, RepaymentMethod repaymentMethod, InstallmentFrequency frequency, int installmentCount, DateOnly firstInstallmentDate, int gracePeriodDays = 0, HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay, string monthEndRule = "clamp", string? guarantorContact = null)
+    public async Task<IActionResult> Apply(
+        Guid memberId,
+        Guid loanProductId,
+        string purpose,
+        decimal requestedAmount,
+        decimal annualInterestRate,
+        InterestMethod interestMethod,
+        RepaymentMethod repaymentMethod,
+        InstallmentFrequency frequency,
+        int installmentCount,
+        DateOnly firstInstallmentDate,
+        int gracePeriodDays = 0,
+        HolidayAdjustmentRule holidayRule = HolidayAdjustmentRule.NextBusinessDay,
+        string monthEndRule = "clamp",
+        string? guarantorContact = null,
+        CancellationToken ct = default)
     {
-        var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == memberId && m.Status == MemberStatus.Active);
-        var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == loanProductId && p.IsActive);
-        if (member is null || product is null)
+        var req = new ApplyLoanRequest(
+            memberId, loanProductId, purpose ?? string.Empty,
+            requestedAmount, annualInterestRate,
+            interestMethod, repaymentMethod, frequency,
+            installmentCount, firstInstallmentDate,
+            gracePeriodDays, holidayRule, guarantorContact);
+
+        var result = await _loanAppService.SubmitApplicationAsync(req, monthEndRule, ct);
+        if (!result.Succeeded)
         {
-            TempData["Error"] = "Select a valid active member and loan product.";
-            return RedirectToAction(nameof(Index));
+            TempData["Error"] = result.ErrorMessage ?? "Unable to submit loan application.";
+            return RedirectToAction(nameof(Application));
         }
 
-        var count = await _db.Loans.CountAsync() + 1;
-        var loanCode = $"LN-{DateTime.UtcNow.Year}-{count:D4}";
-        while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode))
-        {
-            count++;
-            loanCode = $"LN-{DateTime.UtcNow.Year}-{count:D4}";
-        }
-
-        _db.Loans.Add(new Loan
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = member.BranchId,
-            MemberId = member.Id,
-            LoanProductId = product.Id,
-            LoanCode = loanCode,
-            Purpose = purpose.Trim(),
-            RequestedAmount = requestedAmount,
-            AnnualInterestRate = annualInterestRate,
-            InterestMethod = interestMethod,
-            RepaymentMethod = repaymentMethod,
-            Frequency = frequency,
-            InstallmentCount = Math.Max(1, installmentCount),
-            FirstInstallmentDate = firstInstallmentDate == default ? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)) : firstInstallmentDate,
-            GracePeriodDays = Math.Max(0, gracePeriodDays),
-            HolidayRule = holidayRule,
-            MonthEndRule = string.Equals(monthEndRule, "actual", StringComparison.OrdinalIgnoreCase) ? "actual" : "clamp",
-            GuarantorContact = string.IsNullOrWhiteSpace(guarantorContact) ? null : guarantorContact.Trim(),
-            Status = LoanStatus.Pending
-        });
-
-        await _db.SaveChangesAsync();
-        TempData["Success"] = $"Loan {loanCode} submitted successfully.";
-        return RedirectToAction(nameof(Verification));
+        TempData["Success"] = $"Loan {result.LoanCode} submitted successfully.";
+        return RedirectToAction(nameof(Index));
     }
 
     [HttpGet]
@@ -157,40 +190,17 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> Approve(Guid id, string decision = "Approved", decimal approvedAmount = 0m, string? remarks = null)
+    public async Task<IActionResult> Approve(Guid id, string decision = "Approved", decimal approvedAmount = 0m, string? remarks = null, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
-
-        if (decision == "Approved")
+        var result = await _loanAppService.ReviewAsync(id, new ApproveLoanRequest(decision, approvedAmount, remarks ?? string.Empty), ct);
+        if (!result.Succeeded)
         {
-            loan.ApprovedAmount = approvedAmount > 0 ? approvedAmount : (loan.RecommendedAmount ?? loan.RequestedAmount);
-            loan.Status = LoanStatus.Approved;
-            loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
-        }
-        else if (decision == "Returned")
-        {
-            loan.Status = LoanStatus.Returned;
-        }
-        else if (decision == "Rejected")
-        {
-            loan.Status = LoanStatus.Rejected;
+            if (result.StatusCode == 404) return NotFound();
+            TempData["Error"] = result.ErrorMessage ?? "Failed to review loan application.";
+            return RedirectToAction(nameof(Approval));
         }
 
-        loan.ApprovalRemarks = string.IsNullOrWhiteSpace(remarks) ? $"{decision} by {_tenant.UserName}" : remarks.Trim();
-        _db.LoanApprovalHistories.Add(new LoanApprovalHistory
-        {
-            TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = loan.Status.ToString(),
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Amount = loan.Status == LoanStatus.Approved ? loan.ApprovedAmount : loan.RequestedAmount,
-            Remarks = loan.ApprovalRemarks
-        });
-
-        await _db.SaveChangesAsync();
-        TempData["Success"] = $"Loan {loan.LoanCode} marked as {loan.Status}.";
+        TempData["Success"] = $"Loan {result.LoanCode} marked as {result.Status}.";
         return RedirectToAction(nameof(Approval));
     }
 
@@ -326,18 +336,17 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> Verify(Guid id, decimal recommendedAmount, string? remarks)
+    public async Task<IActionResult> Verify(Guid id, decimal recommendedAmount, string? remarks, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == id);
-        if (loan is null) return NotFound();
+        var result = await _loanAppService.VerifyAsync(id, new VerifyLoanRequest(recommendedAmount, remarks ?? string.Empty), ct);
+        if (!result.Succeeded)
+        {
+            if (result.StatusCode == 404) return NotFound();
+            TempData["Error"] = result.ErrorMessage ?? "Failed to verify loan application.";
+            return RedirectToAction(nameof(Verification));
+        }
 
-        loan.RecommendedAmount = recommendedAmount > 0 ? recommendedAmount : loan.RequestedAmount;
-        loan.FieldRemarks = string.IsNullOrWhiteSpace(remarks) ? "Field & credit appraisal verified." : remarks.Trim();
-        loan.VerifiedDate = DateOnly.FromDateTime(DateTime.UtcNow);
-        loan.Status = LoanStatus.Verified;
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Loan {loan.LoanCode} verified & forwarded for Manager approval.";
+        TempData["Success"] = $"Loan {result.LoanCode} verified & forwarded for Manager approval.";
         return RedirectToAction(nameof(Verification));
     }
 

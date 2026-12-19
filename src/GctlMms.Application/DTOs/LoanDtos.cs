@@ -106,3 +106,191 @@ public record LoanScheduleRowDto(
     string Status,
     DateOnly? PaidDate
 );
+
+// ---- Loan Product Management DTOs ----
+
+public record LoanProductFilterRequest(
+    string? Search = null,
+    bool? IsActive = null,
+    int Page = 1,
+    int PageSize = 10
+);
+
+public record LoanProductDetailDto(
+    Guid Id,
+    string Code,
+    string NameEn,
+    string NameBn,
+    decimal MinAmount,
+    decimal MaxAmount,
+    decimal DefaultInterestRate,
+    InterestMethod DefaultInterestMethod,
+    RepaymentMethod DefaultRepaymentMethod,
+    InstallmentFrequency DefaultFrequency,
+    int DefaultInstallments,
+    decimal ProcessingFeePercent,
+    decimal InsurancePercent,
+    bool IsActive,
+    int ReferencedLoanCount,
+    decimal SampleFirstInstallment
+);
+
+public record LoanProductListResultDto(
+    List<LoanProductDetailDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    int TotalProducts,
+    int ActiveProducts,
+    int WeeklyProducts,
+    int MonthlyProducts
+);
+
+public record SaveLoanProductRequest(
+    Guid? Id,
+    string? Code,
+    string NameEn,
+    string? NameBn,
+    decimal MinAmount,
+    decimal MaxAmount,
+    decimal DefaultInterestRate,
+    InterestMethod DefaultInterestMethod,
+    RepaymentMethod DefaultRepaymentMethod,
+    InstallmentFrequency DefaultFrequency,
+    int DefaultInstallments,
+    decimal ProcessingFeePercent,
+    decimal InsurancePercent,
+    bool IsActive = true
+);
+
+public record LoanProductOperationResult(
+    bool Succeeded,
+    string? ErrorMessage = null,
+    int StatusCode = 200,
+    LoanProductDetailDto? Product = null
+);
+
+// ---- Loan Application Management DTOs ----
+
+public record LoanOptionDto(Guid Id, string Label);
+
+public record LoanApplicationFilterRequest(
+    string? Search = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    Guid? BranchId = null,
+    Guid? LoanProductId = null,
+    LoanStatus? Status = null,
+    int Page = 1,
+    int PageSize = 15
+);
+
+public record LoanApplicationListItemDto(
+    Guid Id,
+    string LoanCode,
+    Guid BranchId,
+    string BranchName,
+    Guid MemberId,
+    string MemberCode,
+    string MemberName,
+    Guid LoanProductId,
+    string ProductName,
+    decimal RequestedAmount,
+    decimal? RecommendedAmount,
+    decimal ApprovedAmount,
+    decimal AnnualInterestRate,
+    string InterestMethod,
+    string RepaymentMethod,
+    string Frequency,
+    int InstallmentCount,
+    string Status,
+    DateOnly ApplicationDate,
+    DateOnly? VerifiedDate,
+    DateOnly? ApprovedDate,
+    string? CreatedBy
+);
+
+public record LoanApplicationListResultDto(
+    List<LoanApplicationListItemDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    bool IsBranchLocked,
+    Guid? EffectiveBranchId,
+    List<LoanOptionDto> Branches,
+    List<LoanOptionDto> Products
+);
+
+public record LoanApprovalHistoryDto(
+    string Stage,
+    string ActorName,
+    string ActorRole,
+    decimal? Amount,
+    string? Remarks,
+    DateTime TimestampUtc
+);
+
+public record LoanApplicationDetailDto(
+    Guid Id,
+    string LoanCode,
+    Guid BranchId,
+    string BranchName,
+    Guid MemberId,
+    string MemberCode,
+    string MemberName,
+    string MemberPhone,
+    Guid LoanProductId,
+    string ProductCode,
+    string ProductName,
+    string Purpose,
+    decimal RequestedAmount,
+    decimal? RecommendedAmount,
+    decimal ApprovedAmount,
+    decimal AnnualInterestRate,
+    string InterestMethod,
+    string RepaymentMethod,
+    string Frequency,
+    int InstallmentCount,
+    int GracePeriodDays,
+    string HolidayRule,
+    string MonthEndRule,
+    DateOnly FirstInstallmentDate,
+    DateOnly ApplicationDate,
+    DateOnly? VerifiedDate,
+    DateOnly? ApprovedDate,
+    string? GuarantorContact,
+    string? FieldRemarks,
+    string? ApprovalRemarks,
+    string Status,
+    string? CreatedBy,
+    decimal PreviewTotalInterest,
+    decimal PreviewTotalPayable,
+    decimal PreviewFirstInstallment,
+    decimal PreviewFinalInstallment,
+    List<LoanApprovalHistoryDto> History
+);
+
+public record LoanApplicationFormContextDto(
+    string NextLoanCode,
+    bool IsBranchLocked,
+    List<LoanMemberOptionDto> Members,
+    List<LoanProductDetailDto> Products
+);
+
+public record LoanMemberOptionDto(
+    Guid Id,
+    string MemberCode,
+    string FullName,
+    string BranchCode
+);
+
+public record LoanOperationResult(
+    bool Succeeded,
+    string? ErrorMessage = null,
+    int StatusCode = 200,
+    Guid? LoanId = null,
+    string? LoanCode = null,
+    string? Status = null
+);

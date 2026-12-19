@@ -1,7 +1,9 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -13,12 +15,14 @@ public class GroupsMvcController : Controller
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly ILoanProductService _loanProductService;
     private const string DefaultSmsTemplate = "Dear {name}, your installment of {amount} for {samity} is due on {date}. Please pay at the meeting. - GCTL MMS";
 
-    public GroupsMvcController(AppDbContext db, ITenantContext tenant)
+    public GroupsMvcController(AppDbContext db, ITenantContext tenant, ILoanProductService loanProductService)
     {
         _db = db;
         _tenant = tenant;
+        _loanProductService = loanProductService;
     }
 
     private async Task EnsureInitialSamitiesAsync()
@@ -212,12 +216,27 @@ public class GroupsMvcController : Controller
     }
 
     // 2. Loan Products
-    public async Task<IActionResult> LoanProducts()
+    [HttpGet]
+    public async Task<IActionResult> LoanProducts(string? search = null, bool? isActive = null, int page = 1, int pageSize = 10, CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Products";
-        var products = await _db.LoanProducts.AsNoTracking().OrderBy(p => p.Code).ToListAsync();
-        ViewBag.UsedProductIds = (await _db.Loans.AsNoTracking().Select(l => l.LoanProductId).Distinct().ToListAsync()).ToHashSet();
-        return View("~/Views/Groups/LoanProducts.cshtml", products);
+        var dto = await _loanProductService.GetProductsAsync(new LoanProductFilterRequest(search, isActive, page, pageSize), ct);
+        return View("~/Views/Groups/LoanProducts.cshtml", LoanProductViewModel.FromDto(dto, search, isActive));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> LoanProductsJson(string? search = null, bool? isActive = null, int page = 1, int pageSize = 10, CancellationToken ct = default)
+    {
+        var dto = await _loanProductService.GetProductsAsync(new LoanProductFilterRequest(search, isActive, page, pageSize), ct);
+        return Json(dto);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> LoanProductDetails(Guid id, CancellationToken ct = default)
+    {
+        var item = await _loanProductService.GetByIdAsync(id, ct);
+        if (item is null) return NotFound(new { message = "Loan product not found." });
+        return Json(item);
     }
 
     [HttpPost]
@@ -225,7 +244,9 @@ public class GroupsMvcController : Controller
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
     public async Task<IActionResult> SaveLoanProduct(
         Guid? id,
+        string? code,
         string nameEn,
+        string? nameBn,
         decimal minAmount,
         decimal maxAmount,
         decimal defaultInterestRate,
@@ -235,93 +256,49 @@ public class GroupsMvcController : Controller
         int defaultInstallments,
         decimal processingFeePercent,
         decimal insurancePercent,
-        bool isActive = true)
+        bool isActive = true,
+        CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(nameEn) || minAmount <= 0 || maxAmount < minAmount || defaultInterestRate < 0 || defaultInstallments < 1)
+        var req = new SaveLoanProductRequest(
+            id, code, nameEn ?? string.Empty, nameBn,
+            minAmount, maxAmount, defaultInterestRate,
+            defaultInterestMethod, defaultRepaymentMethod, defaultFrequency,
+            defaultInstallments, processingFeePercent, insurancePercent, isActive);
+
+        var result = await _loanProductService.SaveAsync(req, ct);
+        if (!result.Succeeded)
         {
-            TempData["Error"] = "Enter valid product name, amount range, interest rate, and installments.";
+            TempData["Error"] = result.ErrorMessage ?? "Failed to save loan product.";
             return RedirectToAction(nameof(LoanProducts));
         }
 
-        if (id.HasValue && id.Value != Guid.Empty)
-        {
-            var p = await _db.LoanProducts.FirstOrDefaultAsync(x => x.Id == id.Value);
-            if (p is null) return NotFound();
-            p.NameEn = nameEn.Trim();
-            p.NameBn = nameEn.Trim();
-            p.MinAmount = minAmount;
-            p.MaxAmount = maxAmount;
-            p.DefaultInterestRate = defaultInterestRate;
-            p.DefaultInterestMethod = defaultInterestMethod;
-            p.DefaultRepaymentMethod = defaultRepaymentMethod;
-            p.DefaultFrequency = defaultFrequency;
-            p.DefaultInstallments = defaultInstallments;
-            p.ProcessingFeePercent = processingFeePercent;
-            p.InsurancePercent = insurancePercent;
-            p.IsActive = isActive;
-        }
-        else
-        {
-            var seq = await _db.LoanProducts.CountAsync() + 1;
-            var code = $"PRD-{seq:D2}";
-            while (await _db.LoanProducts.AnyAsync(p => p.Code == code))
-            {
-                seq++;
-                code = $"PRD-{seq:D2}";
-            }
-            _db.LoanProducts.Add(new LoanProduct
-            {
-                TenantId = _tenant.TenantId,
-                Code = code,
-                NameEn = nameEn.Trim(),
-                NameBn = nameEn.Trim(),
-                MinAmount = minAmount,
-                MaxAmount = maxAmount,
-                DefaultInterestRate = defaultInterestRate,
-                DefaultInterestMethod = defaultInterestMethod,
-                DefaultRepaymentMethod = defaultRepaymentMethod,
-                DefaultFrequency = defaultFrequency,
-                DefaultInstallments = defaultInstallments,
-                ProcessingFeePercent = processingFeePercent,
-                InsurancePercent = insurancePercent,
-                IsActive = isActive
-            });
-        }
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = _tenant.BranchId ?? Guid.Empty,
-            Module = "Loan Product",
-            Action = id.HasValue ? "Updated Product" : "Created Product",
-            RefId = id?.ToString() ?? "NEW",
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Admin,
-            Details = nameEn.Trim()
-        });
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Loan product '{nameEn.Trim()}' saved.";
+        TempData["Success"] = $"Loan product '{result.Product!.NameEn}' ({result.Product.Code}) saved.";
         return RedirectToAction(nameof(LoanProducts));
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
-    public async Task<IActionResult> DeleteLoanProduct(Guid id)
+    public async Task<IActionResult> ToggleLoanProductStatus(Guid id, bool isActive, CancellationToken ct = default)
     {
-        if (await _db.Loans.AnyAsync(l => l.LoanProductId == id))
-        {
-            TempData["Error"] = "This product is used by existing loans. Set it to Inactive instead of deleting.";
-            return RedirectToAction(nameof(LoanProducts));
-        }
-        var p = await _db.LoanProducts.FirstOrDefaultAsync(x => x.Id == id);
-        if (p is not null)
-        {
-            _db.LoanProducts.Remove(p);
-            await _db.SaveChangesAsync();
-            TempData["Success"] = $"Product '{p.NameEn}' deleted.";
-        }
+        var result = await _loanProductService.ToggleStatusAsync(id, isActive, ct);
+        if (!result.Succeeded)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+
+        return Json(new { succeeded = true, product = result.Product });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> DeleteLoanProduct(Guid id, CancellationToken ct = default)
+    {
+        var result = await _loanProductService.DeleteAsync(id, ct);
+        if (!result.Succeeded)
+            TempData["Error"] = result.ErrorMessage ?? "Cannot delete loan product.";
+        else
+            TempData["Success"] = "Loan product deleted.";
+
         return RedirectToAction(nameof(LoanProducts));
     }
 

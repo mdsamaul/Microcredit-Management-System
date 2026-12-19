@@ -1,6 +1,6 @@
 @{
-    var members = ViewBag.Members as List<Member> ?? new();
-    var products = ViewBag.Products as List<LoanProduct> ?? new();
+    var members = ViewBag.MemberOptions as List<GctlMms.Application.DTOs.LoanMemberOptionDto> ?? new();
+    var products = ViewBag.ProductOptions as List<GctlMms.Application.DTOs.LoanProductDetailDto> ?? new();
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -29,7 +29,7 @@
                         <select name="memberId" class="form-select form-select-sm" required>
                             @foreach (var m in members)
                             {
-                                <option value="@m.Id">@m.MemberCode &mdash; @m.FullName (@m.Branch?.BranchCode)</option>
+                                <option value="@m.Id">@m.MemberCode &mdash; @m.FullName (@m.BranchCode)</option>
                             }
                         </select>
                     </div>
