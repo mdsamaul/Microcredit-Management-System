@@ -1346,6 +1346,270 @@ public class AccountingService : IAccountingService
         }
     }
 
+    public async Task<IncomeExpenseResultDto> GetIncomeExpenseAsync(IncomeExpenseFilterRequest filter, CancellationToken ct = default)
+    {
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+        var search = string.IsNullOrWhiteSpace(filter.Search) ? null : filter.Search.Trim();
+        var entryTypeFilter = string.IsNullOrWhiteSpace(filter.EntryType) ? null : filter.EntryType.Trim();
+
+        var (orgName, branches) = await LoadTenantAndBranchesAsync(ct);
+
+        var activeCoa = await _db.ChartOfAccounts.AsNoTracking()
+            .Where(c => c.TenantId == _tenant.TenantId && c.IsActive)
+            .OrderBy(c => c.AccountCode)
+            .ToListAsync(ct);
+
+        var incomeAccounts = activeCoa
+            .Where(c => c.Category == AccountCategory.Income)
+            .Select(c => new GeneralLedgerAccountSummaryDto(c.Id, c.AccountCode, c.NameEn, c.NameBn, c.Category, false, c.IsSystemAccount, c.IsActive, 0m))
+            .ToList();
+
+        var expenseAccounts = activeCoa
+            .Where(c => c.Category == AccountCategory.Expense)
+            .Select(c => new GeneralLedgerAccountSummaryDto(c.Id, c.AccountCode, c.NameEn, c.NameBn, c.Category, true, c.IsSystemAccount, c.IsActive, 0m))
+            .ToList();
+
+        var cashBankAccounts = activeCoa
+            .Where(c => c.Category == AccountCategory.Asset && (c.AccountCode == "1010" || c.AccountCode == "1020"))
+            .Select(c => new GeneralLedgerAccountSummaryDto(c.Id, c.AccountCode, c.NameEn, c.NameBn, c.Category, true, c.IsSystemAccount, c.IsActive, 0m))
+            .ToList();
+
+        IncomeExpenseResultDto Fail(int statusCode, string error, Guid? selectedBranchId = null) => new(
+            Success: false,
+            Error: error,
+            StatusCode: statusCode,
+            OrgName: orgName,
+            SelectedBranchId: selectedBranchId,
+            SelectedEntryType: entryTypeFilter,
+            SelectedCategoryAccountId: filter.CategoryAccountId,
+            FromDate: filter.FromDate,
+            ToDate: filter.ToDate,
+            Search: search,
+            IsBranchLocked: IsBranchLocked,
+            TotalIncome: 0m,
+            TotalExpense: 0m,
+            NetSurplus: 0m,
+            TotalCount: 0,
+            Page: page,
+            PageSize: pageSize,
+            TotalPages: 0,
+            IncomeCategories: new List<IncomeExpenseCategoryRowDto>(),
+            ExpenseCategories: new List<IncomeExpenseCategoryRowDto>(),
+            Transactions: new List<IncomeExpenseTxRowDto>(),
+            IncomeAccounts: incomeAccounts,
+            ExpenseAccounts: expenseAccounts,
+            CashBankAccounts: cashBankAccounts,
+            Branches: branches);
+
+        var validation = await ValidateBranchAndDatesAsync(filter.BranchId, filter.FromDate, filter.ToDate, ct);
+        if (!validation.Ok)
+            return Fail(validation.StatusCode, validation.Error!, validation.EffectiveBranchId);
+
+        var effectiveBranchId = validation.EffectiveBranchId;
+
+        if (entryTypeFilter is not null &&
+            !entryTypeFilter.Equals("Income", StringComparison.OrdinalIgnoreCase) &&
+            !entryTypeFilter.Equals("Expense", StringComparison.OrdinalIgnoreCase))
+        {
+            return Fail(400, "Entry type filter must be Income or Expense.", effectiveBranchId);
+        }
+
+        var summaryLinesQ = _db.VoucherLines.AsNoTracking()
+            .Where(l => l.TenantId == _tenant.TenantId
+                && l.Voucher != null
+                && l.Voucher.TenantId == _tenant.TenantId
+                && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed)
+                && l.Account != null
+                && (l.Account.Category == AccountCategory.Income || l.Account.Category == AccountCategory.Expense));
+
+        if (effectiveBranchId.HasValue)
+            summaryLinesQ = summaryLinesQ.Where(l => l.Voucher!.BranchId == effectiveBranchId.Value);
+        if (filter.FromDate.HasValue)
+            summaryLinesQ = summaryLinesQ.Where(l => l.Voucher!.PostingDate >= filter.FromDate.Value);
+        if (filter.ToDate.HasValue)
+            summaryLinesQ = summaryLinesQ.Where(l => l.Voucher!.PostingDate <= filter.ToDate.Value);
+
+        var sumsByAcc = await summaryLinesQ
+            .GroupBy(l => l.AccountId)
+            .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
+            .ToDictionaryAsync(x => x.AccountId, x => (x.Dr, x.Cr), ct);
+
+        var incomeCategories = incomeAccounts.Select(a =>
+        {
+            sumsByAcc.TryGetValue(a.Id, out var s);
+            return new IncomeExpenseCategoryRowDto(a.Id, a.AccountCode, a.NameEn, R2(s.Cr - s.Dr));
+        }).ToList();
+
+        var expenseCategories = expenseAccounts.Select(a =>
+        {
+            sumsByAcc.TryGetValue(a.Id, out var s);
+            return new IncomeExpenseCategoryRowDto(a.Id, a.AccountCode, a.NameEn, R2(s.Dr - s.Cr));
+        }).ToList();
+
+        var totalIncome = R2(incomeCategories.Sum(x => x.Amount));
+        var totalExpense = R2(expenseCategories.Sum(x => x.Amount));
+        var netSurplus = R2(totalIncome - totalExpense);
+
+        var txQuery = _db.Vouchers.AsNoTracking()
+            .Where(v => v.TenantId == _tenant.TenantId
+                && v.Lines.Any(l => l.Account != null && (l.Account.Category == AccountCategory.Income || l.Account.Category == AccountCategory.Expense)));
+
+        if (effectiveBranchId.HasValue)
+            txQuery = txQuery.Where(v => v.BranchId == effectiveBranchId.Value);
+        if (filter.FromDate.HasValue)
+            txQuery = txQuery.Where(v => v.PostingDate >= filter.FromDate.Value);
+        if (filter.ToDate.HasValue)
+            txQuery = txQuery.Where(v => v.PostingDate <= filter.ToDate.Value);
+
+        if (entryTypeFilter is not null)
+        {
+            var cat = entryTypeFilter.Equals("Income", StringComparison.OrdinalIgnoreCase)
+                ? AccountCategory.Income
+                : AccountCategory.Expense;
+            txQuery = txQuery.Where(v => v.Lines.Any(l => l.Account != null && l.Account.Category == cat));
+        }
+
+        if (filter.CategoryAccountId.HasValue && filter.CategoryAccountId.Value != Guid.Empty)
+            txQuery = txQuery.Where(v => v.Lines.Any(l => l.AccountId == filter.CategoryAccountId.Value));
+
+        if (search is not null)
+        {
+            txQuery = txQuery.Where(v =>
+                v.VoucherNo.Contains(search)
+                || (v.ReferenceNo != null && v.ReferenceNo.Contains(search))
+                || v.Narration.Contains(search)
+                || v.PostedBy.Contains(search));
+        }
+
+        var totalCount = await txQuery.CountAsync(ct);
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
+        if (totalPages > 0 && page > totalPages)
+            page = totalPages;
+
+        var rawVouchers = await txQuery
+            .Include(v => v.Branch)
+            .Include(v => v.Lines).ThenInclude(l => l.Account)
+            .OrderByDescending(v => v.PostingDate)
+            .ThenByDescending(v => v.CreatedAtUtc)
+            .ThenByDescending(v => v.VoucherNo)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(ct);
+
+        var transactions = rawVouchers.Select(v =>
+        {
+            var catLine = v.Lines.FirstOrDefault(l => l.Account is not null && (l.Account.Category == AccountCategory.Income || l.Account.Category == AccountCategory.Expense));
+            var cbLine = v.Lines.FirstOrDefault(l => l.Account is not null && l.Account.Category == AccountCategory.Asset);
+            var isInc = catLine?.Account?.Category == AccountCategory.Income;
+            var amt = catLine is not null ? R2(Math.Max(catLine.Debit, catLine.Credit)) : R2(v.TotalDebit);
+
+            return new IncomeExpenseTxRowDto(
+                v.Id,
+                v.VoucherNo,
+                v.PostingDate,
+                isInc ? "Income" : "Expense",
+                v.BranchId,
+                v.Branch?.BranchCode ?? "-",
+                v.Branch?.NameEn ?? "-",
+                catLine?.Account?.AccountCode ?? "-",
+                catLine?.Account?.NameEn ?? "-",
+                cbLine?.Account is not null ? $"{cbLine.Account.AccountCode} — {cbLine.Account.NameEn}" : "-",
+                v.Narration,
+                v.ReferenceNo,
+                amt,
+                v.Status.ToString(),
+                v.PostedBy,
+                v.ReversedVoucherId);
+        }).ToList();
+
+        return new IncomeExpenseResultDto(
+            Success: true,
+            Error: null,
+            StatusCode: 200,
+            OrgName: orgName,
+            SelectedBranchId: effectiveBranchId,
+            SelectedEntryType: entryTypeFilter,
+            SelectedCategoryAccountId: filter.CategoryAccountId,
+            FromDate: filter.FromDate,
+            ToDate: filter.ToDate,
+            Search: search,
+            IsBranchLocked: IsBranchLocked,
+            TotalIncome: totalIncome,
+            TotalExpense: totalExpense,
+            NetSurplus: netSurplus,
+            TotalCount: totalCount,
+            Page: page,
+            PageSize: pageSize,
+            TotalPages: totalPages,
+            IncomeCategories: incomeCategories,
+            ExpenseCategories: expenseCategories,
+            Transactions: transactions,
+            IncomeAccounts: incomeAccounts,
+            ExpenseAccounts: expenseAccounts,
+            CashBankAccounts: cashBankAccounts,
+            Branches: branches);
+    }
+
+    public async Task<VoucherOperationResultDto> PostIncomeExpenseAsync(PostIncomeExpenseRequest request, CancellationToken ct = default)
+    {
+        var typeNorm = (request.EntryType ?? string.Empty).Trim();
+        var isIncome = typeNorm.Equals("Income", StringComparison.OrdinalIgnoreCase);
+        var isExpense = typeNorm.Equals("Expense", StringComparison.OrdinalIgnoreCase);
+        if (!isIncome && !isExpense)
+            return new VoucherOperationResultDto(false, "Entry type must be Income or Expense.", 400);
+
+        if (request.Amount <= 0m)
+            return new VoucherOperationResultDto(false, "Amount must be greater than zero.", 400);
+
+        var amt = R2(request.Amount);
+        if (amt <= 0m)
+            return new VoucherOperationResultDto(false, "Amount must be greater than zero.", 400);
+
+        if (request.BranchId == Guid.Empty)
+            return new VoucherOperationResultDto(false, "Branch is required.", 400);
+
+        if (!CanAccessBranch(request.BranchId))
+            return new VoucherOperationResultDto(false, "You are not authorized to record income or expense for another branch.", 403);
+
+        var desc = (request.Description ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(desc) || desc.Length > 500)
+            return new VoucherOperationResultDto(false, "Description is required (max 500 characters).", 400);
+
+        var expectedCategory = isIncome ? AccountCategory.Income : AccountCategory.Expense;
+        var catAcc = await _db.ChartOfAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.Id == request.CategoryAccountId && c.IsActive, ct);
+
+        if (catAcc is null || catAcc.Category != expectedCategory)
+            return new VoucherOperationResultDto(false, $"Selected {(isIncome ? "Income" : "Expense")} category account is invalid or inactive.", 400);
+
+        var cashBankAcc = await _db.ChartOfAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.Id == request.CashBankAccountId && c.IsActive, ct);
+
+        if (cashBankAcc is null || cashBankAcc.Category != AccountCategory.Asset || (cashBankAcc.AccountCode != "1010" && cashBankAcc.AccountCode != "1020"))
+            return new VoucherOperationResultDto(false, "Selected Cash/Bank account is invalid or inactive (must be active 1010 or 1020).", 400);
+
+        var voucherType = isIncome ? VoucherType.RV : VoucherType.PV;
+        var drId = isIncome ? cashBankAcc.Id : catAcc.Id;
+        var crId = isIncome ? catAcc.Id : cashBankAcc.Id;
+
+        var voucherReq = new CreateVoucherRequest(
+            request.BranchId,
+            voucherType,
+            request.PostingDate,
+            desc,
+            request.ReferenceNo,
+            new List<VoucherLineInput>
+            {
+                new(drId, amt, 0m, desc),
+                new(crId, 0m, amt, desc)
+            });
+
+        return request.SaveAsDraft
+            ? await SaveDraftVoucherAsync(voucherReq, ct)
+            : await PostVoucherAsync(voucherReq, ct);
+    }
+
     private async Task<string> NextDraftVoucherNoAsync(VoucherType type, CancellationToken ct, int offset = 0)
     {
         var prefix = $"DRF-{type}-{DateTime.UtcNow.Year}-";

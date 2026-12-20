@@ -259,6 +259,56 @@ public class AccountingController : ControllerBase
         });
     }
 
+    [HttpGet("income-expense")]
+    public async Task<IActionResult> GetIncomeExpense(
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? entryType,
+        [FromQuery] Guid? categoryAccountId,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        var result = await _accounting.GetIncomeExpenseAsync(
+            new IncomeExpenseFilterRequest(branchId, entryType, categoryAccountId, fromDate, toDate, search, page, pageSize), ct);
+
+        if (!result.Success)
+        {
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
+
+        return Ok(result);
+    }
+
+    [HttpPost("income-expense")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostIncomeExpense([FromBody] PostIncomeExpenseRequest req, CancellationToken ct = default)
+    {
+        var result = await _accounting.PostIncomeExpenseAsync(req, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new
+        {
+            id = result.VoucherId,
+            voucherNo = result.VoucherNo,
+            totalDebit = result.TotalDebit,
+            totalCredit = result.TotalCredit,
+            status = result.Status
+        });
+    }
+
     [HttpGet("trial-balance")]
     public async Task<IActionResult> GetTrialBalance()
     {

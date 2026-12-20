@@ -1,0 +1,365 @@
+@model GctlMms.Web.Models.IncomeExpensePageViewModel
+@{
+    var ie = Model.Data;
+    var todayVal = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
+    var branchParam = ie.SelectedBranchId?.ToString() ?? string.Empty;
+    var typeParam = ie.SelectedEntryType ?? string.Empty;
+    var catParam = ie.SelectedCategoryAccountId?.ToString() ?? string.Empty;
+    var fromParam = ie.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = ie.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var searchParam = ie.Search ?? string.Empty;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-chart-line text-primary me-2"></i>Income &amp; Expense</h1>
+        <div class="page-subtitle">Record operational income &amp; expenses and view live Net Surplus / Deficit statement</div>
+    </div>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Statement</button>
+</div>
+
+@if (!ie.Success && !string.IsNullOrWhiteSpace(ie.Error))
+{
+    <div class="alert alert-danger d-print-none" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>@ie.Error
+    </div>
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="ieFilterForm" method="get" asp-controller="AccountingMvc" asp-action="Index" class="row g-2 align-items-end">
+            <input type="hidden" name="tab" value="income-expense" />
+            <div class="col-12 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieBranchId">Branch</label>
+                @if (ie.IsBranchLocked)
+                {
+                    var lockedBranch = ie.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? ie.SelectedBranchId)" />
+                    <select id="ieBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="ieBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in ie.Branches)
+                        {
+                            if (ie.SelectedBranchId == b.Id)
+                            {
+                                <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                            }
+                            else
+                            {
+                                <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                            }
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieEntryType">Entry Type</label>
+                <select id="ieEntryType" name="entryType" class="form-select form-select-sm">
+                    <option value="">All</option>
+                    <option value="Income" selected="@(string.Equals(ie.SelectedEntryType, "Income", StringComparison.OrdinalIgnoreCase))">Income</option>
+                    <option value="Expense" selected="@(string.Equals(ie.SelectedEntryType, "Expense", StringComparison.OrdinalIgnoreCase))">Expense</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieCategoryId">Category</label>
+                <select id="ieCategoryId" name="categoryAccountId" class="form-select form-select-sm">
+                    <option value="">All Categories</option>
+                    @foreach (var a in ie.IncomeAccounts)
+                    {
+                        <option value="@a.Id" selected="@(ie.SelectedCategoryAccountId == a.Id)">@a.AccountCode — @a.NameEn</option>
+                    }
+                    @foreach (var a in ie.ExpenseAccounts)
+                    {
+                        <option value="@a.Id" selected="@(ie.SelectedCategoryAccountId == a.Id)">@a.AccountCode — @a.NameEn</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieFromDate">From Date</label>
+                <input id="ieFromDate" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieToDate">To Date</label>
+                <input id="ieToDate" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-12 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieSearch">Search</label>
+                <input id="ieSearch" type="text" name="search" value="@searchParam" class="form-control form-control-sm" placeholder="Voucher, ref..." />
+            </div>
+            <div class="col-12 d-flex justify-content-end gap-2">
+                <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                <a asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="income-expense" class="btn btn-outline-secondary btn-sm">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="row g-3 mb-3 d-print-none">
+    <div class="col-md-4"><div class="kpi-card kpi-green h-100"><div><div class="kpi-label">Total Income</div><div class="kpi-value text-success" id="ieTotalIncome">&#2547; @ie.TotalIncome.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-trend-up"></i></div></div></div>
+    <div class="col-md-4"><div class="kpi-card kpi-red h-100"><div><div class="kpi-label">Total Expenses</div><div class="kpi-value text-danger" id="ieTotalExpense">&#2547; @ie.TotalExpense.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-trend-down"></i></div></div></div>
+    <div class="col-md-4"><div class="kpi-card @(ie.NetSurplus >= 0 ? "kpi-blue" : "kpi-red") h-100"><div><div class="kpi-label">Net Surplus / (Deficit)</div><div class="kpi-value" id="ieNetSurplus">&#2547; @ie.NetSurplus.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-scale-balanced"></i></div></div></div>
+</div>
+
+@if (Model.CanPost)
+{
+    <div class="row g-3 mb-3 d-print-none">
+        <div class="col-lg-6">
+            <form id="ie-inc-form" asp-controller="AccountingMvc" asp-action="PostIncomeOrExpense" method="post" class="mms-card">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="entryType" value="Income" />
+                <div class="mms-card-header bg-success-subtle"><h6 class="text-success mb-0">Record Income Entry (Auto Receipt Voucher)</h6></div>
+                <div class="mms-card-body">
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-acc">Income Category</label>
+                            <select id="ie-inc-acc" name="categoryAccountId" class="form-select form-select-sm" required>
+                                @foreach (var a in ie.IncomeAccounts) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-amt">Amount (&#2547;)</label>
+                            <input id="ie-inc-amt" type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-pay">Received Into</label>
+                            <select id="ie-inc-pay" name="cashBankAccountId" class="form-select form-select-sm" required>
+                                @foreach (var cb in ie.CashBankAccounts) { <option value="@cb.Id">@cb.NameEn (@cb.AccountCode)</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-br">Branch</label>
+                            <select id="ie-inc-br" name="branchId" class="form-select form-select-sm" required>
+                                @foreach (var b in ie.Branches) { <option value="@b.Id">@b.NameEn</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-date">Date</label>
+                            <input id="ie-inc-date" type="date" name="postingDate" value="@todayVal" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-ref">Reference No</label>
+                            <input id="ie-inc-ref" type="text" name="referenceNo" maxlength="64" class="form-control form-control-sm" placeholder="Optional" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label xsmall fw-bold" for="ie-inc-desc">Description</label>
+                            <input id="ie-inc-desc" type="text" name="description" maxlength="500" class="form-control form-control-sm" required />
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 mt-3">
+                        <button class="btn btn-emerald btn-sm flex-fill" type="submit">Post Income Entry</button>
+                        <button class="btn btn-outline-secondary btn-sm" type="submit" name="saveAsDraft" value="true">Save Draft</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+        <div class="col-lg-6">
+            <form id="ie-exp-form" asp-controller="AccountingMvc" asp-action="PostIncomeOrExpense" method="post" class="mms-card">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="entryType" value="Expense" />
+                <div class="mms-card-header bg-danger-subtle"><h6 class="text-danger mb-0">Record Expense Entry (Auto Payment Voucher)</h6></div>
+                <div class="mms-card-body">
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-acc">Expense Category</label>
+                            <select id="ie-exp-acc" name="categoryAccountId" class="form-select form-select-sm" required>
+                                @foreach (var a in ie.ExpenseAccounts) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-amt">Amount (&#2547;)</label>
+                            <input id="ie-exp-amt" type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm" required />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-pay">Paid From</label>
+                            <select id="ie-exp-pay" name="cashBankAccountId" class="form-select form-select-sm" required>
+                                @foreach (var cb in ie.CashBankAccounts) { <option value="@cb.Id">@cb.NameEn (@cb.AccountCode)</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-br">Branch</label>
+                            <select id="ie-exp-br" name="branchId" class="form-select form-select-sm" required>
+                                @foreach (var b in ie.Branches) { <option value="@b.Id">@b.NameEn</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-date">Date</label>
+                            <input id="ie-exp-date" type="date" name="postingDate" value="@todayVal" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-ref">Reference No</label>
+                            <input id="ie-exp-ref" type="text" name="referenceNo" maxlength="64" class="form-control form-control-sm" placeholder="Optional" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label xsmall fw-bold" for="ie-exp-desc">Description</label>
+                            <input id="ie-exp-desc" type="text" name="description" maxlength="500" class="form-control form-control-sm" required />
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 mt-3">
+                        <button class="btn btn-danger btn-sm flex-fill" type="submit">Post Expense Entry</button>
+                        <button class="btn btn-outline-secondary btn-sm" type="submit" name="saveAsDraft" value="true">Save Draft</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+
+<div class="receipt-paper" style="border:0;box-shadow:none;max-width:100%;padding:0;">
+    <div class="receipt-header d-none d-print-flex p-3 mb-2">
+        <div><h4 class="mb-0">@ie.OrgName</h4><small>Income &amp; Expense Statement</small></div>
+        <div><strong>Net Surplus: &#2547; @ie.NetSurplus.ToString("N2")</strong></div>
+    </div>
+    <div class="row g-3 mb-3" id="ie-statement-tables">
+        <div class="col-md-6">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Income Categories</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Income Head</th><th class="num-col">Amount</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in ie.IncomeCategories)
+                            {
+                                <tr><td><code>@a.AccountCode</code></td><td>@a.AccountName</td><td class="num-col fw-semibold text-success">&#2547; @a.Amount.ToString("N2")</td></tr>
+                            }
+                        </tbody>
+                        <tfoot><tr class="table-light fw-bold"><th colspan="2">TOTAL INCOME</th><th class="num-col text-success">&#2547; @ie.TotalIncome.ToString("N2")</th></tr></tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="mms-card">
+                <div class="mms-card-header"><h6>Expense Categories</h6></div>
+                <div class="table-responsive">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Code</th><th>Expense Head</th><th class="num-col">Amount</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in ie.ExpenseCategories)
+                            {
+                                <tr><td><code>@a.AccountCode</code></td><td>@a.AccountName</td><td class="num-col fw-semibold text-danger">&#2547; @a.Amount.ToString("N2")</td></tr>
+                            }
+                        </tbody>
+                        <tfoot><tr class="table-light fw-bold"><th colspan="2">TOTAL EXPENSES</th><th class="num-col text-danger">&#2547; @ie.TotalExpense.ToString("N2")</th></tr></tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="mms-card d-print-none">
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0" id="ieRegisterHeader">Income &amp; Expense Register (@ie.TotalCount)</h6>
+        <span class="xsmall text-muted">Showing @ie.Transactions.Count of @ie.TotalCount</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>Voucher No</th>
+                    <th>Date</th>
+                    <th>Type</th>
+                    <th>Branch</th>
+                    <th>Category</th>
+                    <th>Account</th>
+                    <th>Description</th>
+                    <th class="num-col">Amount</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (ie.Transactions.Any())
+                {
+                    foreach (var t in ie.Transactions)
+                    {
+                        var badgeCls = t.Status switch
+                        {
+                            "Posted" => "badge-active",
+                            "Draft" => "badge-pending",
+                            _ => "badge-rejected"
+                        };
+                        <tr class="@(t.Status == "Reversed" ? "table-secondary text-muted" : "")">
+                            <td><code>@t.VoucherNo</code></td>
+                            <td class="small">@t.PostingDate.ToString("yyyy-MM-dd")</td>
+                            <td><span class="badge @(t.EntryType == "Income" ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger")">@t.EntryType</span></td>
+                            <td class="xsmall">@t.BranchCode</td>
+                            <td class="small"><code>@t.CategoryCode</code> @t.CategoryName</td>
+                            <td class="xsmall">@t.CashBankName</td>
+                            <td class="small">@t.Description</td>
+                            <td class="num-col fw-bold">&#2547; @t.Amount.ToString("N2")</td>
+                            <td><span class="status-badge @badgeCls">@t.Status</span></td>
+                            <td>
+                                @if (t.Status == "Posted" && t.ReversedVoucherId == null && Model.CanReverse && !string.Equals(t.PostedBy, Model.CurrentActor, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    <button type="button" class="btn btn-outline-danger btn-sm rev-v-btn" data-id="@t.VoucherId" data-no="@t.VoucherNo" title="Reverse"><i class="fa-solid fa-rotate-left"></i></button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="10" class="text-center text-muted py-4">No income or expense transactions found.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (ie.TotalPages > 1)
+    {
+        <div class="mms-card-footer d-flex justify-content-between align-items-center p-2 px-3 border-top">
+            <span class="xsmall text-muted">Page @ie.Page of @ie.TotalPages</span>
+            <div class="btn-group btn-group-sm">
+                <a class="btn btn-outline-secondary @(ie.Page <= 1 ? "disabled" : "")"
+                   asp-controller="AccountingMvc" asp-action="Index"
+                   asp-route-tab="income-expense"
+                   asp-route-branchId="@branchParam"
+                   asp-route-entryType="@typeParam"
+                   asp-route-categoryAccountId="@catParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-search="@searchParam"
+                   asp-route-page="@(ie.Page - 1)"
+                   asp-route-pageSize="@ie.PageSize">Prev</a>
+                <a class="btn btn-outline-secondary @(ie.Page >= ie.TotalPages ? "disabled" : "")"
+                   asp-controller="AccountingMvc" asp-action="Index"
+                   asp-route-tab="income-expense"
+                   asp-route-branchId="@branchParam"
+                   asp-route-entryType="@typeParam"
+                   asp-route-categoryAccountId="@catParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-search="@searchParam"
+                   asp-route-page="@(ie.Page + 1)"
+                   asp-route-pageSize="@ie.PageSize">Next</a>
+            </div>
+        </div>
+    }
+</div>
+
+<div class="modal fade d-print-none" id="revVchModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form asp-controller="AccountingMvc" asp-action="ReverseVoucher" method="post" class="modal-content">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" id="rv-id" />
+            <div class="modal-header">
+                <h5 class="modal-title">Reverse Accounting Voucher</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">Financial records are never deleted. Create an equal-and-opposite reversing Journal Voucher for <strong id="rv-no"></strong>?</p>
+                <label class="form-label small fw-semibold" for="rv-reason">Reversal Reason *</label>
+                <input type="text" name="reason" id="rv-reason" class="form-control form-control-sm" value="Manual accounting reversal" maxlength="500" required />
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-navy btn-sm">Confirm</button>
+            </div>
+        </form>
+    </div>
+</div>
