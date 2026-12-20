@@ -309,6 +309,55 @@ public class AccountingController : ControllerBase
         });
     }
 
+    [HttpGet("bank")]
+    public async Task<IActionResult> GetBankTransactions(
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? txType,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        var result = await _accounting.GetBankTransactionsAsync(
+            new BankTransactionFilterRequest(branchId, txType, fromDate, toDate, search, page, pageSize), ct);
+
+        if (!result.Success)
+        {
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
+
+        return Ok(result);
+    }
+
+    [HttpPost("bank")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostBankTransaction([FromBody] PostBankTransactionRequest req, CancellationToken ct = default)
+    {
+        var result = await _accounting.PostBankTransactionAsync(req, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new
+        {
+            id = result.VoucherId,
+            voucherNo = result.VoucherNo,
+            totalDebit = result.TotalDebit,
+            totalCredit = result.TotalCredit,
+            status = result.Status
+        });
+    }
+
     [HttpGet("trial-balance")]
     public async Task<IActionResult> GetTrialBalance()
     {

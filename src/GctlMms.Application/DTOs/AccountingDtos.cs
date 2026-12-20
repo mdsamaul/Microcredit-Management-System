@@ -299,3 +299,70 @@ public record IncomeExpenseResultDto(
     List<GeneralLedgerAccountSummaryDto> CashBankAccounts,
     List<CashBookBranchOptionDto> Branches
 );
+
+public record BankTransactionFilterRequest(
+    Guid? BranchId = null,
+    string? TxType = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    string? Search = null,
+    int Page = 1,
+    int PageSize = 25
+);
+
+public record PostBankTransactionRequest(
+    string TxType,
+    string PrimaryBankCode,
+    string? DestBankCode,
+    decimal Amount,
+    DateOnly? TxDate,
+    string Remarks,
+    string? ReferenceNo = null,
+    bool SaveAsDraft = false
+);
+
+public record BankAccountSummaryDto(
+    string Code,
+    string BankName,
+    string AccountNo,
+    string BranchSub,
+    string BranchCode,
+    Guid BranchId,
+    decimal Balance
+);
+
+public record BankTransactionRowDto(
+    Guid VoucherId,
+    string VoucherNo,
+    DateOnly Date,
+    string BankName,
+    string TxType,
+    Guid BranchId,
+    string BranchCode,
+    decimal Amount,
+    string Remarks,
+    string? ReferenceNo,
+    string Status,
+    string PostedBy,
+    Guid? ReversedVoucherId
+);
+
+public record BankTransactionsResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    Guid? SelectedBranchId,
+    string? SelectedTxType,
+    DateOnly? FromDate,
+    DateOnly? ToDate,
+    string? Search,
+    bool IsBranchLocked,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    List<BankAccountSummaryDto> BankAccounts,
+    List<BankTransactionRowDto> Transactions,
+    List<CashBookBranchOptionDto> Branches
+);

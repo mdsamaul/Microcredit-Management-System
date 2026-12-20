@@ -1,0 +1,272 @@
+@model GctlMms.Web.Models.BankTransactionsPageViewModel
+@{
+    var bk = Model.Data;
+    var todayVal = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
+    var branchParam = bk.SelectedBranchId?.ToString() ?? string.Empty;
+    var typeParam = bk.SelectedTxType ?? string.Empty;
+    var fromParam = bk.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = bk.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var searchParam = bk.Search ?? string.Empty;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-building-columns text-primary me-2"></i>Bank Transactions</h1>
+        <div class="page-subtitle">Manage institutional bank accounts, cash-to-bank deposits, withdrawals &amp; inter-bank transfers</div>
+    </div>
+    <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print History</button>
+</div>
+
+@if (!bk.Success && !string.IsNullOrWhiteSpace(bk.Error))
+{
+    <div class="alert alert-danger d-print-none" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>@bk.Error
+    </div>
+}
+
+<div class="row g-3 mb-3 d-print-none" id="bkAccountsRow">
+    @foreach (var b in bk.BankAccounts)
+    {
+        <div class="col-md-4">
+            <div class="kpi-card kpi-blue h-100">
+                <div>
+                    <div class="kpi-label">@b.BankName</div>
+                    <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
+                    <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub</div>
+                </div>
+                <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
+            </div>
+        </div>
+    }
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-4 d-print-none">
+        <form id="bank-tx-form" asp-controller="AccountingMvc" asp-action="PostBankTransaction" method="post" class="mms-card">
+            @Html.AntiForgeryToken()
+            <div class="mms-card-header bg-light"><h6 class="mb-0">Post Bank Transaction (Contra Voucher)</h6></div>
+            <div class="mms-card-body">
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold" for="bt-type">Transaction Type</label>
+                    <select name="txType" id="bt-type" class="form-select form-select-sm">
+                        <option value="Deposit">Bank Deposit (Cash &rarr; Bank)</option>
+                        <option value="Withdrawal">Bank Withdrawal (Bank &rarr; Cash)</option>
+                        <option value="Transfer">Inter-Bank Transfer</option>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold" for="bt-acct">Primary Bank Account</label>
+                    <select name="primaryBankCode" id="bt-acct" class="form-select form-select-sm">
+                        @foreach (var b in bk.BankAccounts)
+                        {
+                            <option value="@b.Code">@b.BankName (@b.BranchCode)</option>
+                        }
+                    </select>
+                </div>
+                <div class="mb-2 d-none" id="bt-to-wrap">
+                    <label class="form-label small fw-semibold" for="bt-to">Destination Bank Account</label>
+                    <select name="destBankCode" id="bt-to" class="form-select form-select-sm">
+                        @foreach (var b in bk.BankAccounts)
+                        {
+                            <option value="@b.Code">@b.BankName (@b.BranchCode)</option>
+                        }
+                    </select>
+                </div>
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold" for="bt-amt">Amount (&#2547;) *</label>
+                        <input id="bt-amt" type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm" required />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold" for="bt-date">Date</label>
+                        <input id="bt-date" type="date" name="txDate" class="form-control form-control-sm" value="@todayVal" />
+                    </div>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold" for="bt-ref">Reference No</label>
+                    <input id="bt-ref" type="text" name="referenceNo" maxlength="64" class="form-control form-control-sm" placeholder="Optional slip / cheque no" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold" for="bt-rem">Reference / Remarks *</label>
+                    <input id="bt-rem" type="text" name="remarks" maxlength="400" class="form-control form-control-sm" placeholder="Cheque / Deposit Slip No" required />
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-navy btn-sm flex-fill" disabled="@(!Model.CanPost)">Post Bank Transaction</button>
+                    <button type="submit" name="saveAsDraft" value="true" class="btn btn-outline-secondary btn-sm" disabled="@(!Model.CanPost)">Save Draft</button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <div class="col-lg-8">
+        <div class="mms-card mb-3 d-print-none">
+            <div class="mms-card-body">
+                <form id="bkFilterForm" method="get" asp-controller="AccountingMvc" asp-action="Index" class="row g-2 align-items-end">
+                    <input type="hidden" name="tab" value="bank" />
+                    <div class="col-12 col-md-3">
+                        <label class="form-label xsmall fw-bold mb-1" for="bkBranchId">Branch</label>
+                        @if (bk.IsBranchLocked)
+                        {
+                            var lockedBranch = bk.Branches.FirstOrDefault();
+                            <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? bk.SelectedBranchId)" />
+                            <select id="bkBranchId" class="form-select form-select-sm" disabled>
+                                <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                            </select>
+                        }
+                        else
+                        {
+                            <select id="bkBranchId" name="branchId" class="form-select form-select-sm">
+                                <option value="">All Branches</option>
+                                @foreach (var b in bk.Branches)
+                                {
+                                    if (bk.SelectedBranchId == b.Id)
+                                    {
+                                        <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                                    }
+                                    else
+                                    {
+                                        <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                                    }
+                                }
+                            </select>
+                        }
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <label class="form-label xsmall fw-bold mb-1" for="bkTxType">Type</label>
+                        <select id="bkTxType" name="txType" class="form-select form-select-sm">
+                            <option value="">All</option>
+                            <option value="Deposit" selected="@(string.Equals(bk.SelectedTxType, "Deposit", StringComparison.OrdinalIgnoreCase))">Deposit</option>
+                            <option value="Withdrawal" selected="@(string.Equals(bk.SelectedTxType, "Withdrawal", StringComparison.OrdinalIgnoreCase))">Withdrawal</option>
+                            <option value="Transfer" selected="@(string.Equals(bk.SelectedTxType, "Transfer", StringComparison.OrdinalIgnoreCase))">Transfer</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <label class="form-label xsmall fw-bold mb-1" for="bkFromDate">From</label>
+                        <input id="bkFromDate" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <label class="form-label xsmall fw-bold mb-1" for="bkToDate">To</label>
+                        <input id="bkToDate" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <label class="form-label xsmall fw-bold mb-1" for="bkSearch">Search</label>
+                        <input id="bkSearch" type="text" name="search" value="@searchParam" class="form-control form-control-sm" placeholder="Ref, bank, remarks..." />
+                    </div>
+                    <div class="col-12 d-flex justify-content-end gap-2">
+                        <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                        <a asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="bank" class="btn btn-outline-secondary btn-sm">Reset</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="mms-card">
+            <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <h6 class="mb-0" id="bkHistoryHeader">Bank Transaction History (@bk.TotalCount)</h6>
+                <span class="xsmall text-muted">Showing @bk.Transactions.Count of @bk.TotalCount</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Ref</th>
+                            <th>Bank Account</th>
+                            <th>Type</th>
+                            <th class="num-col">Amount</th>
+                            <th>Status</th>
+                            <th>Remarks</th>
+                            <th class="d-print-none">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (bk.Transactions.Any())
+                        {
+                            foreach (var tx in bk.Transactions)
+                            {
+                                var badgeCls = tx.TxType == "Deposit"
+                                    ? "bg-success-subtle text-success"
+                                    : (tx.TxType == "Withdrawal" ? "bg-warning-subtle text-warning" : "bg-info-subtle text-info");
+                                var stCls = tx.Status switch
+                                {
+                                    "Posted" => "badge-active",
+                                    "Draft" => "badge-pending",
+                                    _ => "badge-rejected"
+                                };
+                                <tr class="@(tx.Status == "Reversed" ? "table-secondary text-muted" : "")">
+                                    <td class="small">@tx.Date.ToString("yyyy-MM-dd")</td>
+                                    <td><code class="small">@tx.VoucherNo</code></td>
+                                    <td class="small fw-semibold">@tx.BankName</td>
+                                    <td><span class="badge @badgeCls">@tx.TxType</span></td>
+                                    <td class="num-col fw-bold">&#2547; @tx.Amount.ToString("N2")</td>
+                                    <td><span class="status-badge @stCls">@tx.Status</span></td>
+                                    <td class="small text-muted">@tx.Remarks</td>
+                                    <td class="d-print-none">
+                                        @if (tx.Status == "Posted" && tx.ReversedVoucherId == null && Model.CanReverse && !string.Equals(tx.PostedBy, Model.CurrentActor, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <button type="button" class="btn btn-outline-danger btn-sm rev-v-btn" data-id="@tx.VoucherId" data-no="@tx.VoucherNo" title="Reverse"><i class="fa-solid fa-rotate-left"></i></button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="8" class="text-center text-muted py-4">No bank transactions posted yet.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (bk.TotalPages > 1)
+            {
+                <div class="mms-card-footer d-print-none d-flex justify-content-between align-items-center p-2 px-3 border-top">
+                    <span class="xsmall text-muted">Page @bk.Page of @bk.TotalPages</span>
+                    <div class="btn-group btn-group-sm">
+                        <a class="btn btn-outline-secondary @(bk.Page <= 1 ? "disabled" : "")"
+                           asp-controller="AccountingMvc" asp-action="Index"
+                           asp-route-tab="bank"
+                           asp-route-branchId="@branchParam"
+                           asp-route-txType="@typeParam"
+                           asp-route-fromDate="@fromParam"
+                           asp-route-toDate="@toParam"
+                           asp-route-search="@searchParam"
+                           asp-route-page="@(bk.Page - 1)"
+                           asp-route-pageSize="@bk.PageSize">Prev</a>
+                        <a class="btn btn-outline-secondary @(bk.Page >= bk.TotalPages ? "disabled" : "")"
+                           asp-controller="AccountingMvc" asp-action="Index"
+                           asp-route-tab="bank"
+                           asp-route-branchId="@branchParam"
+                           asp-route-txType="@typeParam"
+                           asp-route-fromDate="@fromParam"
+                           asp-route-toDate="@toParam"
+                           asp-route-search="@searchParam"
+                           asp-route-page="@(bk.Page + 1)"
+                           asp-route-pageSize="@bk.PageSize">Next</a>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="modal fade d-print-none" id="revVchModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form asp-controller="AccountingMvc" asp-action="ReverseVoucher" method="post" class="modal-content">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" id="rv-id" />
+            <div class="modal-header">
+                <h5 class="modal-title">Reverse Accounting Voucher</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">Financial records are never deleted. Create an equal-and-opposite reversing Journal Voucher for <strong id="rv-no"></strong>?</p>
+                <label class="form-label small fw-semibold" for="rv-reason">Reversal Reason *</label>
+                <input type="text" name="reason" id="rv-reason" class="form-control form-control-sm" value="Manual accounting reversal" maxlength="500" required />
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-navy btn-sm">Confirm</button>
+            </div>
+        </form>
+    </div>
+</div>

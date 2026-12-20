@@ -1610,6 +1610,376 @@ public class AccountingService : IAccountingService
             : await PostVoucherAsync(voucherReq, ct);
     }
 
+    public async Task<BankTransactionsResultDto> GetBankTransactionsAsync(BankTransactionFilterRequest filter, CancellationToken ct = default)
+    {
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+        var search = string.IsNullOrWhiteSpace(filter.Search) ? null : filter.Search.Trim();
+        var txTypeFilter = string.IsNullOrWhiteSpace(filter.TxType) ? null : filter.TxType.Trim();
+
+        var (orgName, branches) = await LoadTenantAndBranchesAsync(ct);
+
+        BankTransactionsResultDto Fail(int statusCode, string error, Guid? selectedBranchId = null, List<BankAccountSummaryDto>? bankAccounts = null) => new(
+            Success: false,
+            Error: error,
+            StatusCode: statusCode,
+            OrgName: orgName,
+            SelectedBranchId: selectedBranchId,
+            SelectedTxType: txTypeFilter,
+            FromDate: filter.FromDate,
+            ToDate: filter.ToDate,
+            Search: search,
+            IsBranchLocked: IsBranchLocked,
+            TotalCount: 0,
+            Page: page,
+            PageSize: pageSize,
+            TotalPages: 0,
+            BankAccounts: bankAccounts ?? new List<BankAccountSummaryDto>(),
+            Transactions: new List<BankTransactionRowDto>(),
+            Branches: branches);
+
+        var validation = await ValidateBranchAndDatesAsync(filter.BranchId, filter.FromDate, filter.ToDate, ct);
+        if (!validation.Ok)
+            return Fail(validation.StatusCode, validation.Error!, validation.EffectiveBranchId);
+
+        var effectiveBranchId = validation.EffectiveBranchId;
+
+        if (txTypeFilter is not null &&
+            !txTypeFilter.Equals("Deposit", StringComparison.OrdinalIgnoreCase) &&
+            !txTypeFilter.Equals("Withdrawal", StringComparison.OrdinalIgnoreCase) &&
+            !txTypeFilter.Equals("Transfer", StringComparison.OrdinalIgnoreCase))
+        {
+            return Fail(400, "Transaction type filter must be Deposit, Withdrawal, or Transfer.", effectiveBranchId);
+        }
+
+        var cashAcc = await _db.ChartOfAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == CashAccountCode, ct);
+        var bankAcc = await _db.ChartOfAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == "1020", ct);
+
+        if (cashAcc is null || !cashAcc.IsActive || bankAcc is null || !bankAcc.IsActive)
+            return Fail(400, "Accounting configuration incomplete: active GL accounts 1010 (Cash) and 1020 (Bank) are required.", effectiveBranchId);
+
+        var allTenantBranches = await _db.Branches.AsNoTracking()
+            .Where(b => b.TenantId == _tenant.TenantId && b.IsActive)
+            .OrderBy(b => b.BranchCode)
+            .Select(b => new CashBookBranchOptionDto(b.Id, b.BranchCode, b.NameEn))
+            .ToListAsync(ct);
+
+        var (allBankDefs, allTxs) = await ComputeBankStateInternalAsync(allTenantBranches, bankAcc.Id, ct);
+
+        var visibleBanks = effectiveBranchId.HasValue
+            ? allBankDefs.Where(b => b.BranchId == effectiveBranchId.Value).ToList()
+            : allBankDefs;
+
+        var filteredTxs = allTxs.AsEnumerable();
+        if (effectiveBranchId.HasValue)
+            filteredTxs = filteredTxs.Where(t => t.BranchId == effectiveBranchId.Value);
+        if (txTypeFilter is not null)
+            filteredTxs = filteredTxs.Where(t => string.Equals(t.TxType, txTypeFilter, StringComparison.OrdinalIgnoreCase));
+        if (filter.FromDate.HasValue)
+            filteredTxs = filteredTxs.Where(t => t.Date >= filter.FromDate.Value);
+        if (filter.ToDate.HasValue)
+            filteredTxs = filteredTxs.Where(t => t.Date <= filter.ToDate.Value);
+        if (search is not null)
+        {
+            filteredTxs = filteredTxs.Where(t =>
+                t.VoucherNo.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || (t.ReferenceNo != null && t.ReferenceNo.Contains(search, StringComparison.OrdinalIgnoreCase))
+                || t.BankName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || t.Remarks.Contains(search, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var matchedList = filteredTxs.ToList();
+        var totalCount = matchedList.Count;
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
+        if (totalPages > 0 && page > totalPages)
+            page = totalPages;
+
+        var pagedTxs = matchedList
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
+        return new BankTransactionsResultDto(
+            Success: true,
+            Error: null,
+            StatusCode: 200,
+            OrgName: orgName,
+            SelectedBranchId: effectiveBranchId,
+            SelectedTxType: txTypeFilter,
+            FromDate: filter.FromDate,
+            ToDate: filter.ToDate,
+            Search: search,
+            IsBranchLocked: IsBranchLocked,
+            TotalCount: totalCount,
+            Page: page,
+            PageSize: pageSize,
+            TotalPages: totalPages,
+            BankAccounts: visibleBanks,
+            Transactions: pagedTxs,
+            Branches: branches);
+    }
+
+    public async Task<VoucherOperationResultDto> PostBankTransactionAsync(PostBankTransactionRequest request, CancellationToken ct = default)
+    {
+        var txNorm = (request.TxType ?? string.Empty).Trim();
+        var isDeposit = txNorm.Equals("Deposit", StringComparison.OrdinalIgnoreCase);
+        var isWithdrawal = txNorm.Equals("Withdrawal", StringComparison.OrdinalIgnoreCase);
+        var isTransfer = txNorm.Equals("Transfer", StringComparison.OrdinalIgnoreCase);
+        if (!isDeposit && !isWithdrawal && !isTransfer)
+            return new VoucherOperationResultDto(false, "Transaction type must be Deposit, Withdrawal, or Transfer.", 400);
+
+        if (request.Amount <= 0m)
+            return new VoucherOperationResultDto(false, "Amount must be greater than zero.", 400);
+
+        var amt = R2(request.Amount);
+        if (amt <= 0m)
+            return new VoucherOperationResultDto(false, "Amount must be greater than zero.", 400);
+
+        var cleanRemarks = (request.Remarks ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleanRemarks) || cleanRemarks.Length > 400)
+            return new VoucherOperationResultDto(false, "Reference / Remarks is required (max 400 characters).", 400);
+
+        var cashAcc = await _db.ChartOfAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == CashAccountCode, ct);
+        var bankAcc = await _db.ChartOfAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == "1020", ct);
+
+        if (cashAcc is null || !cashAcc.IsActive || bankAcc is null || !bankAcc.IsActive)
+            return new VoucherOperationResultDto(false, "Accounting configuration incomplete: active GL accounts 1010 (Cash) and 1020 (Bank) are required.", 400);
+
+        var allTenantBranches = await _db.Branches.AsNoTracking()
+            .Where(b => b.TenantId == _tenant.TenantId && b.IsActive)
+            .OrderBy(b => b.BranchCode)
+            .Select(b => new CashBookBranchOptionDto(b.Id, b.BranchCode, b.NameEn))
+            .ToListAsync(ct);
+
+        if (allTenantBranches.Count == 0)
+            return new VoucherOperationResultDto(false, "No active branches found.", 400);
+
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+        try
+        {
+            if (_db.Database.IsSqlServer())
+            {
+                await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT TOP 1 Id FROM ChartOfAccounts WITH (UPDLOCK, ROWLOCK) WHERE Id = {bankAcc.Id} AND TenantId = {_tenant.TenantId}",
+                    ct);
+            }
+
+            var (bankDefs, _) = await ComputeBankStateInternalAsync(allTenantBranches, bankAcc.Id, ct);
+            var srcBank = bankDefs.FirstOrDefault(b => string.Equals(b.Code, request.PrimaryBankCode?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (srcBank is null)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Selected primary bank account was not found.", 400);
+            }
+
+            if (!CanAccessBranch(srcBank.BranchId))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "You are not authorized to post bank transactions for another branch.", 403);
+            }
+
+            Guid drId, crId;
+            string desc;
+
+            if (isTransfer)
+            {
+                var dstBank = bankDefs.FirstOrDefault(b => string.Equals(b.Code, request.DestBankCode?.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (dstBank is null || string.Equals(dstBank.Code, srcBank.Code, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new VoucherOperationResultDto(false, "Select a different destination bank account for Inter-Bank Transfer.", 400);
+                }
+                if (IsBranchLocked && !CanAccessBranch(dstBank.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new VoucherOperationResultDto(false, "You are not authorized to transfer funds to a bank account in another branch.", 403);
+                }
+                if (!request.SaveAsDraft && amt > srcBank.Balance)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new VoucherOperationResultDto(false, $"Insufficient source bank balance ({srcBank.BankName}: ৳ {srcBank.Balance:N2}).", 400);
+                }
+
+                drId = bankAcc.Id;
+                crId = bankAcc.Id;
+                desc = $"Inter-Bank Transfer {srcBank.BankName} -> {dstBank.BankName}: {cleanRemarks}";
+            }
+            else
+            {
+                if (isWithdrawal && !request.SaveAsDraft && amt > srcBank.Balance)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new VoucherOperationResultDto(false, $"Insufficient bank account balance ({srcBank.BankName}: ৳ {srcBank.Balance:N2}).", 400);
+                }
+
+                drId = isDeposit ? bankAcc.Id : cashAcc.Id;
+                crId = isDeposit ? cashAcc.Id : bankAcc.Id;
+                desc = isDeposit
+                    ? $"Bank Deposit to {srcBank.BankName}: {cleanRemarks}"
+                    : $"Bank Withdrawal from {srcBank.BankName}: {cleanRemarks}";
+            }
+
+            if (desc.Length > 500)
+                desc = desc[..500];
+
+            var voucherReq = new CreateVoucherRequest(
+                srcBank.BranchId,
+                VoucherType.CV,
+                request.TxDate,
+                desc,
+                request.ReferenceNo,
+                new List<VoucherLineInput>
+                {
+                    new(drId, amt, 0m, desc),
+                    new(crId, 0m, amt, desc)
+                });
+
+            var result = request.SaveAsDraft
+                ? await SaveDraftVoucherAsync(voucherReq, ct)
+                : await PostVoucherAsync(voucherReq, ct);
+
+            if (!result.Success)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return result;
+            }
+
+            if (tx is not null) await tx.CommitAsync(ct);
+            return result;
+        }
+        catch (Exception ex) when (IsDeadlockException(ex))
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new VoucherOperationResultDto(false, "Concurrent bank transaction conflict. Please retry.", 409);
+        }
+        catch
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    private static List<BankAccountSummaryDto> BuildBankDefs(List<CashBookBranchOptionDto> branches)
+    {
+        var presets = new (string Code, string BankName, string AccountNo, string BranchSub, string BranchCode)[]
+        {
+            ("BNK-01", "Sonali Bank PLC", "0104200018492", "Mirpur Corporate", "BR-01"),
+            ("BNK-02", "Dutch-Bangla Bank PLC", "1151100049381", "Agrabad Branch", "BR-02"),
+            ("BNK-03", "Islami Bank Bangladesh PLC", "2050142010039", "Zindabazar Branch", "BR-03")
+        };
+        var fallbackId = branches.FirstOrDefault()?.Id ?? Guid.Empty;
+        return presets.Select(p =>
+        {
+            var br = branches.FirstOrDefault(b => string.Equals(b.BranchCode, p.BranchCode, StringComparison.OrdinalIgnoreCase));
+            return new BankAccountSummaryDto(p.Code, p.BankName, p.AccountNo, p.BranchSub, br?.BranchCode ?? p.BranchCode, br?.Id ?? fallbackId, 0m);
+        }).ToList();
+    }
+
+    private async Task<(List<BankAccountSummaryDto> Accounts, List<BankTransactionRowDto> Transactions)> ComputeBankStateInternalAsync(
+        List<CashBookBranchOptionDto> allTenantBranches,
+        Guid bankAccountId,
+        CancellationToken ct)
+    {
+        var bankDefs = BuildBankDefs(allTenantBranches);
+        var bankBalances = bankDefs.ToDictionary(b => b.Code, _ => 0m);
+        var bankTxs = new List<BankTransactionRowDto>();
+
+        var bLines = await _db.VoucherLines.AsNoTracking()
+            .Include(l => l.Voucher!).ThenInclude(v => v.Branch)
+            .Where(l => l.TenantId == _tenant.TenantId
+                && l.AccountId == bankAccountId
+                && l.Voucher != null
+                && l.Voucher.TenantId == _tenant.TenantId
+                && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed || l.Voucher.Status == VoucherStatus.Draft))
+            .OrderByDescending(l => l.Voucher!.PostingDate)
+            .ThenByDescending(l => l.Voucher!.CreatedAtUtc)
+            .ThenByDescending(l => l.Voucher!.VoucherNo)
+            .ToListAsync(ct);
+
+        var seenTransfers = new HashSet<Guid>();
+        foreach (var l in bLines)
+        {
+            var v = l.Voucher!;
+            var narr = string.IsNullOrWhiteSpace(l.Memo) ? v.Narration : l.Memo;
+            var brCode = v.Branch?.BranchCode ?? "-";
+            var countsInBalance = v.Status == VoucherStatus.Posted || v.Status == VoucherStatus.Reversed;
+
+            if (narr.StartsWith("Inter-Bank Transfer ", StringComparison.OrdinalIgnoreCase))
+            {
+                var arrowIdx = narr.IndexOf("->", StringComparison.Ordinal);
+                var colonIdx = narr.IndexOf(':', Math.Max(0, arrowIdx));
+                var srcName = arrowIdx > 20 ? narr[20..arrowIdx].Trim() : string.Empty;
+                var dstName = (arrowIdx > 0 && colonIdx > arrowIdx) ? narr[(arrowIdx + 2)..colonIdx].Trim() : string.Empty;
+                var srcBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, srcName, StringComparison.OrdinalIgnoreCase));
+                var dstBank = bankDefs.FirstOrDefault(b => string.Equals(b.BankName, dstName, StringComparison.OrdinalIgnoreCase));
+
+                if (countsInBalance)
+                {
+                    if (l.Credit > 0 && srcBank != null) bankBalances[srcBank.Code] = R2(bankBalances[srcBank.Code] - l.Credit);
+                    if (l.Debit > 0 && dstBank != null) bankBalances[dstBank.Code] = R2(bankBalances[dstBank.Code] + l.Debit);
+                }
+
+                if (seenTransfers.Add(v.Id))
+                {
+                    var rem = colonIdx > 0 ? narr[(colonIdx + 1)..].Trim() : narr;
+                    bankTxs.Add(new BankTransactionRowDto(
+                        v.Id,
+                        v.VoucherNo,
+                        v.PostingDate,
+                        $"{srcBank?.BankName ?? srcName} → {dstBank?.BankName ?? dstName}",
+                        "Transfer",
+                        v.BranchId,
+                        brCode,
+                        R2(l.Debit > 0 ? l.Debit : l.Credit),
+                        rem,
+                        v.ReferenceNo,
+                        v.Status.ToString(),
+                        v.PostedBy,
+                        v.ReversedVoucherId));
+                }
+            }
+            else
+            {
+                var matched = bankDefs.FirstOrDefault(b => narr.Contains(b.BankName, StringComparison.OrdinalIgnoreCase))
+                              ?? bankDefs.FirstOrDefault(b => string.Equals(b.BranchCode, brCode, StringComparison.OrdinalIgnoreCase))
+                              ?? bankDefs.FirstOrDefault();
+
+                if (countsInBalance && matched != null)
+                    bankBalances[matched.Code] = R2(bankBalances[matched.Code] + (l.Debit - l.Credit));
+
+                var isDep = l.Debit > 0;
+                var amt = R2(isDep ? l.Debit : l.Credit);
+                var cleanRem = narr;
+                var cIdx = narr.IndexOf(':');
+                if (cIdx > 0 && (narr.StartsWith("Bank Deposit", StringComparison.OrdinalIgnoreCase) || narr.StartsWith("Bank Withdrawal", StringComparison.OrdinalIgnoreCase)))
+                    cleanRem = narr[(cIdx + 1)..].Trim();
+
+                bankTxs.Add(new BankTransactionRowDto(
+                    v.Id,
+                    v.VoucherNo,
+                    v.PostingDate,
+                    matched?.BankName ?? "Cash at Bank",
+                    isDep ? "Deposit" : "Withdrawal",
+                    v.BranchId,
+                    brCode,
+                    amt,
+                    cleanRem,
+                    v.ReferenceNo,
+                    v.Status.ToString(),
+                    v.PostedBy,
+                    v.ReversedVoucherId));
+            }
+        }
+
+        return (bankDefs.Select(b => b with { Balance = R2(bankBalances[b.Code]) }).ToList(), bankTxs);
+    }
+
     private async Task<string> NextDraftVoucherNoAsync(VoucherType type, CancellationToken ct, int offset = 0)
     {
         var prefix = $"DRF-{type}-{DateTime.UtcNow.Year}-";
