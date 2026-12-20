@@ -255,4 +255,115 @@ public class AccountingBrowserQaTests
         var apiBadAccount = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/ledger?code=UNKNOWN999', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
         Assert.Equal(400, apiBadAccount);
     }
+
+    [Theory]
+    [InlineData(1440, 900)]
+    [InlineData(1366, 768)]
+    [InlineData(768, 1024)]
+    [InlineData(390, 844)]
+    public async Task Accounting_VoucherManagement_ViewportQa_PassWithoutOverflowOrErrors(int width, int height)
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        Directory.CreateDirectory(ScreenshotDir);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
+        var page = await context.NewPageAsync();
+
+        var consoleErrors = new List<string>();
+        var pageErrors = new List<string>();
+        var failedRequests = new List<string>();
+        page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
+        page.PageError += (_, err) => pageErrors.Add(err);
+        page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
+
+        await LoginAsync(page);
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=vouchers", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#vchRegisterHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync(".table-mms", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(overflow, $"Horizontal overflow detected on Voucher Management at {width}x{height}");
+
+        await page.ScreenshotAsync(new PageScreenshotOptions
+        {
+            Path = Path.Combine(ScreenshotDir, $"vouchers-{width}x{height}.png"),
+            FullPage = false
+        });
+
+        Assert.Empty(consoleErrors);
+        Assert.Empty(pageErrors);
+        Assert.Empty(failedRequests);
+    }
+
+    [Fact]
+    public async Task Accounting_VoucherManagement_InteractiveFilters_ViewModal_And_ApiWork()
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = 1440, Height = 900 } });
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync($"{BaseUrl}/Account/Login", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        var uname = await page.InputValueAsync("#login-username");
+        var pwd = await page.InputValueAsync("#login-password");
+        await page.ClickAsync("#lg-submit");
+        await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
+            new PageWaitForURLOptions { Timeout = 15000 });
+        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
+
+        var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
+            const r = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: p })
+            });
+            const j = await r.json();
+            return j.token || '';
+        }", new[] { uname, pwd });
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=vouchers", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#vchRegisterHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        // Live balance badge updates as debit/credit lines are edited
+        await page.FillAsync("#v-lines-body tr:nth-child(1) .vl-dr", "250");
+        await page.FillAsync("#v-lines-body tr:nth-child(2) .vl-cr", "250");
+        var balText = await page.InnerTextAsync("#vch-bal-status");
+        Assert.Contains("Balanced", balText, StringComparison.OrdinalIgnoreCase);
+
+        // Filter register by type
+        await page.SelectOptionAsync("#vfType", "1");
+        await page.ClickAsync("#vFilterForm button[type='submit']");
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        Assert.Contains("voucherType=1", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        // API endpoint returns 401 without token, 200 with JWT, and 400 for unbalanced POST
+        var apiUnauth = await page.EvaluateAsync<int>("async () => (await fetch('/api/accounting/vouchers')).status");
+        Assert.Equal(401, apiUnauth);
+
+        var apiOk = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/vouchers', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(200, apiOk);
+
+        var apiBadPost = await page.EvaluateAsync<int>(@"async (tok) => {
+            const r = await fetch('/api/accounting/vouchers', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+                body: JSON.stringify({ branchId: '00000000-0000-0000-0000-000000000000', voucherType: 1, narration: 'bad', lines: [] })
+            });
+            return r.status;
+        }", jwt);
+        Assert.Equal(400, apiBadPost);
+    }
 }

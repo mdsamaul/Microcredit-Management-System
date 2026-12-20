@@ -150,3 +150,75 @@ public record CreateCoaResultDto(
     string? NameEn = null,
     string? Category = null
 );
+
+public record VoucherFilterRequest(
+    Guid? BranchId = null,
+    VoucherType? VoucherType = null,
+    VoucherStatus? Status = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    string? Search = null,
+    int Page = 1,
+    int PageSize = 50
+);
+
+public record VoucherLineDto(
+    Guid AccountId,
+    string AccountCode,
+    string AccountName,
+    decimal Debit,
+    decimal Credit,
+    string? Memo
+);
+
+public record VoucherListItemDto(
+    Guid Id,
+    string VoucherNo,
+    string VoucherType,
+    DateOnly PostingDate,
+    Guid BranchId,
+    string BranchCode,
+    string BranchName,
+    string Narration,
+    string? ReferenceNo,
+    decimal TotalDebit,
+    decimal TotalCredit,
+    string Status,
+    string PostedBy,
+    Guid? ReversedVoucherId,
+    string? ReversalReason,
+    List<VoucherLineDto> Lines
+);
+
+public record VoucherRegisterResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    Guid? SelectedBranchId,
+    VoucherType? SelectedVoucherType,
+    VoucherStatus? SelectedStatus,
+    DateOnly? FromDate,
+    DateOnly? ToDate,
+    string? Search,
+    bool IsBranchLocked,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    List<VoucherListItemDto> Vouchers,
+    List<GeneralLedgerAccountSummaryDto> Accounts,
+    List<CashBookBranchOptionDto> Branches
+);
+
+public record VoucherOperationResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    Guid? VoucherId = null,
+    string? VoucherNo = null,
+    string? ReversingVoucherNo = null,
+    decimal TotalDebit = 0m,
+    decimal TotalCredit = 0m,
+    string? Status = null
+);

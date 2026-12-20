@@ -5,6 +5,7 @@
     var activeTab = ViewBag.ActiveTab as string ?? "cashbook";
     var cashBookVm = ViewBag.CashBookVm as CashBookPageViewModel;
     var generalLedgerVm = ViewBag.GeneralLedgerVm as GeneralLedgerPageViewModel;
+    var voucherVm = ViewBag.VoucherVm as VoucherManagementPageViewModel;
     var balances = ViewBag.AccountBalances as Dictionary<Guid, AccountSumDto> ?? new();
     var selectedAcc = ViewBag.SelectedAccount as ChartOfAccount ?? Model.FirstOrDefault();
     var entries = ViewBag.LedgerEntries as List<LedgerEntryRow> ?? new();
@@ -36,205 +37,9 @@ else if (activeTab == "ledger" && generalLedgerVm is not null)
 {
     @await Html.PartialAsync("~/Views/Accounting/_GeneralLedgerTab.cshtml", generalLedgerVm)
 }
-else if (activeTab == "vouchers")
+else if (activeTab == "vouchers" && voucherVm is not null)
 {
-    var todayVal = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
-
-    <div class="page-header mb-3 d-print-none">
-        <div>
-            <h1 class="page-title"><i class="fa-solid fa-file-invoice-dollar text-primary me-2"></i>Voucher Management</h1>
-            <div class="page-subtitle">Create balanced Receipt, Payment, Journal &amp; Contra Vouchers; reverse (never delete) posted vouchers</div>
-        </div>
-    </div>
-
-    @if (canPost)
-    {
-        <form id="voucher-form" asp-controller="AccountingMvc" asp-action="PostVoucher" method="post" class="mms-card mb-3 d-print-none">
-            @Html.AntiForgeryToken()
-            <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
-                <h6 class="mb-0">New Double-Entry Voucher</h6>
-                <span class="badge bg-navy" id="vch-bal-status">Debit = Credit Required</span>
-            </div>
-            <div class="mms-card-body">
-                <div class="row g-2 mb-3">
-                    <div class="col-md-2">
-                        <label class="form-label xsmall fw-bold">Voucher Type</label>
-                        <select name="voucherType" id="v-type" class="form-select form-select-sm">
-                            <option value="1">Receipt Voucher (RV)</option>
-                            <option value="2">Payment Voucher (PV)</option>
-                            <option value="3">Journal Voucher (JV)</option>
-                            <option value="4">Contra Voucher (CV)</option>
-                        </select>
-                    </div>
-                    <div class="col-md-2">
-                        <label class="form-label xsmall fw-bold">Date</label>
-                        <input type="date" name="postingDate" id="v-date" class="form-control form-control-sm" value="@todayVal" required />
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label xsmall fw-bold">Branch</label>
-                        <select name="branchId" id="v-branch" class="form-select form-select-sm">
-                            @foreach (var b in branches) { <option value="@b.Id">@b.NameEn</option> }
-                        </select>
-                    </div>
-                    <div class="col-md-5">
-                        <label class="form-label xsmall fw-bold">Narration *</label>
-                        <input type="text" name="narration" id="v-narr" class="form-control form-control-sm" placeholder="Describe transaction purpose..." required />
-                    </div>
-                </div>
-                <div class="table-responsive mb-2">
-                    <table class="table table-sm table-bordered mb-0 align-middle">
-                        <thead class="table-light">
-                            <tr>
-                                <th style="width:42%">Ledger Account</th>
-                                <th style="width:18%" class="num-col">Debit (&#2547;)</th>
-                                <th style="width:18%" class="num-col">Credit (&#2547;)</th>
-                                <th>Line Memo</th>
-                                <th style="width:42px"></th>
-                            </tr>
-                        </thead>
-                        <tbody id="v-lines-body">
-                            <tr>
-                                <td>
-                                    <select name="accountIds" class="form-select form-select-sm vl-acc">
-                                        @foreach (var a in Model) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }
-                                    </select>
-                                </td>
-                                <td><input type="number" name="debits" class="form-control form-control-sm text-end vl-dr" value="0" min="0" step="0.01" /></td>
-                                <td><input type="number" name="credits" class="form-control form-control-sm text-end vl-cr" value="0" min="0" step="0.01" /></td>
-                                <td><input type="text" name="memos" class="form-control form-control-sm vl-memo" placeholder="Optional" /></td>
-                                <td></td>
-                            </tr>
-                            <tr>
-                                <td>
-                                    <select name="accountIds" class="form-select form-select-sm vl-acc">
-                                        @foreach (var a in Model) { <option value="@a.Id">@a.AccountCode &mdash; @a.NameEn</option> }
-                                    </select>
-                                </td>
-                                <td><input type="number" name="debits" class="form-control form-control-sm text-end vl-dr" value="0" min="0" step="0.01" /></td>
-                                <td><input type="number" name="credits" class="form-control form-control-sm text-end vl-cr" value="0" min="0" step="0.01" /></td>
-                                <td><input type="text" name="memos" class="form-control form-control-sm vl-memo" placeholder="Optional" /></td>
-                                <td></td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" id="v-add-line"><i class="fa-solid fa-plus me-1"></i>Add Line</button>
-                    <div class="d-flex align-items-center gap-3 small">
-                        <span>Total Dr: <strong id="v-sum-dr">&#2547; 0.00</strong></span>
-                        <span>Total Cr: <strong id="v-sum-cr">&#2547; 0.00</strong></span>
-                        <button type="submit" class="btn btn-navy btn-sm px-3"><i class="fa-solid fa-check me-1"></i>Post Voucher</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    }
-
-    <div class="mms-card">
-        <div class="mms-card-header"><h6>Posted Vouchers Register (@vouchers.Count)</h6></div>
-        <div class="table-responsive">
-            <table class="table table-mms mb-0 align-middle">
-                <thead>
-                    <tr>
-                        <th>Voucher No</th>
-                        <th>Date</th>
-                        <th>Type</th>
-                        <th>Branch</th>
-                        <th>Narration</th>
-                        <th class="num-col">Amount</th>
-                        <th>Status</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @if (vouchers.Any())
-                    {
-                        foreach (var v in vouchers)
-                        {
-                            var isReversed = v.Status == VoucherStatus.Reversed;
-                            var vPayload = System.Text.Json.JsonSerializer.Serialize(new
-                            {
-                                no = v.VoucherNo,
-                                type = v.VoucherType.ToString(),
-                                date = v.PostingDate.ToString("yyyy-MM-dd"),
-                                branch = v.Branch?.NameEn ?? v.Branch?.BranchCode ?? "-",
-                                status = v.Status.ToString(),
-                                narration = v.Narration,
-                                total = v.TotalDebit,
-                                lines = v.Lines.Select(l => new
-                                {
-                                    code = l.Account?.AccountCode ?? "",
-                                    name = l.Account?.NameEn ?? "",
-                                    memo = string.IsNullOrWhiteSpace(l.Memo) ? "-" : l.Memo,
-                                    debit = l.Debit,
-                                    credit = l.Credit
-                                })
-                            });
-                            <tr class="@(isReversed ? "table-secondary text-muted" : "")">
-                                <td><code>@v.VoucherNo</code></td>
-                                <td class="small">@v.PostingDate.ToString("yyyy-MM-dd")</td>
-                                <td><span class="badge bg-light text-navy border">@v.VoucherType</span></td>
-                                <td class="xsmall">@(v.Branch?.BranchCode ?? v.Branch?.NameEn ?? "-")</td>
-                                <td class="small">@v.Narration</td>
-                                <td class="num-col fw-bold">&#2547; @v.TotalDebit.ToString("N2")</td>
-                                <td><span class="status-badge @(v.Status == VoucherStatus.Posted ? "badge-active" : "badge-rejected")">@v.Status</span></td>
-                                <td>
-                                    <div class="btn-group btn-group-sm">
-                                        <button type="button" class="btn btn-outline-navy view-v-btn" data-vch="@vPayload" title="View / Print"><i class="fa-solid fa-eye"></i></button>
-                                        @if (v.Status == VoucherStatus.Posted && v.ReversedVoucherId == null && canAdminAcc)
-                                        {
-                                            <button type="button" class="btn btn-outline-danger rev-v-btn" data-id="@v.Id" data-no="@v.VoucherNo" title="Reverse Voucher"><i class="fa-solid fa-rotate-left"></i></button>
-                                        }
-                                    </div>
-                                </td>
-                            </tr>
-                        }
-                    }
-                    else
-                    {
-                        <tr><td colspan="8" class="text-center text-muted py-4">No vouchers posted yet.</td></tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <div class="modal fade" id="viewVchModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header bg-navy text-white">
-                    <h5 class="modal-title" id="vv-title">Voucher</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body" id="vv-body"></div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-                    <button type="button" class="btn btn-outline-navy btn-sm" id="mdl-prt-vch"><i class="fa-solid fa-print me-1"></i>Print Voucher</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="modal fade" id="revVchModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <form asp-controller="AccountingMvc" asp-action="ReverseVoucher" method="post" class="modal-content">
-                @Html.AntiForgeryToken()
-                <input type="hidden" name="id" id="rv-id" />
-                <input type="hidden" name="reason" value="Manual accounting reversal" />
-                <div class="modal-header">
-                    <h5 class="modal-title">Reverse Accounting Voucher</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="mb-0">Financial records are never deleted. Create an equal-and-opposite reversing Journal Voucher for <strong id="rv-no"></strong>?</p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-navy btn-sm">Confirm</button>
-                </div>
-            </form>
-        </div>
-    </div>
+    @await Html.PartialAsync("~/Views/Accounting/_VoucherManagementTab.cshtml", voucherVm)
 }
 else if (activeTab == "income-expense")
 {
@@ -690,6 +495,37 @@ else
             document.getElementById('rv-id').value = revBtn.dataset.id;
             document.getElementById('rv-no').textContent = revBtn.dataset.no;
             bootstrap.Modal.getOrCreateInstance(document.getElementById('revVchModal')).show();
+            return;
+        }
+
+        const editDraftBtn = ev.target.closest('.edit-draft-btn');
+        if (editDraftBtn && linesBody) {
+            const v = JSON.parse(editDraftBtn.dataset.vch);
+            const firstSel = linesBody.querySelector('.vl-acc');
+            const optionsHtml = firstSel ? firstSel.innerHTML : '';
+            document.getElementById('v-draft-id').value = v.id;
+            document.getElementById('v-form-title').textContent = `Editing Draft Voucher — ${v.no}`;
+            document.getElementById('v-type').value = String(v.typeVal || 1);
+            document.getElementById('v-date').value = v.date || '';
+            document.getElementById('v-branch').value = v.branchId || '';
+            document.getElementById('v-ref').value = v.refNo || '';
+            document.getElementById('v-narr').value = v.narration || '';
+
+            linesBody.innerHTML = '';
+            (v.lines || []).forEach((l, idx) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td><select name="accountIds" class="form-select form-select-sm vl-acc">${optionsHtml}</select></td>
+                    <td><input type="number" name="debits" class="form-control form-control-sm text-end vl-dr" value="${Number(l.debit || 0)}" min="0" step="0.01" /></td>
+                    <td><input type="number" name="credits" class="form-control form-control-sm text-end vl-cr" value="${Number(l.credit || 0)}" min="0" step="0.01" /></td>
+                    <td><input type="text" name="memos" class="form-control form-control-sm vl-memo" value="${esc(l.memo === '-' ? '' : l.memo)}" placeholder="Optional" /></td>
+                    <td>${idx >= 2 ? '<button type="button" class="btn btn-xs btn-outline-danger py-0 px-1 rm-vl">&times;</button>' : ''}</td>`;
+                tr.querySelector('.vl-acc').value = l.accountId;
+                tr.querySelector('.rm-vl')?.addEventListener('click', () => { tr.remove(); recalcVoucher(); });
+                linesBody.appendChild(tr);
+            });
+            recalcVoucher();
+            document.getElementById('voucher-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
     });
 

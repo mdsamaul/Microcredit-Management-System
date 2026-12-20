@@ -20,5 +20,6 @@ public enum VoucherType
 public enum VoucherStatus
 {
     Posted = 0,
-    Reversed = 1
+    Reversed = 1,
+    Draft = 2
 }

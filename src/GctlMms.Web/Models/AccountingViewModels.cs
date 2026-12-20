@@ -12,3 +12,11 @@ public class GeneralLedgerPageViewModel
     public required GeneralLedgerResultDto GeneralLedger { get; init; }
     public bool CanManageCoa { get; init; }
 }
+
+public class VoucherManagementPageViewModel
+{
+    public required VoucherRegisterResultDto Register { get; init; }
+    public bool CanPost { get; init; }
+    public bool CanReverse { get; init; }
+    public string CurrentActor { get; init; } = string.Empty;
+}

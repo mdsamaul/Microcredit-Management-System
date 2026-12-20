@@ -28,6 +28,8 @@ public class AccountingMvcController : Controller
         string? tab = "cashbook",
         string? code = "1010",
         Guid? branchId = null,
+        VoucherType? voucherType = null,
+        VoucherStatus? status = null,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,
         string? search = null,
@@ -81,6 +83,34 @@ public class AccountingMvcController : Controller
             ViewBag.BankTransactions = new List<BankTxRow>();
             ViewBag.Vouchers = new List<Voucher>();
             ViewBag.OrgName = glResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
+
+        if (activeTab == "vouchers")
+        {
+            var vPageSize = pageSize == 100 ? 25 : pageSize;
+            var vResult = await _accounting.GetVouchersAsync(
+                new VoucherFilterRequest(branchId, voucherType, status, fromDate, toDate, search, page, vPageSize), ct);
+            if (!vResult.Success && vResult.StatusCode == 403)
+                return Forbid();
+
+            var canPost = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier);
+            var canReverse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+            ViewBag.VoucherVm = new VoucherManagementPageViewModel
+            {
+                Register = vResult,
+                CanPost = canPost,
+                CanReverse = canReverse,
+                CurrentActor = _tenant.UserName ?? "system"
+            };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.BankAccounts = new List<BankAccountDto>();
+            ViewBag.BankTransactions = new List<BankTxRow>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = vResult.OrgName;
             return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
         }
 
@@ -155,172 +185,145 @@ public class AccountingMvcController : Controller
         VoucherType voucherType,
         DateOnly? postingDate,
         string narration,
+        string? referenceNo,
         List<Guid> accountIds,
         List<decimal> debits,
         List<decimal> credits,
-        List<string?>? memos)
+        List<string?>? memos,
+        CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(narration) || accountIds is null || accountIds.Count < 2)
+        var lines = new List<VoucherLineInput>();
+        if (accountIds is not null)
         {
-            TempData["Error"] = "Narration and at least 2 voucher lines are required.";
-            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
-        }
-
-        var lines = new List<VoucherLine>();
-        for (int i = 0; i < accountIds.Count; i++)
-        {
-            var dr = i < debits.Count ? Math.Round(Math.Max(0m, debits[i]), 2, MidpointRounding.AwayFromZero) : 0m;
-            var cr = i < credits.Count ? Math.Round(Math.Max(0m, credits[i]), 2, MidpointRounding.AwayFromZero) : 0m;
-            if (dr == 0m && cr == 0m) continue;
-            if (dr > 0m && cr > 0m)
+            for (int i = 0; i < accountIds.Count; i++)
             {
-                TempData["Error"] = "A voucher line cannot have both Debit and Credit amounts.";
-                return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+                var dr = debits is not null && i < debits.Count ? debits[i] : 0m;
+                var cr = credits is not null && i < credits.Count ? credits[i] : 0m;
+                var memo = memos is not null && i < memos.Count ? memos[i] : null;
+                lines.Add(new VoucherLineInput(accountIds[i], dr, cr, memo));
             }
-            var memo = memos != null && i < memos.Count && !string.IsNullOrWhiteSpace(memos[i])
-                ? memos[i]!.Trim()
-                : narration.Trim();
-            lines.Add(new VoucherLine
-            {
-                TenantId = _tenant.TenantId,
-                AccountId = accountIds[i],
-                Debit = dr,
-                Credit = cr,
-                Memo = memo
-            });
         }
 
-        var totalDr = lines.Sum(l => l.Debit);
-        var totalCr = lines.Sum(l => l.Credit);
-        if (lines.Count < 2 || totalDr <= 0m || Math.Abs(totalDr - totalCr) >= 0.01m)
+        var result = await _accounting.PostVoucherAsync(
+            new CreateVoucherRequest(branchId, voucherType, postingDate, narration, referenceNo, lines), ct);
+
+        if (!result.Success)
         {
-            TempData["Error"] = $"Voucher must have at least 2 active lines and Total Debit (৳ {totalDr:N2}) must equal Total Credit (৳ {totalCr:N2}).";
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
             return RedirectToAction(nameof(Index), new { tab = "vouchers" });
         }
 
-        var voucherNo = await NextVoucherNoAsync(voucherType);
-        var postDate = postingDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-
-        _db.Vouchers.Add(new Voucher
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = branchId,
-            VoucherNo = voucherNo,
-            VoucherType = voucherType,
-            PostingDate = postDate,
-            Narration = narration.Trim(),
-            TotalDebit = totalDr,
-            TotalCredit = totalCr,
-            Status = VoucherStatus.Posted,
-            PostedBy = _tenant.UserName ?? "system",
-            Lines = lines
-        });
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId, BranchId = branchId, Module = "Accounts & Finance",
-            Action = $"Posted {voucherType} Voucher", RefId = voucherNo,
-            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
-            Details = $"{voucherNo}: {totalDr:N2} — {narration.Trim()}"
-        });
-
-        await _db.SaveChangesAsync();
-        TempData["Success"] = $"Voucher {voucherNo} posted successfully (৳ {totalDr:N2})!";
+        TempData["Success"] = $"Voucher {result.VoucherNo} posted successfully (৳ {result.TotalDebit:N2})!";
         return RedirectToAction(nameof(Index), new { tab = "vouchers" });
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
-    public async Task<IActionResult> PostSimpleVoucher(Guid branchId, VoucherType voucherType, Guid debitAccountId, Guid creditAccountId, decimal amount, string narration)
+    public async Task<IActionResult> SaveDraftVoucher(
+        Guid? draftId,
+        Guid branchId,
+        VoucherType voucherType,
+        DateOnly? postingDate,
+        string narration,
+        string? referenceNo,
+        List<Guid> accountIds,
+        List<decimal> debits,
+        List<decimal> credits,
+        List<string?>? memos,
+        CancellationToken ct = default)
     {
-        if (amount <= 0 || debitAccountId == creditAccountId || string.IsNullOrWhiteSpace(narration))
+        var lines = new List<VoucherLineInput>();
+        if (accountIds is not null)
         {
-            TempData["Error"] = "Select distinct Debit & Credit accounts, positive amount, and narration.";
+            for (int i = 0; i < accountIds.Count; i++)
+            {
+                var dr = debits is not null && i < debits.Count ? debits[i] : 0m;
+                var cr = credits is not null && i < credits.Count ? credits[i] : 0m;
+                var memo = memos is not null && i < memos.Count ? memos[i] : null;
+                lines.Add(new VoucherLineInput(accountIds[i], dr, cr, memo));
+            }
+        }
+
+        var req = new CreateVoucherRequest(branchId, voucherType, postingDate, narration, referenceNo, lines);
+        var result = draftId.HasValue && draftId.Value != Guid.Empty
+            ? await _accounting.UpdateDraftVoucherAsync(draftId.Value, req, ct)
+            : await _accounting.SaveDraftVoucherAsync(req, ct);
+
+        if (!result.Success)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
             return RedirectToAction(nameof(Index), new { tab = "vouchers" });
         }
 
-        var amt = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
-        var voucherNo = await NextVoucherNoAsync(voucherType);
+        TempData["Success"] = $"Draft voucher {result.VoucherNo} saved (৳ {result.TotalDebit:N2}).";
+        return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+    }
 
-        _db.Vouchers.Add(new Voucher
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostDraftVoucher(Guid id, CancellationToken ct = default)
+    {
+        var result = await _accounting.PostDraftVoucherAsync(id, ct);
+        if (!result.Success)
         {
-            TenantId = _tenant.TenantId,
-            BranchId = branchId,
-            VoucherNo = voucherNo,
-            VoucherType = voucherType,
-            PostingDate = DateOnly.FromDateTime(DateTime.UtcNow),
-            Narration = narration.Trim(),
-            TotalDebit = amt,
-            TotalCredit = amt,
-            Status = VoucherStatus.Posted,
-            PostedBy = _tenant.UserName ?? "system",
-            Lines = new List<VoucherLine>
-            {
-                new() { TenantId = _tenant.TenantId, AccountId = debitAccountId, Debit = amt, Credit = 0m, Memo = narration.Trim() },
-                new() { TenantId = _tenant.TenantId, AccountId = creditAccountId, Debit = 0m, Credit = amt, Memo = narration.Trim() }
-            }
-        });
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId, BranchId = branchId, Module = "Accounts & Finance",
-            Action = $"Posted {voucherType} Voucher", RefId = voucherNo,
-            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
-            Details = $"{voucherNo}: {amt:N2} — {narration.Trim()}"
-        });
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
 
-        await _db.SaveChangesAsync();
-        TempData["Success"] = $"Voucher {voucherNo} posted (৳ {amt:N2}).";
+        TempData["Success"] = $"Draft voucher posted as {result.VoucherNo} (৳ {result.TotalDebit:N2})!";
+        return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostSimpleVoucher(Guid branchId, VoucherType voucherType, Guid debitAccountId, Guid creditAccountId, decimal amount, string narration, CancellationToken ct = default)
+    {
+        if (debitAccountId == creditAccountId)
+        {
+            TempData["Error"] = "Select distinct Debit & Credit accounts.";
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
+
+        var lines = new List<VoucherLineInput>
+        {
+            new(debitAccountId, amount, 0m, narration),
+            new(creditAccountId, 0m, amount, narration)
+        };
+
+        var result = await _accounting.PostVoucherAsync(
+            new CreateVoucherRequest(branchId, voucherType, null, narration, null, lines), ct);
+
+        if (!result.Success)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
+
+        TempData["Success"] = $"Voucher {result.VoucherNo} posted (৳ {result.TotalDebit:N2}).";
         return RedirectToAction(nameof(Index), new { tab = "vouchers" });
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
-    public async Task<IActionResult> ReverseVoucher(Guid id, string reason)
+    public async Task<IActionResult> ReverseVoucher(Guid id, string reason, CancellationToken ct = default)
     {
-        var orig = await _db.Vouchers.Include(v => v.Lines).FirstOrDefaultAsync(v => v.Id == id);
-        if (orig is null || orig.Status == VoucherStatus.Reversed) return RedirectToAction(nameof(Index), new { tab = "vouchers" });
-
-        var revNo = await NextVoucherNoAsync(VoucherType.JV);
-
-        _db.Vouchers.Add(new Voucher
+        var result = await _accounting.ReverseVoucherAsync(id, new ReverseVoucherRequest(reason), ct);
+        if (!result.Success)
         {
-            TenantId = _tenant.TenantId,
-            BranchId = orig.BranchId,
-            VoucherNo = revNo,
-            VoucherType = VoucherType.JV,
-            PostingDate = DateOnly.FromDateTime(DateTime.UtcNow),
-            Narration = $"Reversal of {orig.VoucherNo}: {(string.IsNullOrWhiteSpace(reason) ? "Audit correction" : reason.Trim())}",
-            ReferenceNo = orig.VoucherNo,
-            TotalDebit = orig.TotalCredit,
-            TotalCredit = orig.TotalDebit,
-            Status = VoucherStatus.Posted,
-            PostedBy = _tenant.UserName ?? "system",
-            ReversedVoucherId = orig.Id,
-            Lines = orig.Lines.Select(l => new VoucherLine
-            {
-                TenantId = _tenant.TenantId,
-                AccountId = l.AccountId,
-                Debit = l.Credit,
-                Credit = l.Debit,
-                Memo = $"Reversal: {l.Memo}"
-            }).ToList()
-        });
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
 
-        orig.Status = VoucherStatus.Reversed;
-        orig.ReversalReason = string.IsNullOrWhiteSpace(reason) ? "Audit correction" : reason.Trim();
-        orig.ReversedAtUtc = DateTime.UtcNow;
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId, BranchId = orig.BranchId, Module = "Accounts & Finance",
-            Action = "Reversed Voucher", RefId = orig.VoucherNo,
-            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
-            Details = $"Reversed {orig.VoucherNo} via {revNo}. Reason: {orig.ReversalReason}"
-        });
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Voucher {orig.VoucherNo} reversed via {revNo}.";
+        TempData["Success"] = $"Voucher {result.VoucherNo} reversed via {result.ReversingVoucherNo}.";
         return RedirectToAction(nameof(Index), new { tab = "vouchers" });
     }
 

@@ -122,6 +122,8 @@ public class LoanPhase1BrowserQaTests
         await page.WaitForFunctionAsync("() => (document.getElementById('pf-prev')?.textContent || '').includes('Server Preview')", null, new PageWaitForFunctionOptions { Timeout = 10000 });
         var previewText = await page.TextContentAsync("#pf-prev");
         Assert.Contains("Server Preview", previewText ?? "");
+        // Wait for Bootstrap 5 modal fade-in transition (_isTransitioning) to settle before clicking close
+        await page.WaitForTimeoutAsync(400);
         await page.ClickAsync("#prdModal .btn-close");
         await page.WaitForSelectorAsync("#prdModal", new PageWaitForSelectorOptions { State = WaitForSelectorState.Hidden, Timeout = 10000 });
 
