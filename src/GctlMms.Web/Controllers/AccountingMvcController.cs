@@ -44,7 +44,7 @@ public class AccountingMvcController : Controller
         CancellationToken ct = default)
     {
         ViewData["Title"] = "Accounts & Finance";
-        var activeTab = tab is "cashbook" or "ledger" or "vouchers" or "income-expense" or "bank" or "trial-balance" or "balance-sheet"
+        var activeTab = tab is "cashbook" or "ledger" or "vouchers" or "income-expense" or "bank" or "trial-balance" or "balance-sheet" or "cash-flow"
             ? tab
             : "cashbook";
         ViewBag.ActiveTab = activeTab;
@@ -194,6 +194,23 @@ public class AccountingMvcController : Controller
             ViewBag.Branches = new List<Branch>();
             ViewBag.Vouchers = new List<Voucher>();
             ViewBag.OrgName = bsResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
+
+        if (activeTab == "cash-flow")
+        {
+            var cfResult = await _accounting.GetCashFlowAsync(
+                new CashFlowFilterRequest(branchId, fiscalYear, fromDate, toDate, includeZero), ct);
+            if (!cfResult.Success && cfResult.StatusCode == 403)
+                return Forbid();
+
+            ViewBag.CashFlowVm = new CashFlowPageViewModel { Data = cfResult };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = cfResult.OrgName;
             return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
         }
 

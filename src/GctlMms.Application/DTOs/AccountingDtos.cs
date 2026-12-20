@@ -479,3 +479,51 @@ public record BalanceSheetResultDto(
     decimal ImbalanceAmount,
     List<CashBookBranchOptionDto> Branches
 );
+
+public record CashFlowFilterRequest(
+    Guid? BranchId = null,
+    string? FiscalYear = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    bool IncludeZeroBalances = false
+);
+
+public record CashFlowLineItemDto(
+    Guid AccountId,
+    string AccountCode,
+    string NameEn,
+    string NameBn,
+    string ActivitySection,
+    decimal NetCashFlow
+);
+
+public record CashFlowResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    string TenantFiscalYear,
+    string SelectedFiscalYear,
+    List<string> FiscalYearOptions,
+    Guid? SelectedBranchId,
+    DateOnly? FromDate,
+    DateOnly? ToDate,
+    bool IncludeZeroBalances,
+    bool IsBranchLocked,
+    List<CashFlowLineItemDto> OperatingActivities,
+    List<CashFlowLineItemDto> InvestingActivities,
+    List<CashFlowLineItemDto> FinancingActivities,
+    decimal NetCashFromOperating,
+    decimal NetCashFromInvesting,
+    decimal NetCashFromFinancing,
+    decimal NetChangeInCash,
+    decimal OpeningCashInHand,
+    decimal OpeningCashAtBank,
+    decimal OpeningCashAndEquivalents,
+    decimal ClosingCashInHand,
+    decimal ClosingCashAtBank,
+    decimal ClosingCashAndEquivalents,
+    bool IsReconciled,
+    decimal ReconciliationDifference,
+    List<CashBookBranchOptionDto> Branches
+);
