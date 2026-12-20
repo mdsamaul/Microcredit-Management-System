@@ -13,9 +13,12 @@ using Xunit;
 
 namespace GctlMms.Tests;
 
-public class LoanPhase3Tests
+public class LoanPhase3Tests : IAsyncLifetime
 {
-    private const string TestConn = "Server=192.168.0.221,1433;Database=GctlMmsDb;User Id=sa;Password=GCTL#123;TrustServerCertificate=True;MultipleActiveResultSets=true";
+    private string _connStr = string.Empty;
+
+    public async Task InitializeAsync() => _connStr = await IsolatedTestDbHelper.CreateSeededLocalDbAsync();
+    public async Task DisposeAsync() => await IsolatedTestDbHelper.DropLocalDbAsync(_connStr);
 
     private sealed class StubTenantContext : ITenantContext
     {
@@ -27,10 +30,10 @@ public class LoanPhase3Tests
         public bool HasTenant => TenantId != Guid.Empty;
     }
 
-    private static AppDbContext CreateDbContext(ITenantContext tenant)
+    private AppDbContext CreateDbContext(ITenantContext tenant)
     {
         var opts = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlServer(TestConn)
+            .UseSqlServer(_connStr)
             .Options;
         return new AppDbContext(opts, tenant);
     }
