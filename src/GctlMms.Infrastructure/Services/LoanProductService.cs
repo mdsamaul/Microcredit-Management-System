@@ -117,6 +117,15 @@ public sealed class LoanProductService : ILoanProductService
             return new LoanProductOperationResult(false, "Invalid interest method, repayment method, or frequency. Only Weekly and Monthly frequencies are supported.", 400);
         }
 
+        if (request.MinGroupSize < 2)
+            return new LoanProductOperationResult(false, "Minimum group size must be at least 2.", 400);
+
+        if (request.GroupMaxAmount.HasValue && request.GroupMaxAmount.Value < request.MaxAmount)
+            return new LoanProductOperationResult(false, "Group maximum amount must be greater than or equal to individual maximum amount.", 400);
+
+        if (request.MinSavingsPercent < 0m || request.MinSavingsPercent > 100m)
+            return new LoanProductOperationResult(false, "Minimum savings percentage must be between 0% and 100%.", 400);
+
         if (request.Id.HasValue && request.Id.Value != Guid.Empty)
         {
             var existing = await _db.LoanProducts.FirstOrDefaultAsync(x => x.Id == request.Id.Value, ct);
@@ -135,6 +144,11 @@ public sealed class LoanProductService : ILoanProductService
             existing.ProcessingFeePercent = request.ProcessingFeePercent;
             existing.InsurancePercent = request.InsurancePercent;
             existing.IsActive = request.IsActive;
+            existing.IsGroupLoanEligible = request.IsGroupLoanEligible;
+            existing.MinGroupSize = request.MinGroupSize;
+            existing.GroupMaxAmount = request.GroupMaxAmount;
+            existing.RequireGroupGuarantee = request.RequireGroupGuarantee;
+            existing.MinSavingsPercent = request.MinSavingsPercent;
 
             _db.AuditLogs.Add(new AuditLog
             {
@@ -191,7 +205,12 @@ public sealed class LoanProductService : ILoanProductService
                 DefaultInstallments = request.DefaultInstallments,
                 ProcessingFeePercent = request.ProcessingFeePercent,
                 InsurancePercent = request.InsurancePercent,
-                IsActive = request.IsActive
+                IsActive = request.IsActive,
+                IsGroupLoanEligible = request.IsGroupLoanEligible,
+                MinGroupSize = request.MinGroupSize,
+                GroupMaxAmount = request.GroupMaxAmount,
+                RequireGroupGuarantee = request.RequireGroupGuarantee,
+                MinSavingsPercent = request.MinSavingsPercent
             };
 
             var audit = new AuditLog
@@ -322,6 +341,11 @@ public sealed class LoanProductService : ILoanProductService
             p.InsurancePercent,
             p.IsActive,
             refCount,
-            sampleInstallment);
+            sampleInstallment,
+            p.IsGroupLoanEligible,
+            p.MinGroupSize,
+            p.GroupMaxAmount,
+            p.RequireGroupGuarantee,
+            p.MinSavingsPercent);
     }
 }

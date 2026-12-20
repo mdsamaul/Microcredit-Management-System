@@ -112,9 +112,9 @@
                         <label class="form-label small">Loan Product *</label>
                         <select class="form-select form-select-sm" id="gl-product">
                             <option value="">— select product —</option>
-                            @foreach (var p in products)
+                            @foreach (var p in products.Where(x => x.IsGroupLoanEligible))
                             {
-                                <option value="@p.Id" data-rate="@p.DefaultInterestRate" data-inst="@p.DefaultInstallments" data-min="@p.MinAmount" data-max="@p.MaxAmount">@p.NameEn (@p.Code)</option>
+                                <option value="@p.Id" data-rate="@p.DefaultInterestRate" data-inst="@p.DefaultInstallments" data-im="@((int)p.DefaultInterestMethod)" data-rm="@((int)p.DefaultRepaymentMethod)" data-freq="@((int)p.DefaultFrequency)" data-min="@p.MinAmount" data-max="@p.MaxAmount">@p.NameEn (@p.Code)</option>
                             }
                         </select>
                     </div>
@@ -122,13 +122,25 @@
                         <label class="form-label small">Purpose *</label>
                         <input class="form-control form-control-sm" id="gl-purpose" placeholder="e.g., Group agriculture & micro-trade" />
                     </div>
-                    <div class="col-md-3"><label class="form-label small">Interest Rate %</label><input type="number" step="0.01" class="form-control form-control-sm" id="gl-rate" value="20" /></div>
-                    <div class="col-md-3"><label class="form-label small">Installments</label><input type="number" min="1" class="form-control form-control-sm" id="gl-inst" value="46" /></div>
-                    <div class="col-md-3">
+                    <div class="col-md-2"><label class="form-label small">Interest Rate %</label><input type="number" step="0.01" class="form-control form-control-sm" id="gl-rate" value="20" /></div>
+                    <div class="col-md-2">
+                        <label class="form-label small">Interest Method</label>
+                        <select class="form-select form-select-sm" id="gl-im"><option value="0">Flat</option><option value="1" selected>Declining</option></select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small">Repayment</label>
+                        <select class="form-select form-select-sm" id="gl-rm"><option value="0" selected>EMI</option><option value="1">Equal Principal</option></select>
+                    </div>
+                    <div class="col-md-2">
                         <label class="form-label small">Frequency</label>
                         <select class="form-select form-select-sm" id="gl-freq"><option value="0">Weekly</option><option value="1">Monthly</option></select>
                     </div>
-                    <div class="col-md-3"><label class="form-label small">First Installment</label><input type="date" class="form-control form-control-sm" id="gl-first-date" value="@DateTime.UtcNow.AddDays(7).ToString("yyyy-MM-dd")" /></div>
+                    <div class="col-md-2"><label class="form-label small">Installments</label><input type="number" min="1" class="form-control form-control-sm" id="gl-inst" value="46" /></div>
+                    <div class="col-md-2"><label class="form-label small">First Installment</label><input type="date" class="form-control form-control-sm" id="gl-first-date" value="@DateTime.UtcNow.AddDays(7).ToString("yyyy-MM-dd")" /></div>
+                </div>
+                <div class="alert alert-info small py-2 mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2" id="gl-sched-preview">
+                    <span>Select samity, product, and member amounts to preview authoritative server schedule.</span>
+                    <button type="button" class="btn btn-outline-navy btn-xs" id="gl-preview-btn">Preview Schedule</button>
                 </div>
                 <div class="table-responsive border rounded">
                     <table class="table table-mms mb-0">
@@ -177,6 +189,9 @@
         const opt = document.getElementById('gl-product').selectedOptions[0];
         if (opt?.dataset?.rate) document.getElementById('gl-rate').value = opt.dataset.rate;
         if (opt?.dataset?.inst) document.getElementById('gl-inst').value = opt.dataset.inst;
+        if (opt?.dataset?.im) document.getElementById('gl-im').value = opt.dataset.im;
+        if (opt?.dataset?.rm) document.getElementById('gl-rm').value = opt.dataset.rm;
+        if (opt?.dataset?.freq) document.getElementById('gl-freq').value = opt.dataset.freq;
         if (!sid || !pid) return;
 
         const res = await fetch(`/GroupsMvc/GroupEligibilityJson?samityId=${sid}&loanProductId=${pid}`);
@@ -200,6 +215,25 @@
     document.getElementById('gl-samity')?.addEventListener('change', loadEligibility);
     document.getElementById('gl-product')?.addEventListener('change', loadEligibility);
 
+    document.getElementById('gl-preview-btn')?.addEventListener('click', async () => {
+        const total = [...document.querySelectorAll('.gl-mem-amt')].reduce((t, i) => t + (Number(i.value) || 0), 0);
+        if (total <= 0) return;
+        const qs = new URLSearchParams({
+            principal: total,
+            annualInterestRate: document.getElementById('gl-rate').value,
+            installmentCount: document.getElementById('gl-inst').value,
+            interestMethod: document.getElementById('gl-im').value,
+            repaymentMethod: document.getElementById('gl-rm').value,
+            frequency: document.getElementById('gl-freq').value,
+            firstInstallmentDate: document.getElementById('gl-first-date').value
+        });
+        const res = await fetch('/GroupsMvc/SimulateGroupScheduleJson?' + qs.toString());
+        if (!res.ok) return;
+        const s = await res.json();
+        document.getElementById('gl-sched-preview').querySelector('span').innerHTML =
+            `Group Total <strong>${fmt(s.totalPrincipal)}</strong> • 1st Installment <strong>${fmt(s.firstInstallment)}</strong> • Total Interest <strong>${fmt(s.totalInterest)}</strong> • Total Payable <strong>${fmt(s.totalPayable)}</strong> • Maturity <strong>${esc(s.maturityDate || '-')}</strong>`;
+    });
+
     document.getElementById('gl-submit-btn')?.addEventListener('click', async () => {
         const memberRequests = [...document.querySelectorAll('.gl-mem-amt')]
             .filter(i => Number(i.value) > 0)
@@ -212,8 +246,8 @@
             purpose: document.getElementById('gl-purpose').value,
             requestedAmount: total,
             annualInterestRate: Number(document.getElementById('gl-rate').value),
-            interestMethod: 1,
-            repaymentMethod: 0,
+            interestMethod: Number(document.getElementById('gl-im').value),
+            repaymentMethod: Number(document.getElementById('gl-rm').value),
             frequency: Number(document.getElementById('gl-freq').value),
             installmentCount: Number(document.getElementById('gl-inst').value),
             firstInstallmentDate: document.getElementById('gl-first-date').value,

@@ -1,14 +1,17 @@
 @model GctlMms.Application.DTOs.GroupCollectionSheetDto?
+@using System.Security.Claims
 @{
     var samities = ViewBag.Samities as List<GctlMms.Application.DTOs.SamityListItemDto> ?? new();
     var selectedSamityId = ViewBag.SelectedSamityId as Guid?;
     var asOfDate = (DateOnly)(ViewBag.AsOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow));
+    var role = User.FindFirstValue(ClaimTypes.Role) ?? "";
+    var canReverse = role is AppRoles.Admin or AppRoles.Manager or AppRoles.Accountant;
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
         <h1 class="page-title"><i class="fa-solid fa-hand-holding-hand text-primary me-2"></i>Group Collection <span class="text-muted fs-6 fw-normal">(সমিতি ভিত্তিক আদায়)</span></h1>
-        <div class="page-subtitle">Samity meeting collection sheet, member-wise installment collection and receipt generation</div>
+        <div class="page-subtitle">Samity meeting collection sheet, member-wise installment collection, advance payments and receipt reversal</div>
     </div>
     <form method="get" class="d-flex gap-2 align-items-center flex-wrap">
         <select class="form-select form-select-sm" name="samityId" style="width:auto">
@@ -33,10 +36,14 @@
         <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Unpaid Members</div><div class="kpi-value">@Model.UnpaidMemberCount</div></div></div></div>
     </div>
 
-    <div class="mms-card">
+    <div class="mms-card mb-3">
         <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h6 class="mb-0">@Model.SamityName (@Model.SamityCode) — Meeting Day: @Model.MeetingDay</h6>
-            <div class="d-flex gap-2 align-items-center">
+            <div class="d-flex gap-2 align-items-center flex-wrap">
+                <input type="text" class="form-control form-control-sm" id="gc-ref" placeholder="Reference No (Optional)" style="width:160px" />
+                <label class="form-check-label small d-flex align-items-center gap-1">
+                    <input type="checkbox" class="form-check-input mt-0" id="gc-advance" /> Advance
+                </label>
                 <select class="form-select form-select-sm" id="gc-mode" style="width:auto">
                     <option value="Cash">Cash</option>
                     <option value="Bank">Bank</option>
@@ -83,6 +90,43 @@
             </table>
         </div>
     </div>
+
+    <div class="mms-card">
+        <div class="mms-card-header"><h6 class="mb-0">Recent Posted Group Receipts (@(Model.RecentReceipts?.Count ?? 0))</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr><th>Receipt</th><th>Member</th><th>Loan</th><th class="num-col">Amount</th><th class="num-col">Principal</th><th class="num-col">Interest</th><th class="text-end">Actions</th></tr>
+                </thead>
+                <tbody>
+                    @if (Model.RecentReceipts is { Count: > 0 })
+                    {
+                        foreach (var rec in Model.RecentReceipts)
+                        {
+                            <tr>
+                                <td><code>@rec.ReceiptNo</code></td>
+                                <td class="small fw-semibold">@rec.MemberName</td>
+                                <td><code>@rec.LoanCode</code></td>
+                                <td class="num-col">&#2547; @rec.AmountCollected.ToString("N2")</td>
+                                <td class="num-col">&#2547; @rec.PrincipalAllocated.ToString("N2")</td>
+                                <td class="num-col">&#2547; @rec.InterestAllocated.ToString("N2")</td>
+                                <td class="text-end">
+                                    @if (canReverse)
+                                    {
+                                        <button type="button" class="btn btn-outline-danger btn-xs gc-rev-btn" data-id="@rec.CollectionId" data-no="@rec.ReceiptNo">Reverse</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="7" class="text-center text-muted py-3">No posted group receipts yet.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
 }
 
 @section Scripts {
@@ -101,9 +145,10 @@
                 samityId: '@(selectedSamityId ?? Guid.Empty)',
                 collectionDate: '@asOfDate.ToString("yyyy-MM-dd")',
                 paymentMode: document.getElementById('gc-mode').value,
-                referenceNo: null,
+                referenceNo: document.getElementById('gc-ref').value || null,
                 remarks: 'Group meeting collection',
-                items
+                items,
+                isAdvance: document.getElementById('gc-advance').checked
             })
         });
         const data = await res.json();
@@ -111,6 +156,20 @@
         alert(`Collected ৳ ${Number(data.totalCollected).toFixed(2)} across ${data.receipts.length} receipt(s).`);
         location.reload();
     });
+
+    document.querySelectorAll('.gc-rev-btn').forEach(btn => btn.addEventListener('click', async () => {
+        const reason = prompt(`Enter reversal reason for receipt ${btn.dataset.no}:`);
+        if (!reason || !reason.trim()) return;
+        const res = await fetch(`/GroupsMvc/ReverseGroupCollection?collectionId=${btn.dataset.id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+            body: JSON.stringify({ reason: reason.trim() })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.succeeded) return alert(data.message || 'Reversal failed.');
+        alert(`Reversed cleanly (${data.reversalReceiptNo}).`);
+        location.reload();
+    }));
 })();
 </script>
 }

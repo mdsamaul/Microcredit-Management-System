@@ -13,10 +13,12 @@ namespace GctlMms.Web.Controllers;
 public sealed class GroupsController : ControllerBase
 {
     private readonly IGroupLendingService _groupService;
+    private readonly ICollectionService _collectionService;
 
-    public GroupsController(IGroupLendingService groupService)
+    public GroupsController(IGroupLendingService groupService, ICollectionService collectionService)
     {
         _groupService = groupService;
+        _collectionService = collectionService;
     }
 
     [HttpGet("samities")]
@@ -122,8 +124,16 @@ public sealed class GroupsController : ControllerBase
         return res.Succeeded ? Ok(res) : StatusCode(res.StatusCode, new { message = res.ErrorMessage });
     }
 
+    [HttpPost("collections/{collectionId:guid}/reverse")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    public async Task<IActionResult> ReverseCollection(Guid collectionId, [FromBody] ReverseCollectionRequest request, CancellationToken ct = default)
+    {
+        var res = await _collectionService.ReverseAsync(collectionId, request, ct);
+        return res.Succeeded ? Ok(res) : StatusCode(res.StatusCode, new { message = res.ErrorMessage });
+    }
+
     [HttpGet("performance")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> GetPerformance(Guid? branchId = null, CancellationToken ct = default)
-        => Ok(await _groupService.GetPerformanceSummaryAsync(branchId, ct));
+    public async Task<IActionResult> GetPerformance(Guid? branchId = null, Guid? samityId = null, DateOnly? fromDate = null, DateOnly? toDate = null, CancellationToken ct = default)
+        => Ok(await _groupService.GetPerformanceSummaryAsync(branchId, samityId, fromDate, toDate, ct));
 }

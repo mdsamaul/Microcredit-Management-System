@@ -28,5 +28,5 @@ public interface IGroupLendingService
     Task<GroupCollectionOperationResult> CollectGroupMeetingAsync(CollectGroupMeetingRequest request, CancellationToken ct = default);
 
     // H. Group Performance & Monitoring
-    Task<GroupPerformanceSummaryDto> GetPerformanceSummaryAsync(Guid? branchId = null, CancellationToken ct = default);
+    Task<GroupPerformanceSummaryDto> GetPerformanceSummaryAsync(Guid? branchId = null, Guid? samityId = null, DateOnly? fromDate = null, DateOnly? toDate = null, CancellationToken ct = default);
 }

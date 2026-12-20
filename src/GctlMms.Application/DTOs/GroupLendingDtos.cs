@@ -259,12 +259,14 @@ public record GroupCollectionSheetDto(
     decimal TotalScheduledDue,
     decimal TotalOverdue,
     int UnpaidMemberCount,
-    List<GroupMemberCollectionRowDto> Rows
+    List<GroupMemberCollectionRowDto> Rows,
+    List<GroupCollectionReceiptSummaryDto>? RecentReceipts = null
 );
 
 public record GroupMemberCollectionInput(
     Guid LoanId,
-    decimal Amount
+    decimal Amount,
+    bool? IsAdvance = null
 );
 
 public record CollectGroupMeetingRequest(
@@ -273,7 +275,8 @@ public record CollectGroupMeetingRequest(
     string PaymentMode,
     string? ReferenceNo,
     string? Remarks,
-    List<GroupMemberCollectionInput> Items
+    List<GroupMemberCollectionInput> Items,
+    bool IsAdvance = false
 );
 
 public record GroupCollectionReceiptSummaryDto(
@@ -324,17 +327,33 @@ public record GroupAtRiskMemberDto(
     int MaxDaysPastDue
 );
 
+public record GroupGlReconciliationDto(
+    bool IsAvailable,
+    string Status,
+    decimal BusinessTotalCollected,
+    decimal BusinessPrincipalCollected,
+    decimal BusinessInterestCollected,
+    decimal BusinessOutstandingPrincipal,
+    decimal GlLoanPortfolioBalance,
+    decimal GlInterestIncomePeriod,
+    decimal PortfolioDiscrepancy,
+    decimal InterestDiscrepancy,
+    string Notes
+);
+
 public record GroupPerformanceSummaryDto(
     int TotalGroups,
     int ActiveGroups,
     int InactiveGroups,
     int TotalMembers,
     decimal TotalDisbursed,
+    decimal TotalCollected,
     decimal TotalOutstandingPrincipal,
     decimal TotalOverdue,
     decimal Par30Amount,
     decimal Par30Percent,
     decimal CollectionEfficiencyPercent,
     List<GroupPerformanceRowDto> Groups,
-    List<GroupAtRiskMemberDto> AtRiskMembers
+    List<GroupAtRiskMemberDto> AtRiskMembers,
+    GroupGlReconciliationDto? GlReconciliation = null
 );
