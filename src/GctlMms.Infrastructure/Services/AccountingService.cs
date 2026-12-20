@@ -2913,16 +2913,12 @@ public class AccountingService : IAccountingService
                 continue;
 
             var netFlow = R2(flowByAccount.GetValueOrDefault(a.Id));
-            var section = ClassifyCashFlowActivity(a);
-            if (section is null)
-            {
-                if (netFlow != 0m || a.IsActive)
-                    return Fail(400, $"Accounting configuration incomplete: GL account '{a.AccountCode} — {a.NameEn}' cannot be reliably classified for Cash Flow Statement.", effectiveBranchId);
-                continue;
-            }
-
             if (netFlow == 0m && (!filter.IncludeZeroBalances || !a.IsActive))
                 continue;
+
+            var section = ClassifyCashFlowActivity(a);
+            if (section is null)
+                return Fail(400, $"Accounting configuration incomplete: GL account '{a.AccountCode} — {a.NameEn}' cannot be reliably classified for Cash Flow Statement.", effectiveBranchId);
 
             var item = new CashFlowLineItemDto(a.Id, a.AccountCode, a.NameEn, a.NameBn, section, netFlow);
             switch (section)

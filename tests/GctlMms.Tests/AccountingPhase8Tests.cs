@@ -260,25 +260,131 @@ public class AccountingPhase8Tests
                 Assert.Equal(400, noCoa.StatusCode);
             }
 
-            // Unclassifiable COA account fails closed (400)
+            // Unclassifiable custom COA account (non-numeric code) with zero balance:
+            // - Allowed when IncludeZeroBalances = false (existing valid accounts unaffected)
+            // - Fails closed (400) when IncludeZeroBalances = true (no silent fallback category)
+            // - Fails closed (400) when it has non-zero financial movement
             await using (var db = new AppDbContext(opts, adminCtx))
             {
-                db.ChartOfAccounts.Add(new ChartOfAccount
+                var customAcc = new ChartOfAccount
                 {
                     TenantId = DbSeeder.DefaultTenantId,
-                    AccountCode = "9999",
+                    AccountCode = "CUSTOM-01",
                     NameEn = "Suspense Unclassified",
                     NameBn = "অবিন্যস্ত",
                     Category = AccountCategory.Asset,
                     IsActive = true
-                });
+                };
+                db.ChartOfAccounts.Add(customAcc);
                 await db.SaveChangesAsync();
 
                 var svc = new AccountingService(db, adminCtx);
-                var failUnclass = await svc.GetCashFlowAsync(new CashFlowFilterRequest());
-                Assert.False(failUnclass.Success);
-                Assert.Equal(400, failUnclass.StatusCode);
+
+                var withoutZero = await svc.GetCashFlowAsync(new CashFlowFilterRequest(IncludeZeroBalances: false));
+                Assert.True(withoutZero.Success);
+                Assert.Equal(8000m, withoutZero.NetCashFromFinancing);
+
+                var withZero = await svc.GetCashFlowAsync(new CashFlowFilterRequest(IncludeZeroBalances: true));
+                Assert.False(withZero.Success);
+                Assert.Equal(400, withZero.StatusCode);
+
+                Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                    b1.Id, VoucherType.PV, new DateOnly(2026, 8, 10), "Custom flow", null,
+                    new List<VoucherLineInput> { new(customAcc.Id, 100m, 0m, "Dr"), new(cash1010.Id, 0m, 100m, "Cr") }))).Success);
+
+                var withMovement = await svc.GetCashFlowAsync(new CashFlowFilterRequest(IncludeZeroBalances: false));
+                Assert.False(withMovement.Success);
+                Assert.Equal(400, withMovement.StatusCode);
             }
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
+
+    [Fact]
+    public async Task CashFlow_MultiCash_BankToBankTransfer_NonCashJv_DateBoundaries_And_NegativeCash()
+    {
+        var (isoConn, b1, _, cash1010, bank1020, _, _, sav2010, _, _, inc4010, exp5010) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var ctx = new StubTenantContext { UserName = "cf-edge", UserRole = AppRoles.Admin };
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            await using var db = new AppDbContext(opts, ctx);
+            var svc = new AccountingService(db, ctx);
+
+            // Opening on 2026-07-31: Cash 500, Bank 500
+            Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.RV, new DateOnly(2026, 7, 31), "Pre-period receipt", null,
+                new List<VoucherLineInput>
+                {
+                    new(cash1010.Id, 500m, 0m, "Dr Cash"),
+                    new(bank1020.Id, 500m, 0m, "Dr Bank"),
+                    new(inc4010.Id, 0m, 1000m, "Cr Income")
+                }))).Success);
+
+            // Exactly on FromDate (2026-08-01): split receipt into 1010 (+300) and 1020 (+700)
+            Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.RV, new DateOnly(2026, 8, 1), "FromDate split receipt", null,
+                new List<VoucherLineInput>
+                {
+                    new(cash1010.Id, 300m, 0m, "Dr Cash"),
+                    new(bank1020.Id, 700m, 0m, "Dr Bank"),
+                    new(inc4010.Id, 0m, 1000m, "Cr Income")
+                }))).Success);
+
+            // Bank-to-Bank internal transfer (1020 <-> 1020) -> excluded from cash flow
+            Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.CV, new DateOnly(2026, 8, 10), "Bank-to-bank transfer", null,
+                new List<VoucherLineInput>
+                {
+                    new(bank1020.Id, 400m, 0m, "Dr Dst Bank"),
+                    new(bank1020.Id, 0m, 400m, "Cr Src Bank")
+                }))).Success);
+
+            // Pure non-cash JV (Dr 5010 / Cr 2010) -> excluded from cash flow
+            Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.JV, new DateOnly(2026, 8, 12), "Accrual JV", null,
+                new List<VoucherLineInput>
+                {
+                    new(exp5010.Id, 600m, 0m, "Dr Exp"),
+                    new(sav2010.Id, 0m, 600m, "Cr Liability")
+                }))).Success);
+
+            // Exactly on ToDate (2026-08-31): large salary payment (-2500 from 1010) causing negative closing cash
+            Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.PV, new DateOnly(2026, 8, 31), "ToDate salary payment", null,
+                new List<VoucherLineInput>
+                {
+                    new(exp5010.Id, 2500m, 0m, "Dr Salary"),
+                    new(cash1010.Id, 0m, 2500m, "Cr Cash")
+                }))).Success);
+
+            // Post-ToDate entry (2026-09-01) -> excluded from Aug window
+            Assert.True((await svc.PostVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.RV, new DateOnly(2026, 9, 1), "After ToDate", null,
+                new List<VoucherLineInput>
+                {
+                    new(cash1010.Id, 9000m, 0m, "Dr Cash"),
+                    new(inc4010.Id, 0m, 9000m, "Cr Income")
+                }))).Success);
+
+            var res = await svc.GetCashFlowAsync(new CashFlowFilterRequest(
+                FiscalYear: "ALL", FromDate: new DateOnly(2026, 8, 1), ToDate: new DateOnly(2026, 8, 31)));
+
+            Assert.True(res.Success);
+            Assert.True(res.IsReconciled);
+            Assert.Equal(0m, res.ReconciliationDifference);
+            Assert.Equal(500m, res.OpeningCashInHand);
+            Assert.Equal(500m, res.OpeningCashAtBank);
+            Assert.Equal(1000m, res.OpeningCashAndEquivalents);
+            Assert.Equal(-1500m, res.NetCashFromOperating); // +1000 - 2500
+            Assert.Equal(-1500m, res.NetChangeInCash);
+            Assert.Equal(-1700m, res.ClosingCashInHand); // 500 + 300 - 2500
+            Assert.Equal(1200m, res.ClosingCashAtBank); // 500 + 700
+            Assert.Equal(-500m, res.ClosingCashAndEquivalents);
+            Assert.DoesNotContain(res.OperatingActivities, x => x.AccountCode == "2010");
         }
         finally
         {
