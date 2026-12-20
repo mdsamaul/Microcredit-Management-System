@@ -15,4 +15,8 @@ public interface IAccountingService
     Task<VoucherOperationResultDto> ReverseVoucherAsync(Guid voucherId, ReverseVoucherRequest request, CancellationToken ct = default);
     Task<IncomeExpenseResultDto> GetIncomeExpenseAsync(IncomeExpenseFilterRequest filter, CancellationToken ct = default);
     Task<VoucherOperationResultDto> PostIncomeExpenseAsync(PostIncomeExpenseRequest request, CancellationToken ct = default);
+    Task<BankTransactionsResultDto> GetBankTransactionsAsync(BankTransactionFilterRequest filter, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> PostBankTransactionAsync(PostBankTransactionRequest request, CancellationToken ct = default);
+    Task<BankAccountOperationResultDto> CreateBankAccountAsync(CreateBankAccountRequest request, CancellationToken ct = default);
+    Task<BankAccountOperationResultDto> VerifyBankAccountAsync(Guid bankAccountId, CancellationToken ct = default);
 }

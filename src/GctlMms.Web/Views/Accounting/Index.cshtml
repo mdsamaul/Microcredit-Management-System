@@ -7,6 +7,7 @@
     var generalLedgerVm = ViewBag.GeneralLedgerVm as GeneralLedgerPageViewModel;
     var voucherVm = ViewBag.VoucherVm as VoucherManagementPageViewModel;
     var incomeExpenseVm = ViewBag.IncomeExpenseVm as IncomeExpensePageViewModel;
+    var bankVm = ViewBag.BankVm as BankTransactionsPageViewModel;
     var balances = ViewBag.AccountBalances as Dictionary<Guid, AccountSumDto> ?? new();
     var selectedAcc = ViewBag.SelectedAccount as ChartOfAccount ?? Model.FirstOrDefault();
     var entries = ViewBag.LedgerEntries as List<LedgerEntryRow> ?? new();
@@ -46,103 +47,9 @@ else if (activeTab == "income-expense" && incomeExpenseVm is not null)
 {
     @await Html.PartialAsync("~/Views/Accounting/_IncomeExpenseTab.cshtml", incomeExpenseVm)
 }
-else if (activeTab == "bank")
+else if (activeTab == "bank" && bankVm is not null)
 {
-    var bankAccounts = ViewBag.BankAccounts as List<BankAccountDto> ?? new();
-    var bankTxs = ViewBag.BankTransactions as List<BankTxRow> ?? new();
-
-    <div class="page-header mb-3">
-        <div>
-            <h1 class="page-title"><i class="fa-solid fa-building-columns text-primary me-2"></i>Bank Transactions</h1>
-            <div class="page-subtitle">Manage institutional bank accounts, cash-to-bank deposits, withdrawals &amp; inter-bank transfers</div>
-        </div>
-    </div>
-
-    <div class="row g-3 mb-3">
-        @foreach (var b in bankAccounts)
-        {
-            <div class="col-md-4">
-                <div class="kpi-card kpi-blue h-100">
-                    <div>
-                        <div class="kpi-label">@b.BankName</div>
-                        <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
-                        <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub</div>
-                    </div>
-                    <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
-                </div>
-            </div>
-        }
-    </div>
-
-    <div class="row g-3">
-        <div class="col-lg-4">
-            <form asp-controller="AccountingMvc" asp-action="PostBankTransaction" method="post" class="mms-card">
-                @Html.AntiForgeryToken()
-                <div class="mms-card-header bg-light"><h6>Post Bank Transaction (Contra Voucher)</h6></div>
-                <div class="mms-card-body">
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold">Transaction Type</label>
-                        <select name="txType" id="bt-type" class="form-select form-select-sm">
-                            <option value="Deposit">Bank Deposit (Cash &rarr; Bank)</option>
-                            <option value="Withdrawal">Bank Withdrawal (Bank &rarr; Cash)</option>
-                            <option value="Transfer">Inter-Bank Transfer</option>
-                        </select>
-                    </div>
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold">Primary Bank Account</label>
-                        <select name="primaryBankCode" id="bt-acct" class="form-select form-select-sm">
-                            @foreach (var b in bankAccounts) { <option value="@b.Code">@b.BankName (@b.BranchCode)</option> }
-                        </select>
-                    </div>
-                    <div class="mb-2 d-none" id="bt-to-wrap">
-                        <label class="form-label small fw-semibold">Destination Bank Account</label>
-                        <select name="destBankCode" id="bt-to" class="form-select form-select-sm">
-                            @foreach (var b in bankAccounts) { <option value="@b.Code">@b.BankName (@b.BranchCode)</option> }
-                        </select>
-                    </div>
-                    <div class="row g-2 mb-2">
-                        <div class="col-6"><label class="form-label small fw-semibold">Amount (&#2547;) *</label><input type="number" step="0.01" min="1" name="amount" class="form-control form-control-sm" required /></div>
-                        <div class="col-6"><label class="form-label small fw-semibold">Date</label><input type="date" name="txDate" class="form-control form-control-sm" value="@DateTime.Now.ToString("yyyy-MM-dd")" /></div>
-                    </div>
-                    <div class="mb-3"><label class="form-label small fw-semibold">Reference / Remarks</label><input type="text" name="remarks" class="form-control form-control-sm" placeholder="Cheque / Deposit Slip No" required /></div>
-                    <button type="submit" class="btn btn-navy btn-sm w-100" disabled="@(!canPost)">Post Bank Transaction</button>
-                </div>
-            </form>
-        </div>
-        <div class="col-lg-8">
-            <div class="mms-card">
-                <div class="mms-card-header"><h6>Bank Transaction History (@bankTxs.Count)</h6></div>
-                <div class="table-responsive">
-                    <table class="table table-mms mb-0 align-middle">
-                        <thead><tr><th>Date</th><th>Ref</th><th>Bank Account</th><th>Type</th><th class="num-col">Amount</th><th>Remarks</th></tr></thead>
-                        <tbody>
-                            @if (bankTxs.Any())
-                            {
-                                foreach (var tx in bankTxs)
-                                {
-                                    var badgeCls = tx.TxType == "Deposit"
-                                        ? "bg-success-subtle text-success"
-                                        : (tx.TxType == "Withdrawal" ? "bg-warning-subtle text-warning" : "bg-info-subtle text-info");
-                                    <tr>
-                                        <td class="small">@tx.Date.ToString("yyyy-MM-dd")</td>
-                                        <td><code class="small">@tx.RefNo</code></td>
-                                        <td class="small fw-semibold">@tx.BankName</td>
-                                        <td><span class="badge @badgeCls">@tx.TxType</span></td>
-                                        <td class="num-col fw-bold">&#2547; @tx.Amount.ToString("N2")</td>
-                                        <td class="small text-muted">@tx.Remarks</td>
-                                    </tr>
-                                }
-                            }
-                            else
-                            {
-                                <tr><td colspan="6" class="text-center text-muted py-4">No bank transactions posted yet.</td></tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
+    @await Html.PartialAsync("~/Views/Accounting/_BankTransactionsTab.cshtml", bankVm)
 }
 else if (activeTab == "trial-balance")
 {

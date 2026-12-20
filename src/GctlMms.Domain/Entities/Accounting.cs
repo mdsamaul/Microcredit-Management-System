@@ -47,3 +47,40 @@ public class VoucherLine : TenantBaseEntity
     public Voucher? Voucher { get; set; }
     public ChartOfAccount? Account { get; set; }
 }
+
+public class BankAccount : TenantBaseEntity
+{
+    public Guid BranchId { get; set; }
+    public Guid ChartOfAccountId { get; set; }
+    public string Code { get; set; } = string.Empty; // e.g., BNK-01
+    public string BankName { get; set; } = string.Empty;
+    public string AccountNo { get; set; } = string.Empty;
+    public string BranchSub { get; set; } = string.Empty;
+    public bool IsVerified { get; set; }
+    public bool IsActive { get; set; } = true;
+
+    public Branch? Branch { get; set; }
+    public ChartOfAccount? ChartOfAccount { get; set; }
+    public ICollection<BankTransaction> Transactions { get; set; } = new List<BankTransaction>();
+}
+
+public class BankTransaction : TenantBaseEntity
+{
+    public Guid BankAccountId { get; set; }
+    public Guid VoucherId { get; set; }
+    public Guid? VoucherLineId { get; set; }
+    public Guid BranchId { get; set; }
+    public Guid? CounterpartyBankAccountId { get; set; }
+    public Guid? ReversedBankTransactionId { get; set; }
+    public string TxType { get; set; } = string.Empty; // Deposit, Withdrawal, TransferOut, TransferIn, Reversal
+    public DateOnly PostingDate { get; set; }
+    public decimal Debit { get; set; }
+    public decimal Credit { get; set; }
+    public VoucherStatus Status { get; set; } = VoucherStatus.Posted;
+    public string Remarks { get; set; } = string.Empty;
+
+    public BankAccount? BankAccount { get; set; }
+    public Voucher? Voucher { get; set; }
+    public Branch? Branch { get; set; }
+    public BankAccount? CounterpartyBankAccount { get; set; }
+}
