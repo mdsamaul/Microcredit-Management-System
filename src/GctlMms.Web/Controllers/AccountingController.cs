@@ -158,6 +158,83 @@ public class AccountingController : ControllerBase
         });
     }
 
+    [HttpPost("vouchers/draft")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> SaveDraftVoucher([FromBody] CreateVoucherRequest req, CancellationToken ct = default)
+    {
+        var result = await _accounting.SaveDraftVoucherAsync(req, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new
+        {
+            id = result.VoucherId,
+            voucherNo = result.VoucherNo,
+            totalDebit = result.TotalDebit,
+            totalCredit = result.TotalCredit,
+            status = result.Status
+        });
+    }
+
+    [HttpPut("vouchers/{id:guid}/draft")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> UpdateDraftVoucher(Guid id, [FromBody] CreateVoucherRequest req, CancellationToken ct = default)
+    {
+        var result = await _accounting.UpdateDraftVoucherAsync(id, req, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                404 => NotFound(new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new
+        {
+            id = result.VoucherId,
+            voucherNo = result.VoucherNo,
+            totalDebit = result.TotalDebit,
+            totalCredit = result.TotalCredit,
+            status = result.Status
+        });
+    }
+
+    [HttpPost("vouchers/{id:guid}/post")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostDraftVoucher(Guid id, CancellationToken ct = default)
+    {
+        var result = await _accounting.PostDraftVoucherAsync(id, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                404 => NotFound(new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new
+        {
+            id = result.VoucherId,
+            voucherNo = result.VoucherNo,
+            totalDebit = result.TotalDebit,
+            totalCredit = result.TotalCredit,
+            status = result.Status
+        });
+    }
+
     [HttpPost("vouchers/{id:guid}/reverse")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
     public async Task<IActionResult> ReverseVoucher(Guid id, [FromBody] ReverseVoucherRequest req, CancellationToken ct = default)

@@ -28,8 +28,9 @@
 {
     <form id="voucher-form" asp-controller="AccountingMvc" asp-action="PostVoucher" method="post" class="mms-card mb-3 d-print-none">
         @Html.AntiForgeryToken()
+        <input type="hidden" name="draftId" id="v-draft-id" value="" />
         <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
-            <h6 class="mb-0">New Double-Entry Voucher</h6>
+            <h6 class="mb-0" id="v-form-title">New Double-Entry Voucher</h6>
             <span class="badge bg-navy" id="vch-bal-status">Debit = Credit Required</span>
         </div>
         <div class="mms-card-body">
@@ -117,10 +118,11 @@
             </div>
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <button type="button" class="btn btn-outline-secondary btn-sm" id="v-add-line"><i class="fa-solid fa-plus me-1"></i>Add Line</button>
-                <div class="d-flex align-items-center gap-3 small">
+                <div class="d-flex flex-wrap align-items-center gap-2 small">
                     <span>Total Dr: <strong id="v-sum-dr">&#2547; 0.00</strong></span>
                     <span>Total Cr: <strong id="v-sum-cr">&#2547; 0.00</strong></span>
-                    <button type="submit" class="btn btn-navy btn-sm px-3"><i class="fa-solid fa-check me-1"></i>Post Voucher</button>
+                    <button type="submit" id="v-save-draft-btn" formaction="@Url.Action("SaveDraftVoucher", "AccountingMvc")" class="btn btn-outline-navy btn-sm px-3"><i class="fa-solid fa-floppy-disk me-1"></i>Save as Draft</button>
+                    <button type="submit" id="v-post-btn" class="btn btn-navy btn-sm px-3"><i class="fa-solid fa-check me-1"></i>Post Voucher</button>
                 </div>
             </div>
         </div>
@@ -173,6 +175,7 @@
                 <label class="form-label xsmall fw-bold mb-1" for="vfStatus">Status</label>
                 <select id="vfStatus" name="status" class="form-select form-select-sm">
                     <option value="">All Status</option>
+                    <option value="2" selected="@(reg.SelectedStatus == VoucherStatus.Draft)">Draft</option>
                     <option value="0" selected="@(reg.SelectedStatus == VoucherStatus.Posted)">Posted</option>
                     <option value="1" selected="@(reg.SelectedStatus == VoucherStatus.Reversed)">Reversed</option>
                 </select>
@@ -222,17 +225,23 @@
                     foreach (var v in reg.Vouchers)
                     {
                         var isReversed = v.Status == "Reversed";
+                        var isDraft = v.Status == "Draft";
                         var vPayload = System.Text.Json.JsonSerializer.Serialize(new
                         {
+                            id = v.Id,
                             no = v.VoucherNo,
                             type = v.VoucherType,
+                            typeVal = v.VoucherType switch { "RV" => 1, "PV" => 2, "JV" => 3, "CV" => 4, _ => 1 },
                             date = v.PostingDate.ToString("yyyy-MM-dd"),
+                            branchId = v.BranchId,
                             branch = v.BranchName,
+                            refNo = v.ReferenceNo ?? "",
                             status = v.Status,
                             narration = v.Narration,
                             total = v.TotalDebit,
                             lines = v.Lines.Select(l => new
                             {
+                                accountId = l.AccountId,
                                 code = l.AccountCode,
                                 name = l.AccountName,
                                 memo = string.IsNullOrWhiteSpace(l.Memo) ? "-" : l.Memo,
@@ -240,6 +249,12 @@
                                 credit = l.Credit
                             })
                         });
+                        var badgeCls = v.Status switch
+                        {
+                            "Posted" => "badge-active",
+                            "Draft" => "badge-pending",
+                            _ => "badge-rejected"
+                        };
                         <tr class="@(isReversed ? "table-secondary text-muted" : "")">
                             <td><code>@v.VoucherNo</code></td>
                             <td class="small">@v.PostingDate.ToString("yyyy-MM-dd")</td>
@@ -247,10 +262,22 @@
                             <td class="xsmall">@v.BranchCode</td>
                             <td class="small">@v.Narration</td>
                             <td class="num-col fw-bold">&#2547; @v.TotalDebit.ToString("N2")</td>
-                            <td><span class="status-badge @(v.Status == "Posted" ? "badge-active" : "badge-rejected")">@v.Status</span></td>
+                            <td><span class="status-badge @badgeCls">@v.Status</span></td>
                             <td>
                                 <div class="btn-group btn-group-sm">
                                     <button type="button" class="btn btn-outline-navy view-v-btn" data-vch="@vPayload" title="View / Print"><i class="fa-solid fa-eye"></i></button>
+                                    @if (isDraft && Model.CanPost)
+                                    {
+                                        <button type="button" class="btn btn-outline-primary edit-draft-btn" data-vch="@vPayload" title="Edit Draft"><i class="fa-solid fa-pen"></i></button>
+                                        @if (!string.Equals(v.PostedBy, Model.CurrentActor, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <form asp-controller="AccountingMvc" asp-action="PostDraftVoucher" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="id" value="@v.Id" />
+                                                <button type="submit" class="btn btn-outline-success" title="Post Draft Voucher"><i class="fa-solid fa-check"></i></button>
+                                            </form>
+                                        }
+                                    }
                                     @if (v.Status == "Posted" && v.ReversedVoucherId == null && Model.CanReverse && !string.Equals(v.PostedBy, Model.CurrentActor, StringComparison.OrdinalIgnoreCase))
                                     {
                                         <button type="button" class="btn btn-outline-danger rev-v-btn" data-id="@v.Id" data-no="@v.VoucherNo" title="Reverse Voucher"><i class="fa-solid fa-rotate-left"></i></button>

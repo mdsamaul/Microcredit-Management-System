@@ -379,4 +379,100 @@ public class AccountingPhase3Tests
             await DropLocalDbAsync(isoConn);
         }
     }
+
+    [Fact]
+    public async Task Voucher_DraftWorkflow_CreateEditPost_And_ImmutabilityGuards()
+    {
+        var (isoConn, b1, b2, cash, _, inc, _) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            var makerCtx = new StubTenantContext { UserName = "draft-maker", UserRole = AppRoles.Cashier, BranchId = b1.Id };
+            var checkerCtx = new StubTenantContext { UserName = "draft-checker", UserRole = AppRoles.Accountant };
+
+            Guid draftId;
+            await using (var db = new AppDbContext(opts, makerCtx))
+            {
+                var svc = new AccountingService(db, makerCtx);
+
+                // 1. Save Draft
+                var draftRes = await svc.SaveDraftVoucherAsync(new CreateVoucherRequest(
+                    b1.Id, VoucherType.RV, new DateOnly(2026, 12, 16), "Initial Draft", "DRF-REF-1",
+                    new() { new(cash.Id, 400m, 0m), new(inc.Id, 0m, 400m) }));
+                Assert.True(draftRes.Success);
+                Assert.Equal("Draft", draftRes.Status);
+                Assert.StartsWith("DRF-RV-", draftRes.VoucherNo);
+                draftId = draftRes.VoucherId!.Value;
+
+                // Draft must NOT affect Cash Book or General Ledger
+                var cbBefore = await svc.GetCashBookAsync(new CashBookFilterRequest(BranchId: b1.Id));
+                Assert.Equal(0m, cbBefore.ClosingBalance);
+                var glBefore = await svc.GetGeneralLedgerAsync(new GeneralLedgerFilterRequest(AccountCode: "4010", BranchId: b1.Id));
+                Assert.Equal(0m, glBefore.ClosingBalance);
+
+                // 2. Edit Draft
+                var editRes = await svc.UpdateDraftVoucherAsync(draftId, new CreateVoucherRequest(
+                    b1.Id, VoucherType.RV, new DateOnly(2026, 12, 16), "Updated Draft", "DRF-REF-1",
+                    new() { new(cash.Id, 650m, 0m), new(inc.Id, 0m, 650m) }));
+                Assert.True(editRes.Success);
+                Assert.Equal(650m, editRes.TotalDebit);
+
+                // Cross-branch edit rejected (403)
+                var crossEdit = await svc.UpdateDraftVoucherAsync(draftId, new CreateVoucherRequest(
+                    b2.Id, VoucherType.RV, new DateOnly(2026, 12, 16), "Cross", null,
+                    new() { new(cash.Id, 650m, 0m), new(inc.Id, 0m, 650m) }));
+                Assert.False(crossEdit.Success);
+                Assert.Equal(403, crossEdit.StatusCode);
+
+                // Maker cannot post own draft (403)
+                var selfPost = await svc.PostDraftVoucherAsync(draftId);
+                Assert.False(selfPost.Success);
+                Assert.Equal(403, selfPost.StatusCode);
+            }
+
+            await using (var db = new AppDbContext(opts, checkerCtx))
+            {
+                var svc = new AccountingService(db, checkerCtx);
+
+                // 3. Checker posts Draft -> becomes Posted and appears in Cash Book & GL
+                var postRes = await svc.PostDraftVoucherAsync(draftId);
+                Assert.True(postRes.Success);
+                Assert.Equal("Posted", postRes.Status);
+                Assert.StartsWith("RV-", postRes.VoucherNo);
+
+                var cbAfter = await svc.GetCashBookAsync(new CashBookFilterRequest(BranchId: b1.Id));
+                Assert.Equal(650m, cbAfter.ClosingBalance);
+                var glAfter = await svc.GetGeneralLedgerAsync(new GeneralLedgerFilterRequest(AccountCode: "4010", BranchId: b1.Id));
+                Assert.Equal(650m, glAfter.ClosingBalance);
+
+                // 4. Cannot edit Posted voucher (400)
+                var editPosted = await svc.UpdateDraftVoucherAsync(draftId, new CreateVoucherRequest(
+                    b1.Id, VoucherType.RV, new DateOnly(2026, 12, 16), "Tamper Posted", null,
+                    new() { new(cash.Id, 999m, 0m), new(inc.Id, 0m, 999m) }));
+                Assert.False(editPosted.Success);
+                Assert.Equal(400, editPosted.StatusCode);
+
+                // 5. Reverse by a third actor -> cannot edit or re-post Reversed voucher (400)
+                var auditorCtx = new StubTenantContext { UserName = "auditor1", UserRole = AppRoles.Admin };
+                await using var audDb = new AppDbContext(opts, auditorCtx);
+                var audSvc = new AccountingService(audDb, auditorCtx);
+                var rev = await audSvc.ReverseVoucherAsync(draftId, new ReverseVoucherRequest("Audit reversal"));
+                Assert.True(rev.Success);
+
+                var editRev = await audSvc.UpdateDraftVoucherAsync(draftId, new CreateVoucherRequest(
+                    b1.Id, VoucherType.RV, new DateOnly(2026, 12, 16), "Tamper Reversed", null,
+                    new() { new(cash.Id, 999m, 0m), new(inc.Id, 0m, 999m) }));
+                Assert.False(editRev.Success);
+                Assert.Equal(400, editRev.StatusCode);
+
+                var repostRev = await audSvc.PostDraftVoucherAsync(draftId);
+                Assert.False(repostRev.Success);
+                Assert.Equal(400, repostRev.StatusCode);
+            }
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
 }

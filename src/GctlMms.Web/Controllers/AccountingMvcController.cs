@@ -221,6 +221,67 @@ public class AccountingMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> SaveDraftVoucher(
+        Guid? draftId,
+        Guid branchId,
+        VoucherType voucherType,
+        DateOnly? postingDate,
+        string narration,
+        string? referenceNo,
+        List<Guid> accountIds,
+        List<decimal> debits,
+        List<decimal> credits,
+        List<string?>? memos,
+        CancellationToken ct = default)
+    {
+        var lines = new List<VoucherLineInput>();
+        if (accountIds is not null)
+        {
+            for (int i = 0; i < accountIds.Count; i++)
+            {
+                var dr = debits is not null && i < debits.Count ? debits[i] : 0m;
+                var cr = credits is not null && i < credits.Count ? credits[i] : 0m;
+                var memo = memos is not null && i < memos.Count ? memos[i] : null;
+                lines.Add(new VoucherLineInput(accountIds[i], dr, cr, memo));
+            }
+        }
+
+        var req = new CreateVoucherRequest(branchId, voucherType, postingDate, narration, referenceNo, lines);
+        var result = draftId.HasValue && draftId.Value != Guid.Empty
+            ? await _accounting.UpdateDraftVoucherAsync(draftId.Value, req, ct)
+            : await _accounting.SaveDraftVoucherAsync(req, ct);
+
+        if (!result.Success)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
+
+        TempData["Success"] = $"Draft voucher {result.VoucherNo} saved (৳ {result.TotalDebit:N2}).";
+        return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    public async Task<IActionResult> PostDraftVoucher(Guid id, CancellationToken ct = default)
+    {
+        var result = await _accounting.PostDraftVoucherAsync(id, ct);
+        if (!result.Success)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+        }
+
+        TempData["Success"] = $"Draft voucher posted as {result.VoucherNo} (৳ {result.TotalDebit:N2})!";
+        return RedirectToAction(nameof(Index), new { tab = "vouchers" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
     public async Task<IActionResult> PostSimpleVoucher(Guid branchId, VoucherType voucherType, Guid debitAccountId, Guid creditAccountId, decimal amount, string narration, CancellationToken ct = default)
     {
         if (debitAccountId == creditAccountId)

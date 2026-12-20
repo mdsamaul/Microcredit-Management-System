@@ -654,41 +654,49 @@ public class AccountingService : IAccountingService
             Branches: branches);
     }
 
-    public async Task<VoucherOperationResultDto> PostVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default)
+    private async Task<(bool Ok, int StatusCode, string? Error, string Narration, string? ReferenceNo, decimal TotalDr, decimal TotalCr, List<VoucherLine> Lines)> ValidateVoucherRequestAsync(
+        CreateVoucherRequest request,
+        Guid? excludeVoucherId,
+        CancellationToken ct)
     {
         if (!Enum.IsDefined(request.VoucherType))
-            return new VoucherOperationResultDto(false, "Invalid voucher type.", 400);
+            return (false, 400, "Invalid voucher type.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         if (request.BranchId == Guid.Empty)
-            return new VoucherOperationResultDto(false, "Branch is required.", 400);
+            return (false, 400, "Branch is required.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         if (!CanAccessBranch(request.BranchId))
-            return new VoucherOperationResultDto(false, "You are not authorized to post vouchers for another branch.", 403);
+            return (false, 403, "You are not authorized to access vouchers for another branch.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         var branch = await _db.Branches.AsNoTracking()
             .FirstOrDefaultAsync(b => b.TenantId == _tenant.TenantId && b.Id == request.BranchId, ct);
         if (branch is null || !branch.IsActive)
-            return new VoucherOperationResultDto(false, "Selected branch was not found or is inactive.", 400);
+            return (false, 400, "Selected branch was not found or is inactive.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         var narration = (request.Narration ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(narration) || narration.Length > 500)
-            return new VoucherOperationResultDto(false, "Narration is required (max 500 characters).", 400);
+            return (false, 400, "Narration is required (max 500 characters).", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         var referenceNo = string.IsNullOrWhiteSpace(request.ReferenceNo) ? null : request.ReferenceNo.Trim();
         if (referenceNo is not null && referenceNo.Length > 64)
-            return new VoucherOperationResultDto(false, "Reference number exceeds maximum length (64).", 400);
+            return (false, 400, "Reference number exceeds maximum length (64).", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
-        if (referenceNo is not null && await _db.Vouchers.AsNoTracking().AnyAsync(v => v.TenantId == _tenant.TenantId && v.ReferenceNo == referenceNo, ct))
-            return new VoucherOperationResultDto(false, $"Duplicate reference number '{referenceNo}' is not allowed.", 409);
+        if (referenceNo is not null)
+        {
+            var dupRef = await _db.Vouchers.AsNoTracking()
+                .AnyAsync(v => v.TenantId == _tenant.TenantId && v.ReferenceNo == referenceNo && (!excludeVoucherId.HasValue || v.Id != excludeVoucherId.Value), ct);
+            if (dupRef)
+                return (false, 409, $"Duplicate reference number '{referenceNo}' is not allowed.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
+        }
 
         if (request.Lines is null || request.Lines.Count < 2)
-            return new VoucherOperationResultDto(false, "Double-entry voucher requires at least 2 lines.", 400);
+            return (false, 400, "Double-entry voucher requires at least 2 lines.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         var normalizedLines = new List<VoucherLine>();
         foreach (var line in request.Lines)
         {
             if (line.Debit < 0m || line.Credit < 0m)
-                return new VoucherOperationResultDto(false, "Voucher line amounts cannot be negative.", 400);
+                return (false, 400, "Voucher line amounts cannot be negative.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
             var dr = R2(line.Debit);
             var cr = R2(line.Credit);
@@ -696,10 +704,10 @@ public class AccountingService : IAccountingService
                 continue;
 
             if (dr > 0m && cr > 0m)
-                return new VoucherOperationResultDto(false, "A voucher line cannot have both Debit and Credit amounts.", 400);
+                return (false, 400, "A voucher line cannot have both Debit and Credit amounts.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
             if (line.AccountId == Guid.Empty)
-                return new VoucherOperationResultDto(false, "Every active voucher line must select a valid GL account.", 400);
+                return (false, 400, "Every active voucher line must select a valid GL account.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
             var memo = string.IsNullOrWhiteSpace(line.Memo) ? narration : line.Memo.Trim();
             if (memo.Length > 300)
@@ -716,12 +724,12 @@ public class AccountingService : IAccountingService
         }
 
         if (normalizedLines.Count < 2)
-            return new VoucherOperationResultDto(false, "Double-entry voucher requires at least 2 non-zero lines.", 400);
+            return (false, 400, "Double-entry voucher requires at least 2 non-zero lines.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         var totalDr = R2(normalizedLines.Sum(l => l.Debit));
         var totalCr = R2(normalizedLines.Sum(l => l.Credit));
         if (totalDr <= 0m || totalDr != totalCr)
-            return new VoucherOperationResultDto(false, $"Total Debit ({totalDr:N2}) must equal Total Credit ({totalCr:N2}) and be positive.", 400);
+            return (false, 400, $"Total Debit ({totalDr:N2}) must equal Total Credit ({totalCr:N2}) and be positive.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
 
         var accountIds = normalizedLines.Select(l => l.AccountId).Distinct().ToList();
         var activeAccounts = await _db.ChartOfAccounts.AsNoTracking()
@@ -730,7 +738,363 @@ public class AccountingService : IAccountingService
             .ToListAsync(ct);
 
         if (activeAccounts.Count != accountIds.Count)
-            return new VoucherOperationResultDto(false, "One or more selected GL accounts were not found or are inactive.", 400);
+            return (false, 400, "One or more selected GL accounts were not found or are inactive.", string.Empty, null, 0m, 0m, new List<VoucherLine>());
+
+        return (true, 200, null, narration, referenceNo, totalDr, totalCr, normalizedLines);
+    }
+
+    public async Task<VoucherOperationResultDto> SaveDraftVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default)
+    {
+        var check = await ValidateVoucherRequestAsync(request, null, ct);
+        if (!check.Ok)
+            return new VoucherOperationResultDto(false, check.Error, check.StatusCode);
+
+        var postDate = request.PostingDate.HasValue && request.PostingDate.Value != default
+            ? request.PostingDate.Value
+            : DateOnly.FromDateTime(DateTime.UtcNow);
+        var actor = _tenant.UserName ?? "system";
+
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+        try
+        {
+            var draftNo = await NextDraftVoucherNoAsync(request.VoucherType, ct, 0);
+            var voucher = new Voucher
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = request.BranchId,
+                VoucherNo = draftNo,
+                VoucherType = request.VoucherType,
+                PostingDate = postDate,
+                Narration = check.Narration,
+                ReferenceNo = check.ReferenceNo,
+                TotalDebit = check.TotalDr,
+                TotalCredit = check.TotalCr,
+                Status = VoucherStatus.Draft,
+                PostedBy = actor,
+                Lines = check.Lines
+            };
+
+            var audit = new AuditLog
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = request.BranchId,
+                Module = "Accounts & Finance",
+                Action = $"Saved Draft {request.VoucherType} Voucher",
+                RefId = draftNo,
+                ActorName = actor,
+                ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
+                Details = $"Draft {draftNo}: {check.TotalDr:N2} — {check.Narration}"
+            };
+
+            _db.Vouchers.Add(voucher);
+            _db.AuditLogs.Add(audit);
+
+            var activeTx = tx ?? _db.Database.CurrentTransaction;
+            const int maxRetries = 5;
+            for (var attempt = 0; attempt < maxRetries; attempt++)
+            {
+                if (activeTx is not null)
+                    await activeTx.CreateSavepointAsync("VoucherDraftSave", ct);
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                    if (activeTx is not null)
+                        await activeTx.ReleaseSavepointAsync("VoucherDraftSave", ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (IsVoucherNoUniqueConflict(ex))
+                {
+                    if (activeTx is not null)
+                        await activeTx.RollbackToSavepointAsync("VoucherDraftSave", ct);
+                    if (attempt == maxRetries - 1)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new VoucherOperationResultDto(false, "Unable to allocate a unique draft voucher number. Please retry.", 409);
+                    }
+                    draftNo = await NextDraftVoucherNoAsync(request.VoucherType, ct, attempt + 1);
+                    voucher.VoucherNo = draftNo;
+                    audit.RefId = draftNo;
+                    audit.Details = $"Draft {draftNo}: {check.TotalDr:N2} — {check.Narration}";
+                }
+            }
+
+            if (tx is not null) await tx.CommitAsync(ct);
+
+            return new VoucherOperationResultDto(
+                Success: true,
+                Error: null,
+                StatusCode: 200,
+                VoucherId: voucher.Id,
+                VoucherNo: voucher.VoucherNo,
+                TotalDebit: voucher.TotalDebit,
+                TotalCredit: voucher.TotalCredit,
+                Status: voucher.Status.ToString());
+        }
+        catch (Exception ex) when (IsDeadlockException(ex))
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new VoucherOperationResultDto(false, "Concurrent draft voucher save conflict. Please retry.", 409);
+        }
+        catch
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    public async Task<VoucherOperationResultDto> UpdateDraftVoucherAsync(Guid voucherId, CreateVoucherRequest request, CancellationToken ct = default)
+    {
+        var check = await ValidateVoucherRequestAsync(request, voucherId, ct);
+        if (!check.Ok)
+            return new VoucherOperationResultDto(false, check.Error, check.StatusCode);
+
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+        try
+        {
+            if (_db.Database.IsSqlServer())
+            {
+                await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT TOP 1 Id FROM Vouchers WITH (UPDLOCK, ROWLOCK) WHERE Id = {voucherId} AND TenantId = {_tenant.TenantId}",
+                    ct);
+            }
+
+            var voucher = await _db.Vouchers
+                .Include(v => v.Lines)
+                .FirstOrDefaultAsync(v => v.TenantId == _tenant.TenantId && v.Id == voucherId, ct);
+
+            if (voucher is null)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Voucher not found.", 404);
+            }
+
+            if (!CanAccessBranch(voucher.BranchId))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "You are not authorized to edit vouchers in another branch.", 403);
+            }
+
+            if (voucher.Status != VoucherStatus.Draft)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, $"Only Draft vouchers can be edited (current status: {voucher.Status}).", 400);
+            }
+
+            voucher.BranchId = request.BranchId;
+            voucher.VoucherType = request.VoucherType;
+            voucher.PostingDate = request.PostingDate.HasValue && request.PostingDate.Value != default
+                ? request.PostingDate.Value
+                : voucher.PostingDate;
+            voucher.Narration = check.Narration;
+            voucher.ReferenceNo = check.ReferenceNo;
+            voucher.TotalDebit = check.TotalDr;
+            voucher.TotalCredit = check.TotalCr;
+
+            _db.VoucherLines.RemoveRange(voucher.Lines);
+            foreach (var l in check.Lines)
+            {
+                l.VoucherId = voucher.Id;
+                _db.VoucherLines.Add(l);
+            }
+
+            var actor = _tenant.UserName ?? "system";
+            _db.AuditLogs.Add(new AuditLog
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = voucher.BranchId,
+                Module = "Accounts & Finance",
+                Action = "Updated Draft Voucher",
+                RefId = voucher.VoucherNo,
+                ActorName = actor,
+                ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
+                Details = $"Updated Draft {voucher.VoucherNo}: {check.TotalDr:N2} — {check.Narration}"
+            });
+
+            await _db.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
+
+            return new VoucherOperationResultDto(
+                Success: true,
+                Error: null,
+                StatusCode: 200,
+                VoucherId: voucher.Id,
+                VoucherNo: voucher.VoucherNo,
+                TotalDebit: voucher.TotalDebit,
+                TotalCredit: voucher.TotalCredit,
+                Status: voucher.Status.ToString());
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new VoucherOperationResultDto(false, "Draft voucher was modified concurrently. Please refresh and retry.", 409);
+        }
+        catch (Exception ex) when (IsDeadlockException(ex))
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new VoucherOperationResultDto(false, "Concurrent draft voucher edit conflict. Please retry.", 409);
+        }
+        catch
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    public async Task<VoucherOperationResultDto> PostDraftVoucherAsync(Guid voucherId, CancellationToken ct = default)
+    {
+        var actor = _tenant.UserName ?? "system";
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+        try
+        {
+            if (_db.Database.IsSqlServer())
+            {
+                await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT TOP 1 Id FROM Vouchers WITH (UPDLOCK, ROWLOCK) WHERE Id = {voucherId} AND TenantId = {_tenant.TenantId}",
+                    ct);
+            }
+
+            var voucher = await _db.Vouchers
+                .Include(v => v.Lines)
+                .FirstOrDefaultAsync(v => v.TenantId == _tenant.TenantId && v.Id == voucherId, ct);
+
+            if (voucher is null)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Voucher not found.", 404);
+            }
+
+            if (!CanAccessBranch(voucher.BranchId))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "You are not authorized to post vouchers in another branch.", 403);
+            }
+
+            if (voucher.Status == VoucherStatus.Reversed)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Reversed vouchers cannot be posted again.", 400);
+            }
+
+            if (voucher.Status != VoucherStatus.Draft)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, $"Only Draft vouchers can be posted (current status: {voucher.Status}).", 400);
+            }
+
+            if (string.Equals(voucher.PostedBy, actor, StringComparison.OrdinalIgnoreCase))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Maker-checker violation: you cannot post a draft voucher you created.", 403);
+            }
+
+            var lineInputs = voucher.Lines.Select(l => new VoucherLineInput(l.AccountId, l.Debit, l.Credit, l.Memo)).ToList();
+            var check = await ValidateVoucherRequestAsync(
+                new CreateVoucherRequest(voucher.BranchId, voucher.VoucherType, voucher.PostingDate, voucher.Narration, voucher.ReferenceNo, lineInputs),
+                voucher.Id,
+                ct);
+
+            if (!check.Ok)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, check.Error, check.StatusCode);
+            }
+
+            var draftNo = voucher.VoucherNo;
+            var postedNo = await NextVoucherNoAsync(voucher.VoucherType, ct, 0);
+            voucher.VoucherNo = postedNo;
+            voucher.Status = VoucherStatus.Posted;
+            voucher.PostedBy = actor;
+            voucher.TotalDebit = check.TotalDr;
+            voucher.TotalCredit = check.TotalCr;
+
+            var audit = new AuditLog
+            {
+                TenantId = _tenant.TenantId,
+                BranchId = voucher.BranchId,
+                Module = "Accounts & Finance",
+                Action = $"Posted Draft {voucher.VoucherType} Voucher",
+                RefId = postedNo,
+                ActorName = actor,
+                ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
+                Details = $"Posted draft {draftNo} as {postedNo}: {check.TotalDr:N2} — {voucher.Narration}"
+            };
+            _db.AuditLogs.Add(audit);
+
+            var activeTx = tx ?? _db.Database.CurrentTransaction;
+            const int maxRetries = 5;
+            for (var attempt = 0; attempt < maxRetries; attempt++)
+            {
+                if (activeTx is not null)
+                    await activeTx.CreateSavepointAsync("VoucherPostDraftSave", ct);
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                    if (activeTx is not null)
+                        await activeTx.ReleaseSavepointAsync("VoucherPostDraftSave", ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (IsVoucherNoUniqueConflict(ex))
+                {
+                    if (activeTx is not null)
+                        await activeTx.RollbackToSavepointAsync("VoucherPostDraftSave", ct);
+                    if (attempt == maxRetries - 1)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new VoucherOperationResultDto(false, "Unable to allocate a unique voucher number. Please retry.", 409);
+                    }
+                    postedNo = await NextVoucherNoAsync(voucher.VoucherType, ct, attempt + 1);
+                    voucher.VoucherNo = postedNo;
+                    audit.RefId = postedNo;
+                    audit.Details = $"Posted draft {draftNo} as {postedNo}: {check.TotalDr:N2} — {voucher.Narration}";
+                }
+            }
+
+            if (tx is not null) await tx.CommitAsync(ct);
+
+            return new VoucherOperationResultDto(
+                Success: true,
+                Error: null,
+                StatusCode: 200,
+                VoucherId: voucher.Id,
+                VoucherNo: voucher.VoucherNo,
+                TotalDebit: voucher.TotalDebit,
+                TotalCredit: voucher.TotalCredit,
+                Status: voucher.Status.ToString());
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new VoucherOperationResultDto(false, "Draft voucher was modified concurrently. Please refresh and retry.", 409);
+        }
+        catch (Exception ex) when (IsDeadlockException(ex))
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            return new VoucherOperationResultDto(false, "Concurrent draft voucher posting conflict. Please retry.", 409);
+        }
+        catch
+        {
+            if (tx is not null) await tx.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    public async Task<VoucherOperationResultDto> PostVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default)
+    {
+        var check = await ValidateVoucherRequestAsync(request, null, ct);
+        if (!check.Ok)
+            return new VoucherOperationResultDto(false, check.Error, check.StatusCode);
+
+        var narration = check.Narration;
+        var referenceNo = check.ReferenceNo;
+        var totalDr = check.TotalDr;
+        var totalCr = check.TotalCr;
+        var normalizedLines = check.Lines;
 
         var postDate = request.PostingDate.HasValue && request.PostingDate.Value != default
             ? request.PostingDate.Value
@@ -980,6 +1344,20 @@ public class AccountingService : IAccountingService
             if (tx is not null) await tx.RollbackAsync(ct);
             throw;
         }
+    }
+
+    private async Task<string> NextDraftVoucherNoAsync(VoucherType type, CancellationToken ct, int offset = 0)
+    {
+        var prefix = $"DRF-{type}-{DateTime.UtcNow.Year}-";
+        var seq = await _db.Vouchers.AsNoTracking()
+            .CountAsync(v => v.TenantId == _tenant.TenantId && v.VoucherNo.StartsWith(prefix), ct) + 1 + offset;
+        var vNo = $"{prefix}{seq:D4}";
+        while (await _db.Vouchers.AsNoTracking().AnyAsync(v => v.TenantId == _tenant.TenantId && v.VoucherNo == vNo, ct))
+        {
+            seq++;
+            vNo = $"{prefix}{seq:D4}";
+        }
+        return vNo;
     }
 
     private async Task<string> NextVoucherNoAsync(VoucherType type, CancellationToken ct, int offset = 0)
