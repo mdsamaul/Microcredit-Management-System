@@ -1,7 +1,9 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -13,20 +15,50 @@ public class AccountingMvcController : Controller
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly IAccountingService _accounting;
 
-    public AccountingMvcController(AppDbContext db, ITenantContext tenant)
+    public AccountingMvcController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
     {
         _db = db;
         _tenant = tenant;
+        _accounting = accounting;
     }
 
-    public async Task<IActionResult> Index(string? tab = "cashbook", string? code = "1010")
+    public async Task<IActionResult> Index(
+        string? tab = "cashbook",
+        string? code = "1010",
+        Guid? branchId = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        string? search = null,
+        int page = 1,
+        int pageSize = 100,
+        CancellationToken ct = default)
     {
         ViewData["Title"] = "Accounts & Finance";
         var activeTab = tab is "cashbook" or "ledger" or "vouchers" or "income-expense" or "bank" or "trial-balance" or "balance-sheet"
             ? tab
             : "cashbook";
         ViewBag.ActiveTab = activeTab;
+
+        if (activeTab == "cashbook")
+        {
+            var cbResult = await _accounting.GetCashBookAsync(
+                new CashBookFilterRequest(branchId, fromDate, toDate, search, page, pageSize), ct);
+            if (!cbResult.Success && cbResult.StatusCode == 403)
+                return Forbid();
+
+            ViewBag.CashBookVm = new CashBookPageViewModel { CashBook = cbResult };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.BankAccounts = new List<BankAccountDto>();
+            ViewBag.BankTransactions = new List<BankTxRow>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = cbResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
 
         var coa = await _db.ChartOfAccounts.AsNoTracking().OrderBy(c => c.AccountCode).ToListAsync();
         var rawSums = await _db.VoucherLines.AsNoTracking()

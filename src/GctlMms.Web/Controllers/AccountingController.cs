@@ -16,11 +16,36 @@ public class AccountingController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly IAccountingService _accounting;
 
-    public AccountingController(AppDbContext db, ITenantContext tenant)
+    public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
     {
         _db = db;
         _tenant = tenant;
+        _accounting = accounting;
+    }
+
+    [HttpGet("cashbook")]
+    public async Task<IActionResult> GetCashBook(
+        [FromQuery] Guid? branchId,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 100,
+        CancellationToken ct = default)
+    {
+        var result = await _accounting.GetCashBookAsync(
+            new CashBookFilterRequest(branchId, fromDate, toDate, search, page, pageSize), ct);
+
+        if (!result.Success)
+        {
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
+
+        return Ok(result);
     }
 
     [HttpGet("coa")]

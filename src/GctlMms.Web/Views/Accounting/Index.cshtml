@@ -1,7 +1,9 @@
 @model List<ChartOfAccount>
 @using GctlMms.Web.Controllers
+@using GctlMms.Web.Models
 @{
     var activeTab = ViewBag.ActiveTab as string ?? "cashbook";
+    var cashBookVm = ViewBag.CashBookVm as CashBookPageViewModel;
     var balances = ViewBag.AccountBalances as Dictionary<Guid, AccountSumDto> ?? new();
     var selectedAcc = ViewBag.SelectedAccount as ChartOfAccount ?? Model.FirstOrDefault();
     var entries = ViewBag.LedgerEntries as List<LedgerEntryRow> ?? new();
@@ -25,79 +27,9 @@
     var bankBal = bankAcc is not null ? NetBalance(bankAcc) : 0m;
 }
 
-@if (activeTab == "cashbook")
+@if (activeTab == "cashbook" && cashBookVm is not null)
 {
-    var totIn = entries.Sum(e => e.Debit);
-    var totOut = entries.Sum(e => e.Credit);
-    decimal run = 0m;
-
-    <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
-        <div>
-            <h1 class="page-title"><i class="fa-solid fa-book-open text-primary me-2"></i>Cash Book</h1>
-            <div class="page-subtitle">Daily cash receipts, cash payments &amp; running cash-in-hand balance (COA 1010)</div>
-        </div>
-        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print Cash Book</button>
-    </div>
-
-    <div class="row g-3 mb-3 d-print-none">
-        <div class="col-6 col-md-3">
-            <div class="kpi-card h-100"><div><div class="kpi-label">Opening Cash Balance</div><div class="kpi-value">&#2547; 0.00</div><div class="kpi-sub">FY start</div></div><div class="kpi-icon"><i class="fa-solid fa-door-open"></i></div></div>
-        </div>
-        <div class="col-6 col-md-3">
-            <div class="kpi-card kpi-green h-100"><div><div class="kpi-label">Total Cash Received (Dr)</div><div class="kpi-value text-success">&#2547; @totIn.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-down"></i></div></div>
-        </div>
-        <div class="col-6 col-md-3">
-            <div class="kpi-card kpi-red h-100"><div><div class="kpi-label">Total Cash Paid (Cr)</div><div class="kpi-value text-danger">&#2547; @totOut.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-arrow-up"></i></div></div>
-        </div>
-        <div class="col-6 col-md-3">
-            <div class="kpi-card kpi-blue h-100"><div><div class="kpi-label">Closing Cash Balance</div><div class="kpi-value">&#2547; @cashBal.ToString("N2")</div></div><div class="kpi-icon"><i class="fa-solid fa-wallet"></i></div></div>
-        </div>
-    </div>
-
-    <div class="mms-card">
-        <div class="mms-card-header d-print-none"><h6>Cash Book Ledger (1010 &mdash; Cash in Hand)</h6></div>
-        <div class="receipt-paper" style="border:0;box-shadow:none;max-width:100%;padding:0;">
-            <div class="receipt-header d-none d-print-flex p-3">
-                <div><h4 class="mb-0">@orgName</h4><small>Cash Book (COA 1010)</small></div>
-                <div><strong>Closing: &#2547; @cashBal.ToString("N2")</strong></div>
-            </div>
-            <div class="table-responsive">
-                <table class="table table-mms mb-0 align-middle">
-                    <thead><tr><th>Date</th><th>Voucher</th><th>Branch</th><th>Particulars / Narration</th><th class="num-col">Cash Received (Dr)</th><th class="num-col">Cash Paid (Cr)</th><th class="num-col">Running Balance</th></tr></thead>
-                    <tbody>
-                        @if (entries.Any())
-                        {
-                            foreach (var e in entries)
-                            {
-                                run += e.Debit - e.Credit;
-                                <tr>
-                                    <td class="small">@e.Date.ToString("yyyy-MM-dd")</td>
-                                    <td><code class="small">@e.VoucherNo</code></td>
-                                    <td class="xsmall">@e.BranchName</td>
-                                    <td class="small">@e.Narration</td>
-                                    <td class="num-col text-success fw-semibold">@(e.Debit > 0 ? $"৳ {e.Debit:N2}" : "-")</td>
-                                    <td class="num-col text-danger fw-semibold">@(e.Credit > 0 ? $"৳ {e.Credit:N2}" : "-")</td>
-                                    <td class="num-col fw-bold text-navy">&#2547; @run.ToString("N2")</td>
-                                </tr>
-                            }
-                        }
-                        else
-                        {
-                            <tr><td colspan="7" class="text-center text-muted py-4">No cash transactions posted yet.</td></tr>
-                        }
-                    </tbody>
-                    <tfoot>
-                        <tr class="table-light fw-bold">
-                            <td colspan="4">TOTALS / CLOSING CASH BALANCE</td>
-                            <td class="num-col text-success">&#2547; @totIn.ToString("N2")</td>
-                            <td class="num-col text-danger">&#2547; @totOut.ToString("N2")</td>
-                            <td class="num-col text-navy">&#2547; @cashBal.ToString("N2")</td>
-                        </tr>
-                    </tfoot>
-                </table>
-            </div>
-        </div>
-    </div>
+    @await Html.PartialAsync("~/Views/Accounting/_CashBookTab.cshtml", cashBookVm)
 }
 else if (activeTab == "ledger")
 {
