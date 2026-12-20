@@ -48,6 +48,30 @@ public class AccountingController : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("ledger")]
+    public async Task<IActionResult> GetGeneralLedger(
+        [FromQuery] string? code,
+        [FromQuery] Guid? branchId,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 100,
+        CancellationToken ct = default)
+    {
+        var result = await _accounting.GetGeneralLedgerAsync(
+            new GeneralLedgerFilterRequest(code, branchId, fromDate, toDate, search, page, pageSize), ct);
+
+        if (!result.Success)
+        {
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
+
+        return Ok(result);
+    }
+
     [HttpGet("coa")]
     public async Task<IActionResult> GetCoa()
     {
@@ -64,25 +88,17 @@ public class AccountingController : ControllerBase
 
     [HttpPost("coa")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
-    public async Task<IActionResult> CreateCoa([FromBody] CreateCoaRequest req)
+    public async Task<IActionResult> CreateCoa([FromBody] CreateCoaRequest req, CancellationToken ct = default)
     {
-        var code = req.AccountCode.Trim();
-        if (await _db.ChartOfAccounts.AnyAsync(c => c.AccountCode == code))
-            return Conflict(new { message = $"Account code {code} already exists." });
-
-        var coa = new ChartOfAccount
+        var result = await _accounting.CreateCoaAccountAsync(req, ct);
+        if (!result.Success)
         {
-            TenantId = _tenant.TenantId,
-            AccountCode = code,
-            NameEn = req.NameEn.Trim(),
-            NameBn = string.IsNullOrWhiteSpace(req.NameBn) ? req.NameEn.Trim() : req.NameBn.Trim(),
-            Category = req.Category,
-            IsSystemAccount = false,
-            IsActive = true
-        };
-        _db.ChartOfAccounts.Add(coa);
-        await _db.SaveChangesAsync();
-        return Ok(new { coa.Id, coa.AccountCode, coa.NameEn, category = coa.Category.ToString() });
+            return result.StatusCode == 409
+                ? Conflict(new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
+
+        return Ok(new { id = result.Id, accountCode = result.AccountCode, nameEn = result.NameEn, category = result.Category });
     }
 
     [HttpGet("vouchers")]
