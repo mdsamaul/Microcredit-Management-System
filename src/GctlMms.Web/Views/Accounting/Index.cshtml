@@ -10,6 +10,7 @@
     var bankVm = ViewBag.BankVm as BankTransactionsPageViewModel;
     var trialBalanceVm = ViewBag.TrialBalanceVm as TrialBalancePageViewModel;
     var balanceSheetVm = ViewBag.BalanceSheetVm as BalanceSheetPageViewModel;
+    var cashFlowVm = ViewBag.CashFlowVm as CashFlowPageViewModel;
     var balances = ViewBag.AccountBalances as Dictionary<Guid, AccountSumDto> ?? new();
     var selectedAcc = ViewBag.SelectedAccount as ChartOfAccount ?? Model.FirstOrDefault();
     var entries = ViewBag.LedgerEntries as List<LedgerEntryRow> ?? new();
@@ -60,6 +61,10 @@ else if (activeTab == "trial-balance" && trialBalanceVm is not null)
 else if (activeTab == "balance-sheet" && balanceSheetVm is not null)
 {
     @await Html.PartialAsync("~/Views/Accounting/_BalanceSheetTab.cshtml", balanceSheetVm)
+}
+else if (activeTab == "cash-flow" && cashFlowVm is not null)
+{
+    @await Html.PartialAsync("~/Views/Accounting/_CashFlowTab.cshtml", cashFlowVm)
 }
 
 @section Scripts {

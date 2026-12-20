@@ -47,3 +47,8 @@ public class BalanceSheetPageViewModel
 {
     public required BalanceSheetResultDto Data { get; init; }
 }
+
+public class CashFlowPageViewModel
+{
+    public required CashFlowResultDto Data { get; init; }
+}

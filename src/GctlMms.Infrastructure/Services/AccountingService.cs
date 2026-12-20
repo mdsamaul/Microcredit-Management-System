@@ -2744,6 +2744,267 @@ public class AccountingService : IAccountingService
             Branches: branches);
     }
 
+    public async Task<CashFlowResultDto> GetCashFlowAsync(CashFlowFilterRequest filter, CancellationToken ct = default)
+    {
+        var (orgName, branches) = await LoadTenantAndBranchesAsync(ct);
+        var tenantFiscalYear = await _db.Tenants.AsNoTracking()
+            .Where(t => t.Id == _tenant.TenantId)
+            .Select(t => t.FiscalYear)
+            .FirstOrDefaultAsync(ct) ?? "FY 2026-27";
+
+        var distinctDates = await _db.Vouchers.AsNoTracking()
+            .Where(v => v.TenantId == _tenant.TenantId && (v.Status == VoucherStatus.Posted || v.Status == VoucherStatus.Reversed))
+            .Select(v => v.PostingDate)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var fySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (TryParseFiscalYear(tenantFiscalYear, out _, out _))
+            fySet.Add(tenantFiscalYear.Trim());
+        foreach (var d in distinctDates)
+        {
+            var startYr = d.Month >= 7 ? d.Year : d.Year - 1;
+            fySet.Add($"FY {startYr}-{(startYr + 1) % 100:D2}");
+        }
+        var fyOptions = fySet.OrderByDescending(x => x).ToList();
+
+        var rawFy = string.IsNullOrWhiteSpace(filter.FiscalYear) ? null : filter.FiscalYear.Trim();
+        var selectedFy = rawFy ?? (filter.FromDate.HasValue || filter.ToDate.HasValue ? "ALL" : tenantFiscalYear);
+
+        DateOnly? fyStart = null, fyEnd = null;
+        if (!string.Equals(selectedFy, "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseFiscalYear(selectedFy, out var s, out var e))
+            {
+                return new CashFlowResultDto(
+                    false,
+                    "Fiscal year must be in 'FY YYYY-YY' format (e.g., FY 2026-27) or 'ALL'.",
+                    400,
+                    orgName, tenantFiscalYear, selectedFy, fyOptions,
+                    null, filter.FromDate, filter.ToDate, filter.IncludeZeroBalances, IsBranchLocked,
+                    new List<CashFlowLineItemDto>(), new List<CashFlowLineItemDto>(), new List<CashFlowLineItemDto>(),
+                    0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, false, 0m, branches);
+            }
+            fyStart = s;
+            fyEnd = e;
+        }
+
+        var effectiveFrom = filter.FromDate ?? fyStart;
+        var effectiveTo = filter.ToDate ?? fyEnd;
+
+        CashFlowResultDto Fail(int statusCode, string error, Guid? selectedBranchId = null) => new(
+            Success: false,
+            Error: error,
+            StatusCode: statusCode,
+            OrgName: orgName,
+            TenantFiscalYear: tenantFiscalYear,
+            SelectedFiscalYear: selectedFy,
+            FiscalYearOptions: fyOptions,
+            SelectedBranchId: selectedBranchId,
+            FromDate: effectiveFrom,
+            ToDate: effectiveTo,
+            IncludeZeroBalances: filter.IncludeZeroBalances,
+            IsBranchLocked: IsBranchLocked,
+            OperatingActivities: new List<CashFlowLineItemDto>(),
+            InvestingActivities: new List<CashFlowLineItemDto>(),
+            FinancingActivities: new List<CashFlowLineItemDto>(),
+            NetCashFromOperating: 0m,
+            NetCashFromInvesting: 0m,
+            NetCashFromFinancing: 0m,
+            NetChangeInCash: 0m,
+            OpeningCashInHand: 0m,
+            OpeningCashAtBank: 0m,
+            OpeningCashAndEquivalents: 0m,
+            ClosingCashInHand: 0m,
+            ClosingCashAtBank: 0m,
+            ClosingCashAndEquivalents: 0m,
+            IsReconciled: false,
+            ReconciliationDifference: 0m,
+            Branches: branches);
+
+        var validation = await ValidateBranchAndDatesAsync(filter.BranchId, effectiveFrom, effectiveTo, ct);
+        if (!validation.Ok)
+            return Fail(validation.StatusCode, validation.Error!, validation.EffectiveBranchId);
+
+        var effectiveBranchId = validation.EffectiveBranchId;
+        var authorizedBranchIds = branches.Select(b => b.Id).ToList();
+
+        var accounts = await _db.ChartOfAccounts.AsNoTracking()
+            .Where(c => c.TenantId == _tenant.TenantId)
+            .OrderBy(c => c.AccountCode)
+            .ToListAsync(ct);
+
+        var cashAcc = accounts.FirstOrDefault(c => c.AccountCode == CashAccountCode && c.IsActive);
+        var bankAcc = accounts.FirstOrDefault(c => c.AccountCode == "1020" && c.IsActive);
+        if (cashAcc is null || bankAcc is null)
+            return Fail(400, "Accounting configuration incomplete: active GL accounts 1010 (Cash in Hand) and 1020 (Cash at Bank) are required.", effectiveBranchId);
+
+        var cashAccountIds = new HashSet<Guid> { cashAcc.Id, bankAcc.Id };
+        var accountMap = accounts.ToDictionary(a => a.Id);
+
+        var baseVouchersQuery = _db.Vouchers.AsNoTracking()
+            .Include(v => v.Lines)
+            .Where(v => v.TenantId == _tenant.TenantId
+                && (v.Status == VoucherStatus.Posted || v.Status == VoucherStatus.Reversed));
+
+        if (effectiveBranchId.HasValue)
+            baseVouchersQuery = baseVouchersQuery.Where(v => v.BranchId == effectiveBranchId.Value);
+        else
+            baseVouchersQuery = baseVouchersQuery.Where(v => authorizedBranchIds.Contains(v.BranchId));
+
+        if (effectiveTo.HasValue)
+            baseVouchersQuery = baseVouchersQuery.Where(v => v.PostingDate <= effectiveTo.Value);
+
+        var allEligibleVouchers = await baseVouchersQuery.ToListAsync(ct);
+
+        decimal opCashHand = 0m, opCashBank = 0m, perCashHand = 0m, perCashBank = 0m;
+        var flowByAccount = new Dictionary<Guid, decimal>();
+
+        foreach (var v in allEligibleVouchers)
+        {
+            var isOpening = effectiveFrom.HasValue && v.PostingDate < effectiveFrom.Value;
+            decimal vHand = 0m, vBank = 0m;
+
+            foreach (var l in v.Lines)
+            {
+                if (l.AccountId == cashAcc.Id)
+                    vHand = R2(vHand + (l.Debit - l.Credit));
+                else if (l.AccountId == bankAcc.Id)
+                    vBank = R2(vBank + (l.Debit - l.Credit));
+            }
+
+            if (isOpening)
+            {
+                opCashHand = R2(opCashHand + vHand);
+                opCashBank = R2(opCashBank + vBank);
+                continue;
+            }
+
+            perCashHand = R2(perCashHand + vHand);
+            perCashBank = R2(perCashBank + vBank);
+
+            var vCashNet = R2(vHand + vBank);
+            if (vCashNet == 0m)
+                continue; // Internal cash/bank transfer or non-cash voucher
+
+            foreach (var l in v.Lines)
+            {
+                if (cashAccountIds.Contains(l.AccountId))
+                    continue;
+
+                if (!accountMap.TryGetValue(l.AccountId, out var acc))
+                    return Fail(400, $"Accounting configuration incomplete: voucher {v.VoucherNo} references an unknown GL account.", effectiveBranchId);
+
+                if (ClassifyCashFlowActivity(acc) is null)
+                    return Fail(400, $"Accounting configuration incomplete: GL account '{acc.AccountCode} — {acc.NameEn}' cannot be reliably classified for Cash Flow Statement.", effectiveBranchId);
+
+                var cashImpact = R2(l.Credit - l.Debit);
+                flowByAccount[l.AccountId] = R2(flowByAccount.GetValueOrDefault(l.AccountId) + cashImpact);
+            }
+        }
+
+        var operating = new List<CashFlowLineItemDto>();
+        var investing = new List<CashFlowLineItemDto>();
+        var financing = new List<CashFlowLineItemDto>();
+
+        foreach (var a in accounts)
+        {
+            if (cashAccountIds.Contains(a.Id))
+                continue;
+
+            var netFlow = R2(flowByAccount.GetValueOrDefault(a.Id));
+            var section = ClassifyCashFlowActivity(a);
+            if (section is null)
+            {
+                if (netFlow != 0m || a.IsActive)
+                    return Fail(400, $"Accounting configuration incomplete: GL account '{a.AccountCode} — {a.NameEn}' cannot be reliably classified for Cash Flow Statement.", effectiveBranchId);
+                continue;
+            }
+
+            if (netFlow == 0m && (!filter.IncludeZeroBalances || !a.IsActive))
+                continue;
+
+            var item = new CashFlowLineItemDto(a.Id, a.AccountCode, a.NameEn, a.NameBn, section, netFlow);
+            switch (section)
+            {
+                case "Operating": operating.Add(item); break;
+                case "Investing": investing.Add(item); break;
+                case "Financing": financing.Add(item); break;
+            }
+        }
+
+        var netOperating = R2(operating.Sum(x => x.NetCashFlow));
+        var netInvesting = R2(investing.Sum(x => x.NetCashFlow));
+        var netFinancing = R2(financing.Sum(x => x.NetCashFlow));
+        var netChange = R2(netOperating + netInvesting + netFinancing);
+
+        var opTotal = R2(opCashHand + opCashBank);
+        var clCashHand = R2(opCashHand + perCashHand);
+        var clCashBank = R2(opCashBank + perCashBank);
+        var clTotal = R2(clCashHand + clCashBank);
+        var expectedClosing = R2(opTotal + netChange);
+        var reconDiff = R2(Math.Abs(clTotal - expectedClosing));
+
+        return new CashFlowResultDto(
+            Success: true,
+            Error: null,
+            StatusCode: 200,
+            OrgName: orgName,
+            TenantFiscalYear: tenantFiscalYear,
+            SelectedFiscalYear: selectedFy,
+            FiscalYearOptions: fyOptions,
+            SelectedBranchId: effectiveBranchId,
+            FromDate: effectiveFrom,
+            ToDate: effectiveTo,
+            IncludeZeroBalances: filter.IncludeZeroBalances,
+            IsBranchLocked: IsBranchLocked,
+            OperatingActivities: operating,
+            InvestingActivities: investing,
+            FinancingActivities: financing,
+            NetCashFromOperating: netOperating,
+            NetCashFromInvesting: netInvesting,
+            NetCashFromFinancing: netFinancing,
+            NetChangeInCash: netChange,
+            OpeningCashInHand: opCashHand,
+            OpeningCashAtBank: opCashBank,
+            OpeningCashAndEquivalents: opTotal,
+            ClosingCashInHand: clCashHand,
+            ClosingCashAtBank: clCashBank,
+            ClosingCashAndEquivalents: clTotal,
+            IsReconciled: reconDiff == 0m,
+            ReconciliationDifference: reconDiff,
+            Branches: branches);
+    }
+
+    private static string? ClassifyCashFlowActivity(ChartOfAccount account)
+    {
+        if (!Enum.IsDefined(typeof(AccountCategory), account.Category))
+            return null;
+
+        if (!int.TryParse(account.AccountCode?.Trim(), out var codeNum))
+            return null;
+
+        return account.Category switch
+        {
+            AccountCategory.Income => "Operating",
+            AccountCategory.Expense => "Operating",
+            AccountCategory.Equity => "Financing",
+            AccountCategory.Asset => codeNum switch
+            {
+                >= 1500 and <= 1999 => "Investing",
+                >= 1030 and <= 1499 => "Operating",
+                _ => null
+            },
+            AccountCategory.Liability => codeNum switch
+            {
+                >= 2500 and <= 2999 => "Financing",
+                >= 2000 and <= 2499 => "Operating",
+                _ => null
+            },
+            _ => null
+        };
+    }
+
     private static bool IsVoucherNoUniqueConflict(Exception ex)
     {
         for (var cur = ex; cur is not null; cur = cur.InnerException)

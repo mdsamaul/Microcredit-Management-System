@@ -436,4 +436,26 @@ public class AccountingController : ControllerBase
 
         return Ok(result);
     }
+
+    [HttpGet("cash-flow")]
+    public async Task<IActionResult> GetCashFlow(
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? fiscalYear,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] bool includeZero = false,
+        CancellationToken ct = default)
+    {
+        var result = await _accounting.GetCashFlowAsync(
+            new CashFlowFilterRequest(branchId, fiscalYear, fromDate, toDate, includeZero), ct);
+
+        if (!result.Success)
+        {
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
+
+        return Ok(result);
+    }
 }
