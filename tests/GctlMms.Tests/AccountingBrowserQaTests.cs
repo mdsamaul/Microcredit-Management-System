@@ -580,4 +580,102 @@ public class AccountingBrowserQaTests
         }", jwt);
         Assert.Equal(400, apiBadPost);
     }
+
+    [Theory]
+    [InlineData(1440, 900)]
+    [InlineData(1366, 768)]
+    [InlineData(768, 1024)]
+    [InlineData(390, 844)]
+    public async Task Accounting_TrialBalance_ViewportQa_PassWithoutOverflowOrErrors(int width, int height)
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        Directory.CreateDirectory(ScreenshotDir);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
+        var page = await context.NewPageAsync();
+
+        var consoleErrors = new List<string>();
+        var pageErrors = new List<string>();
+        var failedRequests = new List<string>();
+        page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
+        page.PageError += (_, err) => pageErrors.Add(err);
+        page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
+
+        await LoginAsync(page);
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=trial-balance", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#tbBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync("#tbCardHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(overflow, $"Horizontal overflow detected on Trial Balance at {width}x{height}");
+
+        await page.ScreenshotAsync(new PageScreenshotOptions
+        {
+            Path = Path.Combine(ScreenshotDir, $"trial-balance-{width}x{height}.png"),
+            FullPage = false
+        });
+
+        Assert.Empty(consoleErrors);
+        Assert.Empty(pageErrors);
+        Assert.Empty(failedRequests);
+    }
+
+    [Fact]
+    public async Task Accounting_TrialBalance_Filters_And_ApiWork()
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = 1440, Height = 900 } });
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync($"{BaseUrl}/Account/Login", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        var uname = await page.InputValueAsync("#login-username");
+        var pwd = await page.InputValueAsync("#login-password");
+        await page.ClickAsync("#lg-submit");
+        await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
+            new PageWaitForURLOptions { Timeout = 15000 });
+        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
+
+        var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
+            const r = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: p })
+            });
+            const j = await r.json();
+            return j.token || '';
+        }", new[] { uname, pwd });
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=trial-balance", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#tbBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
+        var bannerText = await page.InnerTextAsync("#tbBalanceBanner");
+        Assert.Contains("TRIAL BALANCE VERIFIED", bannerText);
+
+        await page.CheckAsync("#tbIncludeZero");
+        await page.ClickAsync("#tbFilterForm button[type='submit']");
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        Assert.Contains("includeZero=true", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        var apiUnauth = await page.EvaluateAsync<int>("async () => (await fetch('/api/accounting/trial-balance')).status");
+        Assert.Equal(401, apiUnauth);
+
+        var apiOk = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/trial-balance', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(200, apiOk);
+
+        var apiBadFy = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/trial-balance?fiscalYear=INVALID', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(400, apiBadFy);
+    }
 }

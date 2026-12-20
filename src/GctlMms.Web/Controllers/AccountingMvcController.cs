@@ -33,6 +33,8 @@ public class AccountingMvcController : Controller
         string? entryType = null,
         Guid? categoryAccountId = null,
         string? txType = null,
+        string? fiscalYear = null,
+        bool includeZero = false,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,
         string? search = null,
@@ -157,6 +159,23 @@ public class AccountingMvcController : Controller
             ViewBag.Branches = new List<Branch>();
             ViewBag.Vouchers = new List<Voucher>();
             ViewBag.OrgName = bkResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
+
+        if (activeTab == "trial-balance")
+        {
+            var tbResult = await _accounting.GetTrialBalanceAsync(
+                new TrialBalanceFilterRequest(branchId, fiscalYear, fromDate, toDate, includeZero), ct);
+            if (!tbResult.Success && tbResult.StatusCode == 403)
+                return Forbid();
+
+            ViewBag.TrialBalanceVm = new TrialBalancePageViewModel { Data = tbResult };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = tbResult.OrgName;
             return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
         }
 
