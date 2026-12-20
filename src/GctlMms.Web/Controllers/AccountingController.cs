@@ -102,150 +102,84 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("vouchers")]
-    public async Task<IActionResult> GetVouchers([FromQuery] Guid? branchId, [FromQuery] VoucherType? type, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    public async Task<IActionResult> GetVouchers(
+        [FromQuery] Guid? branchId,
+        [FromQuery] VoucherType? type,
+        [FromQuery] VoucherStatus? status,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
     {
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
+        var result = await _accounting.GetVouchersAsync(
+            new VoucherFilterRequest(branchId, type, status, fromDate, toDate, search, page, pageSize), ct);
 
-        var q = _db.Vouchers.AsNoTracking()
-            .Include(v => v.Branch)
-            .Include(v => v.Lines).ThenInclude(l => l.Account)
-            .AsQueryable();
+        if (!result.Success)
+        {
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
+        }
 
-        if (branchId.HasValue) q = q.Where(v => v.BranchId == branchId.Value);
-        if (type.HasValue) q = q.Where(v => v.VoucherType == type.Value);
-
-        var totalCount = await q.CountAsync();
-        var items = await q.OrderByDescending(v => v.PostingDate).ThenByDescending(v => v.CreatedAtUtc)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(v => new
-            {
-                v.Id, v.VoucherNo, voucherType = v.VoucherType.ToString(), v.PostingDate,
-                branchName = v.Branch != null ? v.Branch.NameEn : "",
-                v.Narration, v.TotalDebit, v.TotalCredit, status = v.Status.ToString(),
-                v.PostedBy,
-                lines = v.Lines.Select(l => new
-                {
-                    accountCode = l.Account != null ? l.Account.AccountCode : "",
-                    accountName = l.Account != null ? l.Account.NameEn : "",
-                    l.Debit, l.Credit, l.Memo
-                })
-            })
-            .ToListAsync();
-
-        return Ok(new { totalCount, page, pageSize, items });
+        return Ok(new
+        {
+            totalCount = result.TotalCount,
+            page = result.Page,
+            pageSize = result.PageSize,
+            totalPages = result.TotalPages,
+            items = result.Vouchers
+        });
     }
 
     [HttpPost("vouchers")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
-    public async Task<IActionResult> PostVoucher([FromBody] CreateVoucherRequest req)
+    public async Task<IActionResult> PostVoucher([FromBody] CreateVoucherRequest req, CancellationToken ct = default)
     {
-        if (req.Lines is null || req.Lines.Count < 2)
-            return BadRequest(new { message = "Double-entry voucher requires at least 2 lines." });
-
-        var totalDr = Math.Round(req.Lines.Sum(l => l.Debit), 2, MidpointRounding.AwayFromZero);
-        var totalCr = Math.Round(req.Lines.Sum(l => l.Credit), 2, MidpointRounding.AwayFromZero);
-        if (totalDr <= 0m || totalDr != totalCr)
-            return BadRequest(new { message = $"Debit ({totalDr:N2}) must equal Credit ({totalCr:N2}) and be positive." });
-
-        var prefix = req.VoucherType.ToString();
-        var seq = await _db.Vouchers.CountAsync(v => v.VoucherType == req.VoucherType) + 1;
-        var voucherNo = $"{prefix}-{DateTime.UtcNow.Year}-{seq:D4}";
-        while (await _db.Vouchers.AnyAsync(v => v.VoucherNo == voucherNo))
+        var result = await _accounting.PostVoucherAsync(req, ct);
+        if (!result.Success)
         {
-            seq++;
-            voucherNo = $"{prefix}-{DateTime.UtcNow.Year}-{seq:D4}";
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
         }
 
-        var voucher = new Voucher
+        return Ok(new
         {
-            TenantId = _tenant.TenantId,
-            BranchId = req.BranchId,
-            VoucherNo = voucherNo,
-            VoucherType = req.VoucherType,
-            PostingDate = req.PostingDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
-            Narration = req.Narration.Trim(),
-            ReferenceNo = req.ReferenceNo?.Trim(),
-            TotalDebit = totalDr,
-            TotalCredit = totalCr,
-            Status = VoucherStatus.Posted,
-            PostedBy = _tenant.UserName ?? "system",
-            Lines = req.Lines.Select(l => new VoucherLine
-            {
-                TenantId = _tenant.TenantId,
-                AccountId = l.AccountId,
-                Debit = Math.Round(l.Debit, 2, MidpointRounding.AwayFromZero),
-                Credit = Math.Round(l.Credit, 2, MidpointRounding.AwayFromZero),
-                Memo = l.Memo?.Trim()
-            }).ToList()
-        };
-
-        _db.Vouchers.Add(voucher);
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = req.BranchId,
-            Module = "Accounting",
-            Action = $"Posted {prefix} Voucher",
-            RefId = voucherNo,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
-            Details = $"{voucher.Narration} (Dr/Cr: {totalDr:N2})"
+            id = result.VoucherId,
+            voucherNo = result.VoucherNo,
+            totalDebit = result.TotalDebit,
+            totalCredit = result.TotalCredit,
+            status = result.Status
         });
-
-        await _db.SaveChangesAsync();
-        return Ok(new { voucher.Id, voucher.VoucherNo, voucher.TotalDebit, voucher.TotalCredit, status = voucher.Status.ToString() });
     }
 
     [HttpPost("vouchers/{id:guid}/reverse")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
-    public async Task<IActionResult> ReverseVoucher(Guid id, [FromBody] ReverseVoucherRequest req)
+    public async Task<IActionResult> ReverseVoucher(Guid id, [FromBody] ReverseVoucherRequest req, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(req.Reason))
-            return BadRequest(new { message = "Reversal reason is required." });
-
-        var orig = await _db.Vouchers.Include(v => v.Lines).FirstOrDefaultAsync(v => v.Id == id);
-        if (orig is null) return NotFound();
-        if (orig.Status == VoucherStatus.Reversed)
-            return BadRequest(new { message = "Voucher is already reversed." });
-
-        var seq = await _db.Vouchers.CountAsync(v => v.VoucherType == VoucherType.JV) + 1;
-        var revNo = $"JV-{DateTime.UtcNow.Year}-{seq:D4}";
-        while (await _db.Vouchers.AnyAsync(v => v.VoucherNo == revNo)) { seq++; revNo = $"JV-{DateTime.UtcNow.Year}-{seq:D4}"; }
-
-        var reversing = new Voucher
+        var result = await _accounting.ReverseVoucherAsync(id, req, ct);
+        if (!result.Success)
         {
-            TenantId = _tenant.TenantId,
-            BranchId = orig.BranchId,
-            VoucherNo = revNo,
-            VoucherType = VoucherType.JV,
-            PostingDate = DateOnly.FromDateTime(DateTime.UtcNow),
-            Narration = $"Reversal of {orig.VoucherNo}: {req.Reason.Trim()}",
-            ReferenceNo = orig.VoucherNo,
-            TotalDebit = orig.TotalCredit,
-            TotalCredit = orig.TotalDebit,
-            Status = VoucherStatus.Posted,
-            PostedBy = _tenant.UserName ?? "system",
-            ReversedVoucherId = orig.Id,
-            Lines = orig.Lines.Select(l => new VoucherLine
+            return result.StatusCode switch
             {
-                TenantId = _tenant.TenantId,
-                AccountId = l.AccountId,
-                Debit = l.Credit,
-                Credit = l.Debit,
-                Memo = $"Reversal: {l.Memo}"
-            }).ToList()
-        };
+                403 => StatusCode(403, new { message = result.Error }),
+                404 => NotFound(new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
 
-        orig.Status = VoucherStatus.Reversed;
-        orig.ReversalReason = req.Reason.Trim();
-        orig.ReversedAtUtc = DateTime.UtcNow;
-
-        _db.Vouchers.Add(reversing);
-        await _db.SaveChangesAsync();
-
-        return Ok(new { originalVoucher = orig.VoucherNo, reversingVoucher = revNo, status = "Reversed" });
+        return Ok(new
+        {
+            originalVoucher = result.VoucherNo,
+            reversingVoucher = result.ReversingVoucherNo,
+            status = result.Status
+        });
     }
 
     [HttpGet("trial-balance")]
