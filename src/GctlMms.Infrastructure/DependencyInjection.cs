@@ -45,6 +45,7 @@ public static class DependencyInjection
         services.AddScoped<ILoanLifecycleService, LoanLifecycleService>();
         services.AddScoped<ISavingsService, SavingsService>();
         services.AddScoped<IAccountingService, AccountingService>();
+        services.AddScoped<IAuditControlService, AuditControlService>();
 
         return services;
     }
