@@ -1,0 +1,116 @@
+@model GctlMms.Application.DTOs.GroupCollectionSheetDto?
+@{
+    var samities = ViewBag.Samities as List<GctlMms.Application.DTOs.SamityListItemDto> ?? new();
+    var selectedSamityId = ViewBag.SelectedSamityId as Guid?;
+    var asOfDate = (DateOnly)(ViewBag.AsOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow));
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-hand-holding-hand text-primary me-2"></i>Group Collection <span class="text-muted fs-6 fw-normal">(সমিতি ভিত্তিক আদায়)</span></h1>
+        <div class="page-subtitle">Samity meeting collection sheet, member-wise installment collection and receipt generation</div>
+    </div>
+    <form method="get" class="d-flex gap-2 align-items-center flex-wrap">
+        <select class="form-select form-select-sm" name="samityId" style="width:auto">
+            @foreach (var s in samities)
+            {
+                <option value="@s.Id" selected="@(selectedSamityId == s.Id)">@s.Name (@s.SamityCode)</option>
+            }
+        </select>
+        <input type="date" class="form-control form-control-sm" name="asOfDate" value="@asOfDate.ToString("yyyy-MM-dd")" style="width:auto" />
+        <button type="submit" class="btn btn-outline-navy btn-sm">Load Sheet</button>
+    </form>
+</div>
+
+@Html.AntiForgeryToken()
+
+@if (Model is not null)
+{
+    <div class="row g-3 mb-3">
+        <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Active Group Loans</div><div class="kpi-value">@Model.Rows.Count</div></div></div></div>
+        <div class="col-6 col-md-3"><div class="kpi-card kpi-amber"><div><div class="kpi-label">Scheduled Due</div><div class="kpi-value">&#2547; @Model.TotalScheduledDue.ToString("N2")</div></div></div></div>
+        <div class="col-6 col-md-3"><div class="kpi-card kpi-red"><div><div class="kpi-label">Total Overdue</div><div class="kpi-value">&#2547; @Model.TotalOverdue.ToString("N2")</div></div></div></div>
+        <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Unpaid Members</div><div class="kpi-value">@Model.UnpaidMemberCount</div></div></div></div>
+    </div>
+
+    <div class="mms-card">
+        <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h6 class="mb-0">@Model.SamityName (@Model.SamityCode) — Meeting Day: @Model.MeetingDay</h6>
+            <div class="d-flex gap-2 align-items-center">
+                <select class="form-select form-select-sm" id="gc-mode" style="width:auto">
+                    <option value="Cash">Cash</option>
+                    <option value="Bank">Bank</option>
+                </select>
+                <button type="button" class="btn btn-navy btn-sm" id="gc-collect-btn" @(Model.Rows.Any() ? "" : "disabled")>Post Group Collection</button>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Member</th>
+                        <th>Loan Code</th>
+                        <th>Next Due</th>
+                        <th class="num-col">Scheduled Due</th>
+                        <th class="num-col">Overdue</th>
+                        <th class="num-col">Outstanding</th>
+                        <th class="num-col" style="width:150px">Collect (৳)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (Model.Rows.Any())
+                    {
+                        foreach (var r in Model.Rows)
+                        {
+                            <tr>
+                                <td><div class="fw-semibold">@r.MemberName</div><div class="xsmall text-muted">@r.MemberCode • @r.Phone</div></td>
+                                <td><code>@r.LoanCode</code></td>
+                                <td class="small">@(r.NextDueDate?.ToString("dd-MM-yyyy") ?? "-")</td>
+                                <td class="num-col">&#2547; @r.ScheduledDue.ToString("N2")</td>
+                                <td class="num-col @(r.IsOverdue ? "text-danger fw-semibold" : "")">&#2547; @r.OverdueAmount.ToString("N2")</td>
+                                <td class="num-col">&#2547; @r.OutstandingTotal.ToString("N2")</td>
+                                <td class="num-col">
+                                    <input type="number" step="1" min="0" class="form-control form-control-sm text-end gc-amt" data-loan="@r.LoanId" value="@r.ScheduledDue" />
+                                </td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="7" class="text-center text-muted py-4">No active group loans found for this samity.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@section Scripts {
+<script>
+(() => {
+    const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+    document.getElementById('gc-collect-btn')?.addEventListener('click', async () => {
+        const items = [...document.querySelectorAll('.gc-amt')]
+            .filter(i => Number(i.value) > 0)
+            .map(i => ({ loanId: i.dataset.loan, amount: Number(i.value) }));
+        if (!items.length) return alert('Enter at least one positive amount.');
+        const res = await fetch('/GroupsMvc/CollectGroupMeeting', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+            body: JSON.stringify({
+                samityId: '@(selectedSamityId ?? Guid.Empty)',
+                collectionDate: '@asOfDate.ToString("yyyy-MM-dd")',
+                paymentMode: document.getElementById('gc-mode').value,
+                referenceNo: null,
+                remarks: 'Group meeting collection',
+                items
+            })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.succeeded) return alert(data.message || 'Collection failed.');
+        alert(`Collected ৳ ${Number(data.totalCollected).toFixed(2)} across ${data.receipts.length} receipt(s).`);
+        location.reload();
+    });
+})();
+</script>
+}

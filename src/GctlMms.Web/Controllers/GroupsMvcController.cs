@@ -16,13 +16,19 @@ public class GroupsMvcController : Controller
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
     private readonly ILoanProductService _loanProductService;
+    private readonly IGroupLendingService _groupLendingService;
     private const string DefaultSmsTemplate = "Dear {name}, your installment of {amount} for {samity} is due on {date}. Please pay at the meeting. - GCTL MMS";
 
-    public GroupsMvcController(AppDbContext db, ITenantContext tenant, ILoanProductService loanProductService)
+    public GroupsMvcController(
+        AppDbContext db,
+        ITenantContext tenant,
+        ILoanProductService loanProductService,
+        IGroupLendingService groupLendingService)
     {
         _db = db;
         _tenant = tenant;
         _loanProductService = loanProductService;
+        _groupLendingService = groupLendingService;
     }
 
     private async Task EnsureInitialSamitiesAsync()
@@ -77,22 +83,17 @@ public class GroupsMvcController : Controller
     }
 
     // 1. Samity / Group Management
-    public async Task<IActionResult> Samity()
+    public async Task<IActionResult> Samity(Guid? branchId = null, string? status = null, string? search = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Samity / Group";
         await EnsureInitialSamitiesAsync();
 
-        var samities = await _db.Samities.AsNoTracking()
-            .Include(s => s.Branch)
-            .Include(s => s.LeaderMember)
-            .Include(s => s.Members).ThenInclude(sm => sm.Member)
-            .OrderBy(s => s.SamityCode)
-            .ToListAsync();
-
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        ViewBag.MemberDues = await GetMemberDuesAsOfAsync(today);
-        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
-        ViewBag.Members = await _db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Active).OrderBy(m => m.MemberCode).ToListAsync();
+        var samities = await _groupLendingService.GetSamitiesAsync(branchId, status, search, ct);
+        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync(ct);
+        ViewBag.Members = await _db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Active).OrderBy(m => m.MemberCode).ToListAsync(ct);
+        ViewBag.BranchId = branchId;
+        ViewBag.StatusFilter = status;
+        ViewBag.Search = search;
 
         return View("~/Views/Groups/Samity.cshtml", samities);
     }
@@ -106,113 +107,207 @@ public class GroupsMvcController : Controller
         string centerName,
         Guid branchId,
         Guid leaderMemberId,
+        Guid? assistantLeaderMemberId,
+        string? fieldOfficerName,
         string meetingDay,
         string meetingTime,
+        string? meetingLocation,
+        DateOnly? formationDate,
+        int minMembers,
+        int maxMembers,
         string status,
-        List<Guid>? memberIds)
+        List<Guid>? memberIds,
+        CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(centerName))
-        {
-            TempData["Error"] = "Samity name and center are required.";
-            return RedirectToAction(nameof(Samity));
-        }
+        var req = new SaveSamityRequest(
+            id,
+            name ?? string.Empty,
+            centerName ?? string.Empty,
+            branchId,
+            leaderMemberId,
+            assistantLeaderMemberId,
+            fieldOfficerName,
+            meetingDay,
+            meetingTime,
+            meetingLocation,
+            formationDate,
+            minMembers,
+            maxMembers,
+            status,
+            memberIds ?? new List<Guid>());
 
-        var ids = (memberIds ?? new List<Guid>()).Distinct().ToList();
-        if (leaderMemberId != Guid.Empty && !ids.Contains(leaderMemberId)) ids.Add(leaderMemberId);
-
-        if (leaderMemberId == Guid.Empty)
-        {
-            TempData["Error"] = "Select a group leader.";
-            return RedirectToAction(nameof(Samity));
-        }
-        if (ids.Count < 2)
-        {
-            TempData["Error"] = "A samity needs at least 2 members.";
-            return RedirectToAction(nameof(Samity));
-        }
-
-        Samity samity;
-        if (id.HasValue && id.Value != Guid.Empty)
-        {
-            samity = await _db.Samities.Include(s => s.Members).FirstOrDefaultAsync(s => s.Id == id.Value) ?? new Samity();
-            if (samity.Id == Guid.Empty) return NotFound();
-
-            _db.SamityMembers.RemoveRange(samity.Members);
-            samity.Name = name.Trim();
-            samity.CenterName = centerName.Trim();
-            samity.BranchId = branchId;
-            samity.LeaderMemberId = leaderMemberId;
-            samity.MeetingDay = string.IsNullOrWhiteSpace(meetingDay) ? "Sunday" : meetingDay;
-            samity.MeetingTime = string.IsNullOrWhiteSpace(meetingTime) ? "10:00" : meetingTime;
-            samity.Status = status == "Inactive" ? "Inactive" : "Active";
-            samity.Members = ids.Select(mid => new SamityMember { TenantId = _tenant.TenantId, SamityId = samity.Id, MemberId = mid }).ToList();
-        }
+        var res = await _groupLendingService.SaveSamityAsync(req, ct);
+        if (!res.Succeeded)
+            TempData["Error"] = res.ErrorMessage ?? "Failed to save samity.";
         else
-        {
-            var seq = await _db.Samities.CountAsync() + 1;
-            var code = $"SMT-{seq:D3}";
-            while (await _db.Samities.AnyAsync(s => s.SamityCode == code))
-            {
-                seq++;
-                code = $"SMT-{seq:D3}";
-            }
-            samity = new Samity
-            {
-                TenantId = _tenant.TenantId,
-                SamityCode = code,
-                Name = name.Trim(),
-                CenterName = centerName.Trim(),
-                BranchId = branchId,
-                LeaderMemberId = leaderMemberId,
-                MeetingDay = string.IsNullOrWhiteSpace(meetingDay) ? "Sunday" : meetingDay,
-                MeetingTime = string.IsNullOrWhiteSpace(meetingTime) ? "10:00" : meetingTime,
-                Status = status == "Inactive" ? "Inactive" : "Active",
-                Members = ids.Select(mid => new SamityMember { TenantId = _tenant.TenantId, MemberId = mid }).ToList()
-            };
-            _db.Samities.Add(samity);
-        }
+            TempData["Success"] = $"Samity '{res.Samity!.Name}' saved.";
 
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = branchId,
-            Module = "Samity",
-            Action = id.HasValue ? "Updated Samity" : "Created Samity",
-            RefId = samity.SamityCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Details = $"{samity.Name} ({ids.Count} members)"
-        });
-        await _db.SaveChangesAsync();
+        return RedirectToAction(nameof(Samity));
+    }
 
-        TempData["Success"] = $"Samity '{samity.Name}' saved.";
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public async Task<IActionResult> VerifySamity(Guid id, bool approve, string? remarks, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.VerifySamityAsync(id, new VerifySamityRequest(approve, remarks), ct);
+        if (!res.Succeeded)
+            TempData["Error"] = res.ErrorMessage ?? "Failed to verify samity.";
+        else
+            TempData["Success"] = approve
+                ? $"Samity '{res.Samity!.Name}' formation verified."
+                : $"Samity '{res.Samity!.Name}' formation rejected.";
+
         return RedirectToAction(nameof(Samity));
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
-    public async Task<IActionResult> DeleteSamity(Guid id)
+    public async Task<IActionResult> EnrollMember(Guid samityId, Guid memberId, CancellationToken ct = default)
     {
-        var samity = await _db.Samities.FirstOrDefaultAsync(s => s.Id == id);
-        if (samity is null) return RedirectToAction(nameof(Samity));
+        var res = await _groupLendingService.EnrollMemberAsync(samityId, new EnrollSamityMemberRequest(memberId), ct);
+        if (!res.Succeeded)
+            TempData["Error"] = res.ErrorMessage ?? "Failed to enroll member.";
+        else
+            TempData["Success"] = "Member enrolled in samity.";
 
-        _db.Samities.Remove(samity);
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = samity.BranchId,
-            Module = "Samity",
-            Action = "Deleted Samity",
-            RefId = samity.SamityCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Details = samity.Name
-        });
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Samity '{samity.Name}' deleted.";
         return RedirectToAction(nameof(Samity));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> WithdrawMember(Guid samityId, Guid memberId, string reason, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.WithdrawMemberAsync(samityId, new WithdrawSamityMemberRequest(memberId, reason), ct);
+        if (!res.Succeeded)
+            TempData["Error"] = res.ErrorMessage ?? "Failed to withdraw member.";
+        else
+            TempData["Success"] = "Member withdrawn from samity.";
+
+        return RedirectToAction(nameof(Samity));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> DeleteSamity(Guid id, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.DeleteSamityAsync(id, ct);
+        if (!res.Succeeded)
+            TempData["Error"] = res.ErrorMessage ?? "Cannot delete samity.";
+        else
+            TempData["Success"] = "Samity deleted.";
+
+        return RedirectToAction(nameof(Samity));
+    }
+
+    // 1B. Group Loan Applications, Approval & Disbursement
+    [HttpGet]
+    public async Task<IActionResult> GroupLoans(Guid? branchId = null, Guid? samityId = null, string? status = null, CancellationToken ct = default)
+    {
+        ViewData["Title"] = "Group Loans";
+        await EnsureInitialSamitiesAsync();
+
+        var apps = await _groupLendingService.GetGroupLoansAsync(branchId, samityId, status, ct);
+        var samities = await _groupLendingService.GetSamitiesAsync(branchId, "Active", null, ct);
+        var products = await _loanProductService.GetProductsAsync(new LoanProductFilterRequest(null, true, 1, 50), ct);
+
+        ViewBag.Samities = samities;
+        ViewBag.Products = products.Items;
+        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync(ct);
+        ViewBag.BranchId = branchId;
+        ViewBag.SamityId = samityId;
+        ViewBag.StatusFilter = status;
+
+        return View("~/Views/Groups/GroupLoans.cshtml", apps);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GroupLoanDetailsJson(Guid id, CancellationToken ct = default)
+    {
+        var detail = await _groupLendingService.GetGroupLoanByIdAsync(id, ct);
+        return detail is null ? NotFound(new { message = "Group loan application not found." }) : Json(detail);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GroupEligibilityJson(Guid samityId, Guid loanProductId, CancellationToken ct = default)
+        => Json(await _groupLendingService.EvaluateGroupMembersEligibilityAsync(samityId, loanProductId, ct));
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> SaveGroupLoan([FromBody] SaveGroupLoanApplicationRequest request, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.SaveGroupLoanApplicationAsync(request, ct);
+        return res.Succeeded
+            ? Json(new { succeeded = true, application = res.Application })
+            : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    public async Task<IActionResult> ReviewGroupLoan(Guid id, [FromBody] ReviewGroupLoanRequest request, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.ReviewGroupLoanAsync(id, request, ct);
+        return res.Succeeded
+            ? Json(new { succeeded = true, application = res.Application })
+            : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    public async Task<IActionResult> DisburseGroupLoan(Guid id, [FromBody] DisburseGroupLoanRequest request, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.DisburseGroupLoanAsync(id, request, ct);
+        return res.Succeeded
+            ? Json(new { succeeded = true, application = res.Application })
+            : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
+    }
+
+    // 1C. Group Meeting Collection
+    [HttpGet]
+    public async Task<IActionResult> GroupCollection(Guid? samityId = null, DateOnly? asOfDate = null, CancellationToken ct = default)
+    {
+        ViewData["Title"] = "Group Collection";
+        await EnsureInitialSamitiesAsync();
+
+        var samities = await _groupLendingService.GetSamitiesAsync(null, "Active", null, ct);
+        var selectedSamityId = samityId ?? samities.FirstOrDefault()?.Id;
+        var sheet = selectedSamityId.HasValue
+            ? await _groupLendingService.GetGroupCollectionSheetAsync(selectedSamityId.Value, asOfDate, ct)
+            : null;
+
+        ViewBag.Samities = samities;
+        ViewBag.SelectedSamityId = selectedSamityId;
+        ViewBag.AsOfDate = asOfDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+
+        return View("~/Views/Groups/GroupCollection.cshtml", sheet);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    public async Task<IActionResult> CollectGroupMeeting([FromBody] CollectGroupMeetingRequest request, CancellationToken ct = default)
+    {
+        var res = await _groupLendingService.CollectGroupMeetingAsync(request, ct);
+        return res.Succeeded
+            ? Json(new { succeeded = true, totalCollected = res.TotalCollected, receipts = res.Receipts })
+            : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
+    }
+
+    // 1D. Group Performance & Monitoring
+    [HttpGet]
+    public async Task<IActionResult> Performance(Guid? branchId = null, CancellationToken ct = default)
+    {
+        ViewData["Title"] = "Group Performance";
+        var summary = await _groupLendingService.GetPerformanceSummaryAsync(branchId, ct);
+        ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync(ct);
+        ViewBag.BranchId = branchId;
+        return View("~/Views/Groups/Performance.cshtml", summary);
     }
 
     // 2. Loan Products

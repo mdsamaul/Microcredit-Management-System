@@ -1,0 +1,307 @@
+@model List<GctlMms.Application.DTOs.GroupLoanApplicationListItemDto>
+@using System.Security.Claims
+@{
+    var samities = ViewBag.Samities as List<GctlMms.Application.DTOs.SamityListItemDto> ?? new();
+    var products = ViewBag.Products as List<GctlMms.Application.DTOs.LoanProductDetailDto> ?? new();
+    var role = User.FindFirstValue(ClaimTypes.Role) ?? "";
+    var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+    var canApply = role is AppRoles.Admin or AppRoles.Manager or AppRoles.LoanOfficer;
+    var canApprove = role is AppRoles.Admin or AppRoles.Manager;
+    var canDisburse = role is AppRoles.Admin or AppRoles.Manager or AppRoles.Cashier;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-handshake-angle text-primary me-2"></i>Group Loans <span class="text-muted fs-6 fw-normal">(দলগত ঋণ আবেদন ও অনুমোদন)</span></h1>
+        <div class="page-subtitle">Group loan applications, member-wise allocations, maker-checker approval, and synchronized disbursement</div>
+    </div>
+    @if (canApply)
+    {
+        <button type="button" class="btn btn-navy btn-sm" id="gl-new-btn"><i class="fa-solid fa-plus me-1"></i>New Group Loan</button>
+    }
+</div>
+
+@Html.AntiForgeryToken()
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Applications</div><div class="kpi-value">@Model.Count</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-amber"><div><div class="kpi-label">Pending Review</div><div class="kpi-value">@Model.Count(a => a.Status is "Submitted" or "Verified" or "Recommended")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div><div class="kpi-label">Approved / Disbursed</div><div class="kpi-value">@Model.Count(a => a.Status is "Approved" or "Disbursed")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Total Requested</div><div class="kpi-value">&#2547; @Model.Sum(a => a.RequestedAmount).ToString("N2")</div></div></div></div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>Group Loan Applications (@Model.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>App Code</th>
+                    <th>Samity</th>
+                    <th>Product</th>
+                    <th class="num-col">Members</th>
+                    <th class="num-col">Requested</th>
+                    <th class="num-col">Approved</th>
+                    <th>Status</th>
+                    <th>Date</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Any())
+                {
+                    foreach (var a in Model)
+                    {
+                        var isMaker = !string.IsNullOrEmpty(a.CreatedByUserId) && a.CreatedByUserId.Equals(currentUserId, StringComparison.OrdinalIgnoreCase);
+                        <tr>
+                            <td><code>@a.ApplicationCode</code></td>
+                            <td>
+                                <div class="fw-semibold">@a.SamityName</div>
+                                <div class="xsmall text-muted">@a.SamityCode • @a.BranchName</div>
+                            </td>
+                            <td class="small">@a.ProductName<div class="xsmall text-muted">@a.Purpose</div></td>
+                            <td class="num-col">@a.MemberCount</td>
+                            <td class="num-col">&#2547; @a.RequestedAmount.ToString("N2")</td>
+                            <td class="num-col">&#2547; @a.ApprovedAmount.ToString("N2")</td>
+                            <td><span class="status-badge @(a.Status is "Approved" or "Disbursed" ? "badge-active" : a.Status is "Rejected" ? "badge-rejected" : "badge-pending")">@a.Status</span></td>
+                            <td class="small">@a.ApplicationDate.ToString("dd-MM-yyyy")</td>
+                            <td class="text-nowrap text-end">
+                                <button type="button" class="btn btn-outline-navy btn-xs gl-view-btn" data-id="@a.Id">Details</button>
+                                @if (canApprove && a.Status is "Submitted" or "Verified" or "Recommended" && !isMaker)
+                                {
+                                    <button type="button" class="btn btn-outline-success btn-xs gl-review-btn" data-id="@a.Id" data-status="@a.Status">Review</button>
+                                }
+                                @if (canDisburse && a.Status == "Approved")
+                                {
+                                    <button type="button" class="btn btn-navy btn-xs gl-disb-btn" data-id="@a.Id" data-code="@a.ApplicationCode" data-amt="@a.ApprovedAmount">Disburse</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="9" class="text-center text-muted py-4">No group loan applications found.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- New Group Loan Modal -->
+<div class="modal fade" id="glNewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title">New Group Loan Application</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-2 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label small">Verified Samity *</label>
+                        <select class="form-select form-select-sm" id="gl-samity">
+                            <option value="">— select samity —</option>
+                            @foreach (var s in samities.Where(x => x.VerificationStatus == "Verified" && x.Status == "Active"))
+                            {
+                                <option value="@s.Id">@s.Name (@s.SamityCode)</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small">Loan Product *</label>
+                        <select class="form-select form-select-sm" id="gl-product">
+                            <option value="">— select product —</option>
+                            @foreach (var p in products)
+                            {
+                                <option value="@p.Id" data-rate="@p.DefaultInterestRate" data-inst="@p.DefaultInstallments" data-min="@p.MinAmount" data-max="@p.MaxAmount">@p.NameEn (@p.Code)</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small">Purpose *</label>
+                        <input class="form-control form-control-sm" id="gl-purpose" placeholder="e.g., Group agriculture & micro-trade" />
+                    </div>
+                    <div class="col-md-3"><label class="form-label small">Interest Rate %</label><input type="number" step="0.01" class="form-control form-control-sm" id="gl-rate" value="20" /></div>
+                    <div class="col-md-3"><label class="form-label small">Installments</label><input type="number" min="1" class="form-control form-control-sm" id="gl-inst" value="46" /></div>
+                    <div class="col-md-3">
+                        <label class="form-label small">Frequency</label>
+                        <select class="form-select form-select-sm" id="gl-freq"><option value="0">Weekly</option><option value="1">Monthly</option></select>
+                    </div>
+                    <div class="col-md-3"><label class="form-label small">First Installment</label><input type="date" class="form-control form-control-sm" id="gl-first-date" value="@DateTime.UtcNow.AddDays(7).ToString("yyyy-MM-dd")" /></div>
+                </div>
+                <div class="table-responsive border rounded">
+                    <table class="table table-mms mb-0">
+                        <thead><tr><th>Member</th><th class="num-col">Savings</th><th class="num-col">Capacity/mo</th><th>Eligibility</th><th class="num-col" style="width:160px">Requested (৳)</th></tr></thead>
+                        <tbody id="gl-alloc-body"><tr><td colspan="5" class="text-center text-muted py-3">Select a verified samity and product to load member eligibility.</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="d-flex justify-content-end mt-2 fw-semibold">Total Group Request: <span class="ms-2 text-primary" id="gl-total-req">&#2547; 0.00</span></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-navy btn-sm" id="gl-submit-btn">Submit Application</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Details / Review Modal -->
+<div class="modal fade" id="glDetailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title" id="gd-title">Group Loan Details</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="gd-body"></div>
+            <div class="modal-footer" id="gd-footer"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    const fmt = v => '৳ ' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    document.getElementById('gl-new-btn')?.addEventListener('click', () => {
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('glNewModal')).show();
+    });
+
+    const loadEligibility = async () => {
+        const sid = document.getElementById('gl-samity').value;
+        const pid = document.getElementById('gl-product').value;
+        const opt = document.getElementById('gl-product').selectedOptions[0];
+        if (opt?.dataset?.rate) document.getElementById('gl-rate').value = opt.dataset.rate;
+        if (opt?.dataset?.inst) document.getElementById('gl-inst').value = opt.dataset.inst;
+        if (!sid || !pid) return;
+
+        const res = await fetch(`/GroupsMvc/GroupEligibilityJson?samityId=${sid}&loanProductId=${pid}`);
+        const rows = await res.json();
+        const body = document.getElementById('gl-alloc-body');
+        body.innerHTML = rows.map(r => `<tr>
+            <td><div class="fw-semibold">${esc(r.memberName)}</div><div class="xsmall text-muted">${esc(r.memberCode)}</div></td>
+            <td class="num-col">${fmt(r.savingsBalance)}</td>
+            <td class="num-col">${fmt(r.estimatedMonthlyCapacity)}</td>
+            <td><span class="badge ${r.isEligible ? 'bg-success' : 'bg-danger'}">${esc(r.eligibilityNotes)}</span></td>
+            <td class="num-col"><input type="number" step="100" min="0" class="form-control form-control-sm text-end gl-mem-amt" data-mid="${r.memberId}" ${r.isEligible ? '' : 'disabled'} value="${r.isEligible ? (opt?.dataset?.min || 5000) : 0}" /></td>
+        </tr>`).join('');
+        const recalc = () => {
+            const sum = [...document.querySelectorAll('.gl-mem-amt')].reduce((t, i) => t + (Number(i.value) || 0), 0);
+            document.getElementById('gl-total-req').textContent = fmt(sum);
+        };
+        document.querySelectorAll('.gl-mem-amt').forEach(i => i.addEventListener('input', recalc));
+        recalc();
+    };
+
+    document.getElementById('gl-samity')?.addEventListener('change', loadEligibility);
+    document.getElementById('gl-product')?.addEventListener('change', loadEligibility);
+
+    document.getElementById('gl-submit-btn')?.addEventListener('click', async () => {
+        const memberRequests = [...document.querySelectorAll('.gl-mem-amt')]
+            .filter(i => Number(i.value) > 0)
+            .map(i => ({ memberId: i.dataset.mid, requestedAmount: Number(i.value) }));
+        const total = memberRequests.reduce((t, x) => t + x.requestedAmount, 0);
+        const payload = {
+            id: null,
+            samityId: document.getElementById('gl-samity').value,
+            loanProductId: document.getElementById('gl-product').value,
+            purpose: document.getElementById('gl-purpose').value,
+            requestedAmount: total,
+            annualInterestRate: Number(document.getElementById('gl-rate').value),
+            interestMethod: 1,
+            repaymentMethod: 0,
+            frequency: Number(document.getElementById('gl-freq').value),
+            installmentCount: Number(document.getElementById('gl-inst').value),
+            firstInstallmentDate: document.getElementById('gl-first-date').value,
+            gracePeriodDays: 0,
+            holidayRule: 1,
+            monthEndRule: 'clamp',
+            submitImmediately: true,
+            memberRequests
+        };
+        const res = await fetch('/GroupsMvc/SaveGroupLoan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.succeeded) return alert(data.message || 'Failed to submit group loan.');
+        location.reload();
+    });
+
+    const openDetail = async (id, reviewMode) => {
+        const res = await fetch(`/GroupsMvc/GroupLoanDetailsJson?id=${id}`);
+        const d = await res.json();
+        document.getElementById('gd-title').textContent = `${d.applicationCode} — ${d.samityName} (${d.status})`;
+        document.getElementById('gd-body').innerHTML = `
+            <div class="row g-2 mb-3 small">
+                <div class="col-md-3"><strong>Product:</strong> ${esc(d.productName)}</div>
+                <div class="col-md-3"><strong>Branch:</strong> ${esc(d.branchName)}</div>
+                <div class="col-md-3"><strong>Requested:</strong> ${fmt(d.requestedAmount)}</div>
+                <div class="col-md-3"><strong>Approved:</strong> ${fmt(d.approvedAmount)}</div>
+            </div>
+            <div class="table-responsive border rounded mb-3">
+                <table class="table table-mms mb-0">
+                    <thead><tr><th>Member</th><th>Loan Code</th><th class="num-col">Requested</th><th class="num-col">Approved</th><th>Status</th></tr></thead>
+                    <tbody>${d.allocations.map(a => `<tr>
+                        <td>${esc(a.memberName)} <span class="xsmall text-muted">${esc(a.memberCode)}</span></td>
+                        <td><code>${esc(a.loanCode || '-')}</code></td>
+                        <td class="num-col">${fmt(a.requestedAmount)}</td>
+                        <td class="num-col">${reviewMode && d.status !== 'Approved' ? `<input type="number" class="form-control form-control-sm text-end gl-app-amt" data-mid="${a.memberId}" value="${a.requestedAmount}" />` : fmt(a.approvedAmount)}</td>
+                        <td><span class="badge ${a.isEligible ? 'bg-success' : 'bg-danger'}">${esc(a.eligibilityNotes || '')}</span></td>
+                    </tr>`).join('')}</tbody>
+                </table>
+            </div>
+            ${reviewMode ? `<div class="mb-2"><label class="form-label small">Review Remarks</label><input class="form-control form-control-sm" id="gd-remarks" placeholder="Enter remarks (required for Return/Reject)" /></div>` : ''}
+            <h6 class="small fw-bold">Approval History</h6>
+            <ul class="small mb-0">${d.history.map(h => `<li><strong>${esc(h.stage)}</strong> by ${esc(h.actorName)} (${esc(h.actorRole)}) — ${esc(h.remarks || '')}</li>`).join('')}</ul>`;
+
+        const footer = document.getElementById('gd-footer');
+        footer.innerHTML = `<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>`;
+        if (reviewMode) {
+            const addBtn = (act, cls, label) => {
+                const b = document.createElement('button');
+                b.className = `btn ${cls} btn-sm`;
+                b.textContent = label;
+                b.onclick = async () => {
+                    const memberApprovals = [...document.querySelectorAll('.gl-app-amt')].map(i => ({ memberId: i.dataset.mid, approvedAmount: Number(i.value) }));
+                    const r = await fetch(`/GroupsMvc/ReviewGroupLoan?id=${d.id}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+                        body: JSON.stringify({ action: act, remarks: document.getElementById('gd-remarks')?.value || '', memberApprovals })
+                    });
+                    const out = await r.json();
+                    if (!r.ok || !out.succeeded) return alert(out.message || 'Review failed.');
+                    location.reload();
+                };
+                footer.appendChild(b);
+            };
+            if (d.status === 'Submitted') addBtn('Verify', 'btn-info', 'Verify');
+            if (d.status === 'Verified') addBtn('Recommend', 'btn-primary', 'Recommend');
+            if (d.status === 'Verified' || d.status === 'Recommended') addBtn('Approve', 'btn-success', 'Approve');
+            addBtn('Return', 'btn-warning', 'Return');
+            addBtn('Reject', 'btn-danger', 'Reject');
+        }
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('glDetailModal')).show();
+    };
+
+    document.querySelectorAll('.gl-view-btn').forEach(b => b.addEventListener('click', () => openDetail(b.dataset.id, false)));
+    document.querySelectorAll('.gl-review-btn').forEach(b => b.addEventListener('click', () => openDetail(b.dataset.id, true)));
+    document.querySelectorAll('.gl-disb-btn').forEach(b => b.addEventListener('click', async () => {
+        if (!confirm(`Disburse group loan ${b.dataset.code} (${fmt(b.dataset.amt)}) via Cash?`)) return;
+        const r = await fetch(`/GroupsMvc/DisburseGroupLoan?id=${b.dataset.id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+            body: JSON.stringify({ disbursementMethod: 'Cash', disbursedDate: null, referenceNo: null, remarks: 'Group disbursement' })
+        });
+        const out = await r.json();
+        if (!r.ok || !out.succeeded) return alert(out.message || 'Disbursement failed.');
+        location.reload();
+    }));
+})();
+</script>
+}

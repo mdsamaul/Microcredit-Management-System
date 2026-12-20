@@ -18,6 +18,13 @@ public class LoanProduct : TenantBaseEntity
     public decimal ProcessingFeePercent { get; set; } = 1.0m;
     public decimal InsurancePercent { get; set; } = 0.5m;
     public bool IsActive { get; set; } = true;
+
+    // Group Lending configuration
+    public bool IsGroupLoanEligible { get; set; } = true;
+    public int MinGroupSize { get; set; } = 2;
+    public decimal? GroupMaxAmount { get; set; }
+    public bool RequireGroupGuarantee { get; set; } = true;
+    public decimal MinSavingsPercent { get; set; } = 0m;
 }
 
 public class Loan : TenantBaseEntity
@@ -58,10 +65,14 @@ public class Loan : TenantBaseEntity
     public DateOnly? ClosedDate { get; set; }
     public decimal EarlyClosureRebate { get; set; }
     public string? CreatedByUserId { get; set; }
+    public Guid? SamityId { get; set; }
+    public Guid? GroupLoanApplicationId { get; set; }
 
     public Branch? Branch { get; set; }
     public Member? Member { get; set; }
     public LoanProduct? LoanProduct { get; set; }
+    public Samity? Samity { get; set; }
+    public GroupLoanApplication? GroupLoanApplication { get; set; }
     public ICollection<LoanScheduleItem> ScheduleItems { get; set; } = new List<LoanScheduleItem>();
     public ICollection<LoanApprovalHistory> ApprovalHistory { get; set; } = new List<LoanApprovalHistory>();
 }

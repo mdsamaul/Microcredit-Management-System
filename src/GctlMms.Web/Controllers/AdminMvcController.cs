@@ -288,6 +288,9 @@ public class AdminMvcController : Controller
 
         ("groups", "Group Lending", "Page"),
         ("groups.samity", "Samity / Group", "Tab"),
+        ("groups.loans", "Group Loans", "Tab"),
+        ("groups.collection", "Group Collection", "Tab"),
+        ("groups.performance", "Group Performance", "Tab"),
         ("groups.products", "Loan Products", "Tab"),
         ("groups.sms", "SMS Reminders", "Tab"),
 

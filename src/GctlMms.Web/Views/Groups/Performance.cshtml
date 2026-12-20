@@ -1,0 +1,96 @@
+@model GctlMms.Application.DTOs.GroupPerformanceSummaryDto
+@{
+    var branches = ViewBag.Branches as List<Branch> ?? new();
+    var selectedBranch = ViewBag.BranchId as Guid?;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-chart-line text-primary me-2"></i>Group Performance <span class="text-muted fs-6 fw-normal">(দলগত কর্মক্ষমতা ও ঝুঁকি পর্যবেক্ষণ)</span></h1>
+        <div class="page-subtitle">Group portfolio, PAR30, collection efficiency, and at-risk member monitoring</div>
+    </div>
+    <form method="get" class="d-flex gap-2">
+        <select class="form-select form-select-sm" name="branchId" style="width:auto">
+            <option value="">All Branches</option>
+            @foreach (var b in branches)
+            {
+                <option value="@b.Id" selected="@(selectedBranch == b.Id)">@b.NameEn (@b.BranchCode)</option>
+            }
+        </select>
+        <button type="submit" class="btn btn-outline-navy btn-sm">Filter</button>
+    </form>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Groups (Active / Inactive)</div><div class="kpi-value">@Model.ActiveGroups / @Model.InactiveGroups</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div><div class="kpi-label">Total Disbursed</div><div class="kpi-value">&#2547; @Model.TotalDisbursed.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Outstanding Principal</div><div class="kpi-value">&#2547; @Model.TotalOutstandingPrincipal.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-red"><div><div class="kpi-label">PAR30 / Efficiency</div><div class="kpi-value">@Model.Par30Percent.ToString("N2")% / @Model.CollectionEfficiencyPercent.ToString("N1")%</div></div></div></div>
+</div>
+
+<div class="mms-card mb-3">
+    <div class="mms-card-header"><h6>Group Portfolio Performance (@Model.Groups.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>Code</th>
+                    <th>Samity</th>
+                    <th>Branch</th>
+                    <th class="num-col">Members</th>
+                    <th class="num-col">Active Loans</th>
+                    <th class="num-col">Disbursed</th>
+                    <th class="num-col">Out. Principal</th>
+                    <th class="num-col">Overdue</th>
+                    <th class="num-col">Efficiency</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var g in Model.Groups)
+                {
+                    <tr>
+                        <td><code>@g.SamityCode</code></td>
+                        <td class="fw-semibold">@g.SamityName</td>
+                        <td class="small">@g.BranchName</td>
+                        <td class="num-col">@g.ActiveMembers</td>
+                        <td class="num-col">@g.ActiveLoans</td>
+                        <td class="num-col">&#2547; @g.TotalDisbursed.ToString("N2")</td>
+                        <td class="num-col">&#2547; @g.OutstandingPrincipal.ToString("N2")</td>
+                        <td class="num-col @(g.TotalOverdue > 0 ? "text-danger fw-semibold" : "")">&#2547; @g.TotalOverdue.ToString("N2")</td>
+                        <td class="num-col">@g.CollectionEfficiencyPercent.ToString("N1")%</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header"><h6>At-Risk Members (@Model.AtRiskMembers.Count)</h6></div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr><th>Samity</th><th>Member</th><th>Loan</th><th class="num-col">Overdue</th><th class="num-col">Days Past Due</th></tr>
+            </thead>
+            <tbody>
+                @if (Model.AtRiskMembers.Any())
+                {
+                    foreach (var m in Model.AtRiskMembers)
+                    {
+                        <tr>
+                            <td class="small">@m.SamityName</td>
+                            <td><div class="fw-semibold">@m.MemberName</div><div class="xsmall text-muted">@m.MemberCode • @m.Phone</div></td>
+                            <td><code>@m.LoanCode</code></td>
+                            <td class="num-col text-danger fw-semibold">&#2547; @m.OverdueAmount.ToString("N2")</td>
+                            <td class="num-col">@m.MaxDaysPastDue</td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="5" class="text-center text-muted py-3">No at-risk group members detected.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

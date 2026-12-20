@@ -45,6 +45,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AuditExceptionReview> AuditExceptionReviews => Set<AuditExceptionReview>();
     public DbSet<Samity> Samities => Set<Samity>();
     public DbSet<SamityMember> SamityMembers => Set<SamityMember>();
+    public DbSet<GroupLoanApplication> GroupLoanApplications => Set<GroupLoanApplication>();
+    public DbSet<GroupLoanMemberAllocation> GroupLoanMemberAllocations => Set<GroupLoanMemberAllocation>();
+    public DbSet<GroupLoanApprovalHistory> GroupLoanApprovalHistories => Set<GroupLoanApprovalHistory>();
     public DbSet<SmsReminderLog> SmsReminderLogs => Set<SmsReminderLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -167,6 +170,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.MaxAmount).HasPrecision(18, 2);
             e.Property(x => x.DefaultInterestRate).HasPrecision(6, 2);
             e.Property(x => x.ProcessingFeePercent).HasPrecision(6, 2);
+            e.Property(x => x.InsurancePercent).HasPrecision(6, 2);
+            e.Property(x => x.GroupMaxAmount).HasPrecision(18, 2);
+            e.Property(x => x.MinSavingsPercent).HasPrecision(5, 2);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
         });
@@ -204,6 +210,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.LoanProduct).WithMany().HasForeignKey(x => x.LoanProductId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Samity).WithMany().HasForeignKey(x => x.SamityId).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.GroupLoanApplication).WithMany().HasForeignKey(x => x.GroupLoanApplicationId).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.TenantId, x.GroupLoanApplicationId });
         });
 
         // LoanRescheduleRequest Configuration
@@ -573,23 +582,94 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.SamityCode).HasMaxLength(32).IsRequired();
             e.Property(x => x.Name).HasMaxLength(160).IsRequired();
             e.Property(x => x.CenterName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.FieldOfficerName).HasMaxLength(120);
             e.Property(x => x.MeetingDay).HasMaxLength(20);
             e.Property(x => x.MeetingTime).HasMaxLength(16);
+            e.Property(x => x.MeetingLocation).HasMaxLength(200);
             e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.VerificationRemarks).HasMaxLength(400);
+            e.Property(x => x.CreatedByUserId).HasMaxLength(64);
+            e.Property(x => x.VerifiedByUserId).HasMaxLength(64);
+            e.Property(x => x.VerifiedByName).HasMaxLength(120);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.SamityCode }).IsUnique();
             e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.LeaderMember).WithMany().HasForeignKey(x => x.LeaderMemberId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.AssistantLeaderMember).WithMany().HasForeignKey(x => x.AssistantLeaderMemberId).OnDelete(DeleteBehavior.NoAction);
         });
 
         builder.Entity<SamityMember>(e =>
         {
             e.ToTable("SamityMembers");
             e.HasKey(x => x.Id);
+            e.Property(x => x.WithdrawalReason).HasMaxLength(300);
             e.Property(x => x.RowVersion).IsRowVersion();
-            e.HasIndex(x => new { x.SamityId, x.MemberId }).IsUnique();
+            e.HasIndex(x => new { x.SamityId, x.MemberId });
+            e.HasIndex(x => new { x.TenantId, x.MemberId })
+                .HasDatabaseName("IX_SamityMembers_TenantId_MemberId_Active")
+                .IsUnique()
+                .HasFilter("[IsActive] = 1 AND [IsDeleted] = 0");
             e.HasOne(x => x.Samity).WithMany(s => s.Members).HasForeignKey(x => x.SamityId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<GroupLoanApplication>(e =>
+        {
+            e.ToTable("GroupLoanApplications");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ApplicationCode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Purpose).HasMaxLength(350).IsRequired();
+            e.Property(x => x.RequestedAmount).HasPrecision(18, 2);
+            e.Property(x => x.ApprovedAmount).HasPrecision(18, 2);
+            e.Property(x => x.AnnualInterestRate).HasPrecision(6, 2);
+            e.Property(x => x.MonthEndRule).HasMaxLength(16);
+            e.Property(x => x.DisbursementMethod).HasMaxLength(30);
+            e.Property(x => x.CreatedByUserId).HasMaxLength(64);
+            e.Property(x => x.CreatedByName).HasMaxLength(120);
+            e.Property(x => x.VerifiedByUserId).HasMaxLength(64);
+            e.Property(x => x.RecommendedByUserId).HasMaxLength(64);
+            e.Property(x => x.ApprovedByUserId).HasMaxLength(64);
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.ApplicationCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
+            e.HasOne(x => x.Samity).WithMany(s => s.GroupLoanApplications).HasForeignKey(x => x.SamityId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.LoanProduct).WithMany().HasForeignKey(x => x.LoanProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<GroupLoanMemberAllocation>(e =>
+        {
+            e.ToTable("GroupLoanMemberAllocations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RequestedAmount).HasPrecision(18, 2);
+            e.Property(x => x.ApprovedAmount).HasPrecision(18, 2);
+            e.Property(x => x.ProcessingFee).HasPrecision(18, 2);
+            e.Property(x => x.EstimatedMonthlyCapacity).HasPrecision(18, 2);
+            e.Property(x => x.ExistingOutstanding).HasPrecision(18, 2);
+            e.Property(x => x.SavingsBalance).HasPrecision(18, 2);
+            e.Property(x => x.EligibilityNotes).HasMaxLength(400);
+            e.Property(x => x.GuarantorNotes).HasMaxLength(300);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.GroupLoanApplicationId, x.MemberId }).IsUnique();
+            e.HasOne(x => x.GroupLoanApplication).WithMany(a => a.Allocations).HasForeignKey(x => x.GroupLoanApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.GuarantorMember).WithMany().HasForeignKey(x => x.GuarantorMemberId).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        builder.Entity<GroupLoanApprovalHistory>(e =>
+        {
+            e.ToTable("GroupLoanApprovalHistories");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Stage).HasMaxLength(40).IsRequired();
+            e.Property(x => x.ActorUserId).HasMaxLength(64);
+            e.Property(x => x.ActorName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ActorRole).HasMaxLength(60).IsRequired();
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.GroupLoanApplication).WithMany(a => a.ApprovalHistory).HasForeignKey(x => x.GroupLoanApplicationId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<SmsReminderLog>(e =>

@@ -14,9 +14,12 @@ using Xunit;
 
 namespace GctlMms.Tests;
 
-public class MemberTests
+public class MemberTests : IAsyncLifetime
 {
-    private const string TestConn = "Server=192.168.0.221,1433;Database=GctlMmsDb;User Id=sa;Password=GCTL#123;TrustServerCertificate=True;MultipleActiveResultSets=true";
+    private string _connStr = string.Empty;
+
+    public async Task InitializeAsync() => _connStr = await IsolatedTestDbHelper.CreateSeededLocalDbAsync();
+    public async Task DisposeAsync() => await IsolatedTestDbHelper.DropLocalDbAsync(_connStr);
 
     private sealed class StubTenantContext : ITenantContext
     {
@@ -91,12 +94,12 @@ public class MemberTests
             Task.FromResult(OperationResult);
     }
 
-    private static (ServiceProvider Provider, AppDbContext Db, MemberService Service) CreateLiveService(ITenantContext tenant)
+    private (ServiceProvider Provider, AppDbContext Db, MemberService Service) CreateLiveService(ITenantContext tenant)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(tenant);
-        services.AddDbContext<AppDbContext>(opts => opts.UseSqlServer(TestConn));
+        services.AddDbContext<AppDbContext>(opts => opts.UseSqlServer(_connStr));
         services.AddIdentityCore<ApplicationUser>(opts =>
             {
                 opts.Password.RequireDigit = true;
@@ -381,7 +384,7 @@ public class MemberTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantContext>(tenant);
-        services.AddDbContext<AppDbContext>(opts => opts.UseSqlServer(TestConn));
+        services.AddDbContext<AppDbContext>(opts => opts.UseSqlServer(_connStr));
         services.AddIdentityCore<ApplicationUser>(opts =>
             {
                 opts.Password.RequireDigit = true;
