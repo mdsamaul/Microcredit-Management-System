@@ -435,3 +435,47 @@ public record TrialBalanceResultDto(
     List<TrialBalanceRowDto> Rows,
     List<CashBookBranchOptionDto> Branches
 );
+
+public record BalanceSheetFilterRequest(
+    Guid? BranchId = null,
+    string? FiscalYear = null,
+    DateOnly? AsOfDate = null,
+    bool IncludeZeroBalances = false
+);
+
+public record BalanceSheetAccountRowDto(
+    Guid AccountId,
+    string AccountCode,
+    string NameEn,
+    string NameBn,
+    string Category,
+    decimal Balance
+);
+
+public record BalanceSheetResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    string TenantFiscalYear,
+    string SelectedFiscalYear,
+    List<string> FiscalYearOptions,
+    Guid? SelectedBranchId,
+    DateOnly? AsOfDate,
+    bool IncludeZeroBalances,
+    bool IsBranchLocked,
+    List<BalanceSheetAccountRowDto> Assets,
+    List<BalanceSheetAccountRowDto> Liabilities,
+    List<BalanceSheetAccountRowDto> Equity,
+    decimal TotalAssets,
+    decimal TotalLiabilities,
+    decimal TotalEquityBase,
+    decimal TotalIncome,
+    decimal TotalExpense,
+    decimal NetSurplus,
+    decimal TotalEquity,
+    decimal TotalLiabilitiesAndEquity,
+    bool IsBalanced,
+    decimal ImbalanceAmount,
+    List<CashBookBranchOptionDto> Branches
+);

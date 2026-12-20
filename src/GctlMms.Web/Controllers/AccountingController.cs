@@ -417,39 +417,23 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("balance-sheet")]
-    public async Task<IActionResult> GetBalanceSheet()
+    public async Task<IActionResult> GetBalanceSheet(
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? fiscalYear,
+        [FromQuery] DateOnly? asOfDate,
+        [FromQuery] bool includeZero = false,
+        CancellationToken ct = default)
     {
-        var accounts = await _db.ChartOfAccounts.AsNoTracking().OrderBy(a => a.AccountCode).ToListAsync();
-        var sums = await _db.VoucherLines.AsNoTracking()
-            .Where(l => l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
-            .GroupBy(l => l.AccountId)
-            .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
-            .ToDictionaryAsync(x => x.AccountId);
+        var result = await _accounting.GetBalanceSheetAsync(
+            new BalanceSheetFilterRequest(branchId, fiscalYear, asOfDate, includeZero), ct);
 
-        decimal assets = 0m, liabilities = 0m, equity = 0m, income = 0m, expense = 0m;
-        foreach (var a in accounts)
+        if (!result.Success)
         {
-            sums.TryGetValue(a.Id, out var s);
-            var dr = s?.Dr ?? 0m;
-            var cr = s?.Cr ?? 0m;
-            switch (a.Category)
-            {
-                case AccountCategory.Asset: assets += (dr - cr); break;
-                case AccountCategory.Liability: liabilities += (cr - dr); break;
-                case AccountCategory.Equity: equity += (cr - dr); break;
-                case AccountCategory.Income: income += (cr - dr); break;
-                case AccountCategory.Expense: expense += (dr - cr); break;
-            }
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
         }
 
-        var netSurplus = income - expense;
-        return Ok(new
-        {
-            totalAssets = assets,
-            totalLiabilities = liabilities,
-            totalEquity = equity,
-            netSurplus,
-            totalLiabilitiesAndEquity = liabilities + equity + netSurplus
-        });
+        return Ok(result);
     }
 }

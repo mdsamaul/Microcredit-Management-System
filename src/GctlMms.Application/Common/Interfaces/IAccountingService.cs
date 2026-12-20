@@ -20,4 +20,5 @@ public interface IAccountingService
     Task<BankAccountOperationResultDto> CreateBankAccountAsync(CreateBankAccountRequest request, CancellationToken ct = default);
     Task<BankAccountOperationResultDto> VerifyBankAccountAsync(Guid bankAccountId, CancellationToken ct = default);
     Task<TrialBalanceResultDto> GetTrialBalanceAsync(TrialBalanceFilterRequest filter, CancellationToken ct = default);
+    Task<BalanceSheetResultDto> GetBalanceSheetAsync(BalanceSheetFilterRequest filter, CancellationToken ct = default);
 }

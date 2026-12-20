@@ -42,3 +42,8 @@ public class TrialBalancePageViewModel
 {
     public required TrialBalanceResultDto Data { get; init; }
 }
+
+public class BalanceSheetPageViewModel
+{
+    public required BalanceSheetResultDto Data { get; init; }
+}
