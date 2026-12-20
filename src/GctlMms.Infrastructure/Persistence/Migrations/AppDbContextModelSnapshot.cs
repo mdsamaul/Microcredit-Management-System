@@ -492,6 +492,316 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.ToTable("ChartOfAccounts", (string)null);
                 });
 
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanApplication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("AnnualInterestRate")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)");
+
+                    b.Property<string>("ApplicationCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateOnly>("ApplicationDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("ApprovedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("ApprovedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateOnly?>("ApprovedDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("CreatedByName")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("CreatedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateOnly?>("DisbursedDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("DisbursementMethod")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateOnly>("FirstInstallmentDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Frequency")
+                        .HasColumnType("int");
+
+                    b.Property<int>("GracePeriodDays")
+                        .HasColumnType("int");
+
+                    b.Property<int>("HolidayRule")
+                        .HasColumnType("int");
+
+                    b.Property<int>("InstallmentCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("InterestMethod")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("LoanProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MonthEndRule")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(350)
+                        .HasColumnType("nvarchar(350)");
+
+                    b.Property<string>("RecommendedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateOnly?>("RecommendedDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("RepaymentMethod")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("RequestedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SamityId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("VerifiedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateOnly?>("VerifiedDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("LoanProductId");
+
+                    b.HasIndex("SamityId");
+
+                    b.HasIndex("TenantId", "ApplicationCode")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "BranchId", "Status");
+
+                    b.ToTable("GroupLoanApplications", (string)null);
+                });
+
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanApprovalHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ActorName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("ActorRole")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("ActorUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("GroupLoanApplicationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("TimestampUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupLoanApplicationId");
+
+                    b.ToTable("GroupLoanApprovalHistories", (string)null);
+                });
+
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanMemberAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ApprovedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EligibilityNotes")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<decimal>("EstimatedMonthlyCapacity")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ExistingOutstanding")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("GroupLoanApplicationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("GuarantorMemberId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GuarantorNotes")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsEligible")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid?>("LoanId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ProcessingFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("RequestedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("SavingsBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuarantorMemberId");
+
+                    b.HasIndex("LoanId");
+
+                    b.HasIndex("MemberId");
+
+                    b.HasIndex("GroupLoanApplicationId", "MemberId")
+                        .IsUnique();
+
+                    b.ToTable("GroupLoanMemberAllocations", (string)null);
+                });
+
             modelBuilder.Entity("GctlMms.Domain.Entities.Loan", b =>
                 {
                     b.Property<Guid>("Id")
@@ -555,6 +865,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("GracePeriodDays")
                         .HasColumnType("int");
+
+                    b.Property<Guid?>("GroupLoanApplicationId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("GuarantorContact")
                         .HasMaxLength(80)
@@ -621,6 +934,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
+                    b.Property<Guid?>("SamityId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -640,9 +956,15 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("BranchId");
 
+                    b.HasIndex("GroupLoanApplicationId");
+
                     b.HasIndex("LoanProductId");
 
                     b.HasIndex("MemberId");
+
+                    b.HasIndex("SamityId");
+
+                    b.HasIndex("TenantId", "GroupLoanApplicationId");
 
                     b.HasIndex("TenantId", "LoanCode")
                         .IsUnique();
@@ -882,13 +1204,21 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<int>("DefaultRepaymentMethod")
                         .HasColumnType("int");
 
-                    b.Property<decimal>("InsurancePercent")
+                    b.Property<decimal?>("GroupMaxAmount")
+                        .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("InsurancePercent")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("decimal(6,2)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
                     b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsGroupLoanEligible")
                         .HasColumnType("bit");
 
                     b.Property<decimal>("MaxAmount")
@@ -898,6 +1228,13 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("MinAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MinGroupSize")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MinSavingsPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
 
                     b.Property<string>("NameBn")
                         .IsRequired()
@@ -912,6 +1249,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("ProcessingFeePercent")
                         .HasPrecision(6, 2)
                         .HasColumnType("decimal(6,2)");
+
+                    b.Property<bool>("RequireGroupGuarantee")
+                        .HasColumnType("bit");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -1796,6 +2136,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("AssistantLeaderMemberId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("BranchId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1810,21 +2153,44 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<string>("CreatedBy")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("CreatedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("FieldOfficerName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<DateOnly>("FormationDate")
+                        .HasColumnType("date");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
                     b.Property<Guid?>("LeaderMemberId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("MaxMembers")
+                        .HasColumnType("int");
+
                     b.Property<string>("MeetingDay")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("MeetingLocation")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("MeetingTime")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("MinMembers")
+                        .HasColumnType("int");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1856,7 +2222,27 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<string>("UpdatedBy")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("VerificationRemarks")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<int>("VerificationStatus")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("VerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("VerifiedByName")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("VerifiedByUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("AssistantLeaderMemberId");
 
                     b.HasIndex("BranchId");
 
@@ -1880,8 +2266,14 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<string>("CreatedBy")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
+
+                    b.Property<DateTime>("JoinedAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<Guid>("MemberId")
                         .HasColumnType("uniqueidentifier");
@@ -1904,12 +2296,23 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<string>("UpdatedBy")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("WithdrawalReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("WithdrawnAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MemberId");
 
-                    b.HasIndex("SamityId", "MemberId")
-                        .IsUnique();
+                    b.HasIndex("SamityId", "MemberId");
+
+                    b.HasIndex("TenantId", "MemberId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_SamityMembers_TenantId_MemberId_Active")
+                        .HasFilter("[IsActive] = 1 AND [IsDeleted] = 0");
 
                     b.ToTable("SamityMembers", (string)null);
                 });
@@ -2816,7 +3219,7 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Navigation("Tenant");
                 });
 
-            modelBuilder.Entity("GctlMms.Domain.Entities.Loan", b =>
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanApplication", b =>
                 {
                     b.HasOne("GctlMms.Domain.Entities.Branch", "Branch")
                         .WithMany()
@@ -2830,9 +3233,9 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("GctlMms.Domain.Entities.Member", "Member")
-                        .WithMany()
-                        .HasForeignKey("MemberId")
+                    b.HasOne("GctlMms.Domain.Entities.Samity", "Samity")
+                        .WithMany("GroupLoanApplications")
+                        .HasForeignKey("SamityId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -2840,7 +3243,92 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
 
                     b.Navigation("LoanProduct");
 
+                    b.Navigation("Samity");
+                });
+
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanApprovalHistory", b =>
+                {
+                    b.HasOne("GctlMms.Domain.Entities.GroupLoanApplication", "GroupLoanApplication")
+                        .WithMany("ApprovalHistory")
+                        .HasForeignKey("GroupLoanApplicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GroupLoanApplication");
+                });
+
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanMemberAllocation", b =>
+                {
+                    b.HasOne("GctlMms.Domain.Entities.GroupLoanApplication", "GroupLoanApplication")
+                        .WithMany("Allocations")
+                        .HasForeignKey("GroupLoanApplicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("GctlMms.Domain.Entities.Member", "GuarantorMember")
+                        .WithMany()
+                        .HasForeignKey("GuarantorMemberId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("GctlMms.Domain.Entities.Loan", "Loan")
+                        .WithMany()
+                        .HasForeignKey("LoanId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("GctlMms.Domain.Entities.Member", "Member")
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("GroupLoanApplication");
+
+                    b.Navigation("GuarantorMember");
+
+                    b.Navigation("Loan");
+
                     b.Navigation("Member");
+                });
+
+            modelBuilder.Entity("GctlMms.Domain.Entities.Loan", b =>
+                {
+                    b.HasOne("GctlMms.Domain.Entities.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GctlMms.Domain.Entities.GroupLoanApplication", "GroupLoanApplication")
+                        .WithMany()
+                        .HasForeignKey("GroupLoanApplicationId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("GctlMms.Domain.Entities.LoanProduct", "LoanProduct")
+                        .WithMany()
+                        .HasForeignKey("LoanProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GctlMms.Domain.Entities.Member", "Member")
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GctlMms.Domain.Entities.Samity", "Samity")
+                        .WithMany()
+                        .HasForeignKey("SamityId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("GroupLoanApplication");
+
+                    b.Navigation("LoanProduct");
+
+                    b.Navigation("Member");
+
+                    b.Navigation("Samity");
                 });
 
             modelBuilder.Entity("GctlMms.Domain.Entities.LoanApprovalHistory", b =>
@@ -3024,6 +3512,11 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("GctlMms.Domain.Entities.Samity", b =>
                 {
+                    b.HasOne("GctlMms.Domain.Entities.Member", "AssistantLeaderMember")
+                        .WithMany()
+                        .HasForeignKey("AssistantLeaderMemberId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("GctlMms.Domain.Entities.Branch", "Branch")
                         .WithMany()
                         .HasForeignKey("BranchId")
@@ -3034,6 +3527,8 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("LeaderMemberId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AssistantLeaderMember");
 
                     b.Navigation("Branch");
 
@@ -3207,6 +3702,13 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Navigation("VoucherLines");
                 });
 
+            modelBuilder.Entity("GctlMms.Domain.Entities.GroupLoanApplication", b =>
+                {
+                    b.Navigation("Allocations");
+
+                    b.Navigation("ApprovalHistory");
+                });
+
             modelBuilder.Entity("GctlMms.Domain.Entities.Loan", b =>
                 {
                     b.Navigation("ApprovalHistory");
@@ -3221,6 +3723,8 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("GctlMms.Domain.Entities.Samity", b =>
                 {
+                    b.Navigation("GroupLoanApplications");
+
                     b.Navigation("Members");
                 });
 

@@ -201,6 +201,9 @@
                         </button>
                         <div class="nav-submenu">
                             @if (CanViewMod("groups.samity")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "Samity" ? "active" : "")" asp-controller="GroupsMvc" asp-action="Samity">Samity / Group</a> }
+                            @if (CanViewMod("groups.loans")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "GroupLoans" ? "active" : "")" asp-controller="GroupsMvc" asp-action="GroupLoans">Group Loans</a> }
+                            @if (CanViewMod("groups.collection")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "GroupCollection" ? "active" : "")" asp-controller="GroupsMvc" asp-action="GroupCollection">Group Collection</a> }
+                            @if (CanViewMod("groups.performance")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "Performance" ? "active" : "")" asp-controller="GroupsMvc" asp-action="Performance">Group Performance</a> }
                             @if (CanViewMod("groups.products")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "LoanProducts" ? "active" : "")" asp-controller="GroupsMvc" asp-action="LoanProducts">Loan Products</a> }
                             @if (CanViewMod("groups.sms")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "GroupsMvc" && act == "SmsReminders" ? "active" : "")" asp-controller="GroupsMvc" asp-action="SmsReminders">SMS Reminders</a> }
                         </div>

@@ -1,21 +1,24 @@
-@model List<Samity>
+@model List<GctlMms.Application.DTOs.SamityListItemDto>
 @using System.Security.Claims
 @{
-    var dues = ViewBag.MemberDues as Dictionary<Guid, decimal> ?? new();
     var branches = ViewBag.Branches as List<Branch> ?? new();
     var allMembers = ViewBag.Members as List<Member> ?? new();
     var role = User.FindFirstValue(ClaimTypes.Role) ?? "";
+    var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
     var canManage = role is AppRoles.Admin or AppRoles.Manager or AppRoles.LoanOfficer;
-    decimal DueOf(Samity s) => s.Members.Sum(sm => dues.GetValueOrDefault(sm.MemberId, 0m));
-    var totalGroupMembers = Model.Sum(s => s.Members.Count);
-    var totalDueToday = Model.Sum(DueOf);
-    var assignedMap = Model.SelectMany(s => s.Members.Select(sm => new { sm.MemberId, s.Id })).ToDictionary(x => x.MemberId, x => x.Id);
+    var canVerify = role is AppRoles.Admin or AppRoles.Manager;
+    var totalGroupMembers = Model.Sum(s => s.ActiveMemberCount);
+    var totalDueToday = Model.Sum(s => s.CurrentDue);
+    var assignedMap = Model
+        .SelectMany(s => s.Members.Where(m => m.IsActive).Select(m => new { m.MemberId, s.Id }))
+        .GroupBy(x => x.MemberId)
+        .ToDictionary(g => g.Key, g => g.First().Id);
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-people-group text-primary me-2"></i>Samity / Group</h1>
-        <div class="page-subtitle">Group lending: samities, centers, group leaders, meeting schedule and live group dues</div>
+        <h1 class="page-title"><i class="fa-solid fa-people-group text-primary me-2"></i>Samity / Group <span class="text-muted fs-6 fw-normal">(সমিতি / দল ব্যবস্থাপনা)</span></h1>
+        <div class="page-subtitle">Group lending: samities, centers, leaders, formation verification, member history and live dues</div>
     </div>
     @if (canManage)
     {
@@ -24,32 +27,53 @@
 </div>
 
 <div class="row g-3 mb-3">
-    <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Samities</div><div class="kpi-value">@Model.Count</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div><div class="kpi-label">Active</div><div class="kpi-value">@Model.Count(s => s.Status == "Active")</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Group members</div><div class="kpi-value">@totalGroupMembers</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="kpi-card kpi-red"><div><div class="kpi-label">Due today</div><div class="kpi-value">&#2547; @totalDueToday.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Samities (মোট সমিতি)</div><div class="kpi-value">@Model.Count</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div><div class="kpi-label">Active &amp; Verified</div><div class="kpi-value">@Model.Count(s => s.Status == "Active" && s.VerificationStatus == "Verified")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Active Members</div><div class="kpi-value">@totalGroupMembers</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-red"><div><div class="kpi-label">Due Today</div><div class="kpi-value">&#2547; @totalDueToday.ToString("N2")</div></div></div></div>
 </div>
 
 <div class="mms-card">
-    <div class="mms-card-header"><h6>Samity Directory (@Model.Count)</h6></div>
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0">Samity Directory (@Model.Count)</h6>
+        <div class="d-flex gap-2">
+            <a asp-controller="GroupsMvc" asp-action="GroupLoans" class="btn btn-outline-navy btn-xs">Group Loans</a>
+            <a asp-controller="GroupsMvc" asp-action="GroupCollection" class="btn btn-outline-navy btn-xs">Group Collection</a>
+        </div>
+    </div>
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
             <thead>
-                <tr><th>ID</th><th>Samity / Center</th><th>Branch</th><th>Leader</th><th>Meeting</th><th class="num-col">Members</th><th class="num-col">Due</th><th>Status</th><th class="text-end">Actions</th></tr>
+                <tr>
+                    <th>Code</th>
+                    <th>Samity / Center</th>
+                    <th>Branch</th>
+                    <th>Leader / Officer</th>
+                    <th>Meeting</th>
+                    <th class="num-col">Members</th>
+                    <th class="num-col">Due</th>
+                    <th>Status / Verification</th>
+                    <th class="text-end">Actions</th>
+                </tr>
             </thead>
             <tbody>
                 @if (Model.Any())
                 {
                     foreach (var s in Model)
                     {
-                        var d = DueOf(s);
-                        var memJson = System.Text.Json.JsonSerializer.Serialize(s.Members.Where(sm => sm.Member != null).Select(sm => new
+                        var memJson = System.Text.Json.JsonSerializer.Serialize(s.Members.Select(m => new
                         {
-                            code = sm.Member!.MemberCode,
-                            name = sm.Member.FullName,
-                            phone = sm.Member.Phone ?? "-",
-                            due = dues.GetValueOrDefault(sm.MemberId, 0m),
-                            isLeader = sm.MemberId == s.LeaderMemberId
+                            memberId = m.MemberId,
+                            code = m.MemberCode,
+                            name = m.FullName,
+                            phone = m.Phone,
+                            due = m.CurrentDue,
+                            savings = m.SavingsBalance,
+                            isLeader = m.IsLeader,
+                            isAssistant = m.IsAssistantLeader,
+                            isActive = m.IsActive,
+                            isKyc = m.IsKycVerified,
+                            reason = m.WithdrawalReason
                         }));
                         var editJson = System.Text.Json.JsonSerializer.Serialize(new
                         {
@@ -58,26 +82,56 @@
                             center = s.CenterName,
                             branchId = s.BranchId,
                             leaderId = s.LeaderMemberId,
+                            assistantLeaderId = s.AssistantLeaderMemberId,
+                            fieldOfficer = s.FieldOfficerName,
                             day = s.MeetingDay,
                             time = s.MeetingTime,
+                            location = s.MeetingLocation,
+                            formationDate = s.FormationDate.ToString("yyyy-MM-dd"),
+                            minMembers = s.MinMembers,
+                            maxMembers = s.MaxMembers,
                             status = s.Status,
-                            memberIds = s.Members.Select(sm => sm.MemberId)
+                            memberIds = s.Members.Where(m => m.IsActive).Select(m => m.MemberId)
                         });
+                        var checklistJson = System.Text.Json.JsonSerializer.Serialize(s.Checklist);
+                        var isCreator = !string.IsNullOrEmpty(s.CreatedByUserId) && s.CreatedByUserId.Equals(currentUserId, StringComparison.OrdinalIgnoreCase);
                         <tr>
                             <td><code>@s.SamityCode</code></td>
-                            <td><div class="fw-semibold">@s.Name</div><div class="xsmall text-muted">@s.CenterName</div></td>
-                            <td class="small">@(s.Branch?.NameEn ?? "-")</td>
-                            <td class="small">@(s.LeaderMember?.FullName ?? "-")</td>
-                            <td class="small">@s.MeetingDay @s.MeetingTime</td>
-                            <td class="num-col">@s.Members.Count</td>
-                            <td class="num-col @(d > 0 ? "text-danger fw-semibold" : "")">&#2547; @d.ToString("N2")</td>
-                            <td><span class="status-badge @(s.Status == "Active" ? "badge-active" : "badge-rejected")">@s.Status</span></td>
+                            <td>
+                                <div class="fw-semibold">@s.Name</div>
+                                <div class="xsmall text-muted">@s.CenterName</div>
+                            </td>
+                            <td class="small">@s.BranchName</td>
+                            <td class="small">
+                                <div>@s.LeaderName</div>
+                                @if (!string.IsNullOrWhiteSpace(s.FieldOfficerName))
+                                {
+                                    <div class="xsmall text-muted">FO: @s.FieldOfficerName</div>
+                                }
+                            </td>
+                            <td class="small">
+                                <div>@s.MeetingDay @s.MeetingTime</div>
+                                @if (!string.IsNullOrWhiteSpace(s.MeetingLocation))
+                                {
+                                    <div class="xsmall text-muted">@s.MeetingLocation</div>
+                                }
+                            </td>
+                            <td class="num-col">@s.ActiveMemberCount <span class="xsmall text-muted">(@s.MinMembers–@s.MaxMembers)</span></td>
+                            <td class="num-col @(s.CurrentDue > 0 ? "text-danger fw-semibold" : "")">&#2547; @s.CurrentDue.ToString("N2")</td>
+                            <td>
+                                <span class="status-badge @(s.Status == "Active" ? "badge-active" : "badge-rejected")">@s.Status</span>
+                                <span class="status-badge @(s.VerificationStatus == "Verified" ? "badge-active" : s.VerificationStatus == "Rejected" ? "badge-rejected" : "badge-pending") ms-1">@s.VerificationStatus</span>
+                            </td>
                             <td class="text-nowrap text-end">
-                                <button type="button" class="btn btn-outline-navy btn-xs smt-view-btn" data-name="@s.Name" data-members="@memJson">Members</button>
+                                <button type="button" class="btn btn-outline-navy btn-xs smt-view-btn" data-id="@s.Id" data-name="@s.Name" data-members="@memJson">Members</button>
+                                @if (canVerify && s.VerificationStatus != "Verified" && !isCreator)
+                                {
+                                    <button type="button" class="btn btn-outline-success btn-xs smt-verify-btn" data-id="@s.Id" data-name="@s.Name" data-checklist="@checklistJson">Verify</button>
+                                }
                                 @if (canManage)
                                 {
                                     <button type="button" class="btn btn-outline-navy btn-xs smt-edit-btn" data-samity="@editJson">Edit</button>
-                                    <form asp-controller="GroupsMvc" asp-action="DeleteSamity" asp-route-id="@s.Id" method="post" class="d-inline" onsubmit="return confirm('Delete @s.Name? Its members stay in the system and become unassigned.');">
+                                    <form asp-controller="GroupsMvc" asp-action="DeleteSamity" asp-route-id="@s.Id" method="post" class="d-inline" onsubmit="return confirm('Delete @s.Name?');">
                                         @Html.AntiForgeryToken()
                                         <button type="submit" class="btn btn-outline-secondary btn-xs">Delete</button>
                                     </form>
@@ -95,9 +149,9 @@
     </div>
 </div>
 
-<!-- Members Modal -->
+<!-- Members & Withdrawal Modal -->
 <div class="modal fade" id="smtMembersModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header bg-navy text-white">
                 <h5 class="modal-title" id="sm-title">Members</h5>
@@ -106,6 +160,38 @@
             <div class="modal-body" id="sm-body"></div>
             <div class="modal-footer"><button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button></div>
         </div>
+    </div>
+</div>
+
+<!-- Formation Verification Modal -->
+<div class="modal fade" id="smtVerifyModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form asp-controller="GroupsMvc" asp-action="VerifySamity" method="post" class="modal-content">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" id="sv-id" />
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title" id="sv-title">Verify Samity Formation</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div id="sv-checklist" class="mb-3 small"></div>
+                <div class="mb-2">
+                    <label class="form-label small">Decision *</label>
+                    <select class="form-select form-select-sm" name="approve" id="sv-approve">
+                        <option value="true">Approve / Verify Formation</option>
+                        <option value="false">Reject Formation</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label small">Remarks</label>
+                    <textarea class="form-control form-control-sm" name="remarks" id="sv-remarks" rows="2" placeholder="Verification remarks or rejection reason"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-navy btn-sm">Submit Verification</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -123,29 +209,43 @@
                 <div class="row g-2">
                     <div class="col-md-6"><label class="form-label small">Samity name *</label><input class="form-control form-control-sm" name="name" id="sf-name" required /></div>
                     <div class="col-md-6"><label class="form-label small">Center *</label><input class="form-control form-control-sm" name="centerName" id="sf-center" required /></div>
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label small">Branch</label>
                         <select class="form-select form-select-sm" name="branchId" id="sf-branch">
                             @foreach (var b in branches) { <option value="@b.Id">@b.NameEn (@b.BranchCode)</option> }
                         </select>
                     </div>
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label small">Group leader *</label>
                         <select class="form-select form-select-sm" name="leaderMemberId" id="sf-leader" required></select>
                     </div>
                     <div class="col-md-4">
+                        <label class="form-label small">Assistant leader</label>
+                        <select class="form-select form-select-sm" name="assistantLeaderMemberId" id="sf-asst-leader"></select>
+                    </div>
+                    <div class="col-md-4"><label class="form-label small">Field officer</label><input class="form-control form-control-sm" name="fieldOfficerName" id="sf-fo" placeholder="Assigned officer name" /></div>
+                    <div class="col-md-4"><label class="form-label small">Meeting location</label><input class="form-control form-control-sm" name="meetingLocation" id="sf-loc" placeholder="Village / Para / Center" /></div>
+                    <div class="col-md-4"><label class="form-label small">Formation date</label><input type="date" class="form-control form-control-sm" name="formationDate" id="sf-fdate" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" /></div>
+                    <div class="col-md-3">
                         <label class="form-label small">Meeting day</label>
                         <select class="form-select form-select-sm" name="meetingDay" id="sf-day">
                             @foreach (var d in new[] { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday" }) { <option value="@d">@d</option> }
                         </select>
                     </div>
-                    <div class="col-md-4"><label class="form-label small">Time</label><input type="time" class="form-control form-control-sm" name="meetingTime" id="sf-time" value="10:00" /></div>
-                    <div class="col-md-4">
+                    <div class="col-md-2"><label class="form-label small">Time</label><input type="time" class="form-control form-control-sm" name="meetingTime" id="sf-time" value="10:00" /></div>
+                    <div class="col-md-2"><label class="form-label small">Min</label><input type="number" min="2" class="form-control form-control-sm" name="minMembers" id="sf-min" value="2" /></div>
+                    <div class="col-md-2"><label class="form-label small">Max</label><input type="number" min="2" class="form-control form-control-sm" name="maxMembers" id="sf-max" value="30" /></div>
+                    <div class="col-md-3">
                         <label class="form-label small">Status</label>
-                        <select class="form-select form-select-sm" name="status" id="sf-status"><option value="Active">Active</option><option value="Inactive">Inactive</option></select>
+                        <select class="form-select form-select-sm" name="status" id="sf-status">
+                            <option value="Active">Active</option>
+                            <option value="Inactive">Inactive</option>
+                            <option value="Suspended">Suspended</option>
+                            <option value="Closed">Closed</option>
+                        </select>
                     </div>
                     <div class="col-12">
-                        <label class="form-label small">Members * (unassigned members of the branch)</label>
+                        <label class="form-label small">Members * (unassigned active members of the branch)</label>
                         <div id="sf-mems" class="border rounded p-2" style="max-height:200px;overflow:auto"></div>
                     </div>
                 </div>
@@ -167,11 +267,33 @@
 
     document.querySelectorAll('.smt-view-btn').forEach(btn => btn.addEventListener('click', () => {
         const list = JSON.parse(btn.dataset.members || '[]');
-        document.getElementById('sm-title').textContent = `${btn.dataset.name} — Members`;
-        document.getElementById('sm-body').innerHTML = `<div class="table-responsive"><table class="table table-mms mb-0"><thead><tr><th>Member</th><th>Phone</th><th class="num-col">Due</th></tr></thead><tbody>${
-            list.map(m => `<tr><td>${esc(m.name)}${m.isLeader ? ' <span class="badge bg-info text-dark">Leader</span>' : ''}<div class="xsmall text-muted">${esc(m.code)}</div></td><td class="small">${esc(m.phone)}</td><td class="num-col ${m.due > 0 ? 'text-danger fw-semibold' : ''}">${fmtMoney(m.due)}</td></tr>`).join('')
+        document.getElementById('sm-title').textContent = `${btn.dataset.name} — Members & History`;
+        document.getElementById('sm-body').innerHTML = `<div class="table-responsive"><table class="table table-mms mb-0"><thead><tr><th>Member</th><th>Phone</th><th>KYC</th><th class="num-col">Savings</th><th class="num-col">Due</th><th>Status</th></tr></thead><tbody>${
+            list.map(m => `<tr>
+                <td>${esc(m.name)}${m.isLeader ? ' <span class="badge bg-info text-dark">Leader</span>' : ''}${m.isAssistant ? ' <span class="badge bg-secondary">Asst.</span>' : ''}<div class="xsmall text-muted">${esc(m.code)}</div></td>
+                <td class="small">${esc(m.phone)}</td>
+                <td><span class="badge ${m.isKyc ? 'bg-success' : 'bg-warning text-dark'}">${m.isKyc ? 'Verified' : 'Pending'}</span></td>
+                <td class="num-col">${fmtMoney(m.savings)}</td>
+                <td class="num-col ${m.due > 0 ? 'text-danger fw-semibold' : ''}">${fmtMoney(m.due)}</td>
+                <td class="small">${m.isActive ? '<span class="badge bg-success">Active</span>' : `<span class="badge bg-secondary">Withdrawn</span><div class="xsmall text-muted">${esc(m.reason || '')}</div>`}</td>
+            </tr>`).join('')
         }</tbody></table></div>`;
         bootstrap.Modal.getOrCreateInstance(document.getElementById('smtMembersModal')).show();
+    }));
+
+    document.querySelectorAll('.smt-verify-btn').forEach(btn => btn.addEventListener('click', () => {
+        const chk = JSON.parse(btn.dataset.checklist || '{}');
+        document.getElementById('sv-id').value = btn.dataset.id;
+        document.getElementById('sv-title').textContent = `Verify Formation — ${btn.dataset.name}`;
+        const row = (ok, label) => `<div class="d-flex align-items-center gap-2 mb-1"><i class="fa-solid ${ok ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'}"></i><span>${label}</span></div>`;
+        document.getElementById('sv-checklist').innerHTML =
+            row(chk.HasMinimumMembers, 'Minimum member limit met') +
+            row(chk.WithinMaximumMembers, 'Within maximum member limit') +
+            row(chk.AllMembersActive, 'All enrolled members are Active') +
+            row(chk.AllMembersKycVerified, 'All enrolled members are KYC Verified') +
+            row(chk.HasLeader, 'Group leader assigned') +
+            row(chk.NoDuplicateActiveMembership, 'No duplicate active group membership');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('smtVerifyModal')).show();
     }));
 
     let currentSamity = null;
@@ -184,8 +306,11 @@
             ? pool.map(m => `<label class="d-flex align-items-center gap-2 small py-1"><input type="checkbox" name="memberIds" class="form-check-input mt-0" value="${m.id}" ${selectedSet.has(String(m.id).toLowerCase()) ? 'checked' : ''}> ${esc(m.name)} <span class="text-muted xsmall">${esc(m.code)}</span></label>`).join('')
             : '<div class="text-muted small">No unassigned members in this branch.</div>';
         const ldId = String(currentSamity?.leaderId || '').toLowerCase();
+        const asstId = String(currentSamity?.assistantLeaderId || '').toLowerCase();
         document.getElementById('sf-leader').innerHTML = '<option value="">— select leader —</option>' +
             pool.map(m => `<option value="${m.id}" ${String(m.id).toLowerCase() === ldId ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
+        document.getElementById('sf-asst-leader').innerHTML = '<option value="">— optional —</option>' +
+            pool.map(m => `<option value="${m.id}" ${String(m.id).toLowerCase() === asstId ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
     };
     document.getElementById('sf-branch')?.addEventListener('change', fillMembers);
 
@@ -196,6 +321,11 @@
         document.getElementById('sf-name').value = s ? s.name : '';
         document.getElementById('sf-center').value = s ? s.center : '';
         if (s?.branchId) document.getElementById('sf-branch').value = s.branchId;
+        document.getElementById('sf-fo').value = s ? (s.fieldOfficer || '') : '';
+        document.getElementById('sf-loc').value = s ? (s.location || '') : '';
+        document.getElementById('sf-fdate').value = s ? (s.formationDate || '@DateTime.UtcNow.ToString("yyyy-MM-dd")') : '@DateTime.UtcNow.ToString("yyyy-MM-dd")';
+        document.getElementById('sf-min').value = s ? (s.minMembers || 2) : 2;
+        document.getElementById('sf-max').value = s ? (s.maxMembers || 30) : 30;
         document.getElementById('sf-day').value = s ? s.day : 'Sunday';
         document.getElementById('sf-time').value = s ? s.time : '10:00';
         document.getElementById('sf-status').value = s ? s.status : 'Active';
