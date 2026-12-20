@@ -388,3 +388,50 @@ public record BankTransactionsResultDto(
     List<BankTransactionRowDto> Transactions,
     List<CashBookBranchOptionDto> Branches
 );
+
+public record TrialBalanceFilterRequest(
+    Guid? BranchId = null,
+    string? FiscalYear = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    bool IncludeZeroBalances = false
+);
+
+public record TrialBalanceRowDto(
+    Guid AccountId,
+    string AccountCode,
+    string NameEn,
+    string NameBn,
+    string Category,
+    decimal OpeningDebit,
+    decimal OpeningCredit,
+    decimal PeriodDebit,
+    decimal PeriodCredit,
+    decimal ClosingDebit,
+    decimal ClosingCredit
+);
+
+public record TrialBalanceResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    string TenantFiscalYear,
+    string SelectedFiscalYear,
+    List<string> FiscalYearOptions,
+    Guid? SelectedBranchId,
+    DateOnly? FromDate,
+    DateOnly? ToDate,
+    bool IncludeZeroBalances,
+    bool IsBranchLocked,
+    decimal TotalOpeningDebit,
+    decimal TotalOpeningCredit,
+    decimal TotalPeriodDebit,
+    decimal TotalPeriodCredit,
+    decimal TotalClosingDebit,
+    decimal TotalClosingCredit,
+    bool IsBalanced,
+    decimal ImbalanceAmount,
+    List<TrialBalanceRowDto> Rows,
+    List<CashBookBranchOptionDto> Branches
+);

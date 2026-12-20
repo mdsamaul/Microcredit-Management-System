@@ -395,35 +395,25 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("trial-balance")]
-    public async Task<IActionResult> GetTrialBalance()
+    public async Task<IActionResult> GetTrialBalance(
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? fiscalYear,
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] bool includeZero = false,
+        CancellationToken ct = default)
     {
-        var accounts = await _db.ChartOfAccounts.AsNoTracking().OrderBy(a => a.AccountCode).ToListAsync();
-        var sums = await _db.VoucherLines.AsNoTracking()
-            .Where(l => l.Voucher != null && l.Voucher.Status == VoucherStatus.Posted)
-            .GroupBy(l => l.AccountId)
-            .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
-            .ToDictionaryAsync(x => x.AccountId);
+        var result = await _accounting.GetTrialBalanceAsync(
+            new TrialBalanceFilterRequest(branchId, fiscalYear, fromDate, toDate, includeZero), ct);
 
-        decimal totDr = 0m, totCr = 0m;
-        var rows = new List<object>();
-
-        foreach (var a in accounts)
+        if (!result.Success)
         {
-            sums.TryGetValue(a.Id, out var s);
-            var rawDiff = (s?.Dr ?? 0m) - (s?.Cr ?? 0m);
-            decimal tbDr = rawDiff > 0 ? rawDiff : 0m;
-            decimal tbCr = rawDiff < 0 ? Math.Abs(rawDiff) : 0m;
-            totDr += tbDr;
-            totCr += tbCr;
-
-            rows.Add(new
-            {
-                a.AccountCode, a.NameEn, a.NameBn, category = a.Category.ToString(),
-                debitBalance = tbDr, creditBalance = tbCr
-            });
+            return result.StatusCode == 403
+                ? StatusCode(403, new { message = result.Error })
+                : BadRequest(new { message = result.Error });
         }
 
-        return Ok(new { totalDebit = totDr, totalCredit = totCr, isBalanced = totDr == totCr, rows });
+        return Ok(result);
     }
 
     [HttpGet("balance-sheet")]

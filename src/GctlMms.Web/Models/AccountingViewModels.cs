@@ -37,3 +37,8 @@ public class BankTransactionsPageViewModel
     public bool CanManageBankAccounts { get; init; }
     public string CurrentActor { get; init; } = string.Empty;
 }
+
+public class TrialBalancePageViewModel
+{
+    public required TrialBalanceResultDto Data { get; init; }
+}
