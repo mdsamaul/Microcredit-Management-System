@@ -20,3 +20,11 @@ public class VoucherManagementPageViewModel
     public bool CanReverse { get; init; }
     public string CurrentActor { get; init; } = string.Empty;
 }
+
+public class IncomeExpensePageViewModel
+{
+    public required IncomeExpenseResultDto Data { get; init; }
+    public bool CanPost { get; init; }
+    public bool CanReverse { get; init; }
+    public string CurrentActor { get; init; } = string.Empty;
+}

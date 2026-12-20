@@ -30,6 +30,8 @@ public class AccountingMvcController : Controller
         Guid? branchId = null,
         VoucherType? voucherType = null,
         VoucherStatus? status = null,
+        string? entryType = null,
+        Guid? categoryAccountId = null,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,
         string? search = null,
@@ -111,6 +113,32 @@ public class AccountingMvcController : Controller
             ViewBag.BankTransactions = new List<BankTxRow>();
             ViewBag.Vouchers = new List<Voucher>();
             ViewBag.OrgName = vResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
+
+        if (activeTab == "income-expense")
+        {
+            var iePageSize = pageSize == 100 ? 25 : pageSize;
+            var ieResult = await _accounting.GetIncomeExpenseAsync(
+                new IncomeExpenseFilterRequest(branchId, entryType, categoryAccountId, fromDate, toDate, search, page, iePageSize), ct);
+            if (!ieResult.Success && ieResult.StatusCode == 403)
+                return Forbid();
+
+            ViewBag.IncomeExpenseVm = new IncomeExpensePageViewModel
+            {
+                Data = ieResult,
+                CanPost = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier),
+                CanReverse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant),
+                CurrentActor = _tenant.UserName ?? "system"
+            };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.BankAccounts = new List<BankAccountDto>();
+            ViewBag.BankTransactions = new List<BankTxRow>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = ieResult.OrgName;
             return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
         }
 
@@ -346,49 +374,33 @@ public class AccountingMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
-    public async Task<IActionResult> PostIncomeOrExpense(string entryType, Guid branchId, Guid categoryAccountId, Guid cashBankAccountId, decimal amount, string description)
+    public async Task<IActionResult> PostIncomeOrExpense(
+        string entryType,
+        Guid branchId,
+        Guid categoryAccountId,
+        Guid cashBankAccountId,
+        decimal amount,
+        string description,
+        DateOnly? postingDate,
+        string? referenceNo,
+        bool saveAsDraft = false,
+        CancellationToken ct = default)
     {
-        if (amount <= 0m || string.IsNullOrWhiteSpace(description))
+        var result = await _accounting.PostIncomeExpenseAsync(
+            new PostIncomeExpenseRequest(entryType, branchId, categoryAccountId, cashBankAccountId, amount, description, postingDate, referenceNo, saveAsDraft),
+            ct);
+
+        if (!result.Success)
         {
-            TempData["Error"] = "Enter a positive amount and description.";
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
             return RedirectToAction(nameof(Index), new { tab = "income-expense" });
         }
 
-        var amt = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
         var isIncome = string.Equals(entryType, "Income", StringComparison.OrdinalIgnoreCase);
-        var vType = isIncome ? VoucherType.RV : VoucherType.PV;
-        var vNo = await NextVoucherNoAsync(vType);
-        var drAcc = isIncome ? cashBankAccountId : categoryAccountId;
-        var crAcc = isIncome ? categoryAccountId : cashBankAccountId;
-
-        _db.Vouchers.Add(new Voucher
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = branchId,
-            VoucherNo = vNo,
-            VoucherType = vType,
-            PostingDate = DateOnly.FromDateTime(DateTime.UtcNow),
-            Narration = description.Trim(),
-            TotalDebit = amt,
-            TotalCredit = amt,
-            Status = VoucherStatus.Posted,
-            PostedBy = _tenant.UserName ?? "system",
-            Lines = new List<VoucherLine>
-            {
-                new() { TenantId = _tenant.TenantId, AccountId = drAcc, Debit = amt, Credit = 0m, Memo = description.Trim() },
-                new() { TenantId = _tenant.TenantId, AccountId = crAcc, Debit = 0m, Credit = amt, Memo = description.Trim() }
-            }
-        });
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId, BranchId = branchId, Module = "Accounts & Finance",
-            Action = isIncome ? "Posted Income Entry" : "Posted Expense Entry", RefId = vNo,
-            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
-            Details = $"{vNo}: {amt:N2} — {description.Trim()}"
-        });
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"{(isIncome ? "Income" : "Expense")} recorded ({vNo}: ৳ {amt:N2}).";
+        TempData["Success"] = saveAsDraft
+            ? $"{(isIncome ? "Income" : "Expense")} draft saved ({result.VoucherNo}: ৳ {result.TotalDebit:N2})."
+            : $"{(isIncome ? "Income" : "Expense")} recorded ({result.VoucherNo}: ৳ {result.TotalDebit:N2}).";
         return RedirectToAction(nameof(Index), new { tab = "income-expense" });
     }
 

@@ -222,3 +222,80 @@ public record VoucherOperationResultDto(
     decimal TotalCredit = 0m,
     string? Status = null
 );
+
+public record IncomeExpenseFilterRequest(
+    Guid? BranchId = null,
+    string? EntryType = null,
+    Guid? CategoryAccountId = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    string? Search = null,
+    int Page = 1,
+    int PageSize = 25
+);
+
+public record PostIncomeExpenseRequest(
+    string EntryType,
+    Guid BranchId,
+    Guid CategoryAccountId,
+    Guid CashBankAccountId,
+    decimal Amount,
+    string Description,
+    DateOnly? PostingDate = null,
+    string? ReferenceNo = null,
+    bool SaveAsDraft = false
+);
+
+public record IncomeExpenseCategoryRowDto(
+    Guid AccountId,
+    string AccountCode,
+    string AccountName,
+    decimal Amount
+);
+
+public record IncomeExpenseTxRowDto(
+    Guid VoucherId,
+    string VoucherNo,
+    DateOnly PostingDate,
+    string EntryType,
+    Guid BranchId,
+    string BranchCode,
+    string BranchName,
+    string CategoryCode,
+    string CategoryName,
+    string CashBankName,
+    string Description,
+    string? ReferenceNo,
+    decimal Amount,
+    string Status,
+    string PostedBy,
+    Guid? ReversedVoucherId
+);
+
+public record IncomeExpenseResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    Guid? SelectedBranchId,
+    string? SelectedEntryType,
+    Guid? SelectedCategoryAccountId,
+    DateOnly? FromDate,
+    DateOnly? ToDate,
+    string? Search,
+    bool IsBranchLocked,
+    decimal TotalIncome,
+    decimal TotalExpense,
+    decimal NetSurplus,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    List<IncomeExpenseCategoryRowDto> IncomeCategories,
+    List<IncomeExpenseCategoryRowDto> ExpenseCategories,
+    List<IncomeExpenseTxRowDto> Transactions,
+    List<GeneralLedgerAccountSummaryDto> IncomeAccounts,
+    List<GeneralLedgerAccountSummaryDto> ExpenseAccounts,
+    List<GeneralLedgerAccountSummaryDto> CashBankAccounts,
+    List<CashBookBranchOptionDto> Branches
+);
