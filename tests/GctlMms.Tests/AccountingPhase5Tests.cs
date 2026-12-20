@@ -23,7 +23,7 @@ public class AccountingPhase5Tests
         public bool HasTenant => TenantId != Guid.Empty;
     }
 
-    private static async Task<(string ConnStr, Branch B1, Branch B2, Branch B3, ChartOfAccount Cash1010, ChartOfAccount Bank1020)> CreateIsolatedLocalDbAsync()
+    private static async Task<(string ConnStr, Branch B1, Branch B2, Branch B3, ChartOfAccount Cash1010, ChartOfAccount Bank1020, ChartOfAccount Capital3010)> CreateIsolatedLocalDbAsync()
     {
         var dbName = $"GctlMmsDb_BkTest_{Guid.NewGuid():N}";
         var isoConn = $"Server=(localdb)\\MSSQLLocalDB;Database={dbName};Trusted_Connection=True;TrustServerCertificate=True;";
@@ -49,10 +49,11 @@ public class AccountingPhase5Tests
 
         var cash = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1010", NameEn = "Cash in Hand", NameBn = "নগদ", Category = AccountCategory.Asset, IsSystemAccount = true, IsActive = true };
         var bank = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1020", NameEn = "Cash at Bank", NameBn = "ব্যাংক", Category = AccountCategory.Asset, IsSystemAccount = true, IsActive = true };
-        db.ChartOfAccounts.AddRange(cash, bank);
+        var cap = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "3010", NameEn = "Institutional Capital", NameBn = "মূলধন", Category = AccountCategory.Equity, IsSystemAccount = true, IsActive = true };
+        db.ChartOfAccounts.AddRange(cash, bank, cap);
         await db.SaveChangesAsync();
 
-        return (isoConn, b1, b2, b3, cash, bank);
+        return (isoConn, b1, b2, b3, cash, bank, cap);
     }
 
     private static async Task DropLocalDbAsync(string isoConn)
@@ -67,15 +68,30 @@ public class AccountingPhase5Tests
     }
 
     [Fact]
-    public async Task BankTransactions_DepositWithdrawalTransfer_And_ValidationWork()
+    public async Task BankTransactions_DepositWithdrawalSameBranchTransfer_And_ValidationWork()
     {
-        var (isoConn, b1, _, _, _, bank) = await CreateIsolatedLocalDbAsync();
+        var (isoConn, b1, b2, _, _, bank, _) = await CreateIsolatedLocalDbAsync();
         try
         {
             var ctx = new StubTenantContext { UserName = "bk-admin", UserRole = AppRoles.Admin };
             var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
             await using var db = new AppDbContext(opts, ctx);
             var svc = new AccountingService(db, ctx);
+
+            // Register BNK-01 unverified first -> posting must fail until verified
+            var unv = await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-0001", "Motijheel Br.", IsVerified: false));
+            Assert.True(unv.Success);
+            Assert.Equal("BNK-01", unv.Code);
+            Assert.Equal(400, (await svc.PostBankTransactionAsync(new PostBankTransactionRequest("Deposit", "BNK-01", null, 500m, null, "Unverified"))).StatusCode);
+
+            Assert.True((await svc.VerifyBankAccountAsync(unv.BankAccountId!.Value)).Success);
+            var bnk2 = await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Dutch-Bangla Bank PLC", "1151-0002", "Gulshan Br.", IsVerified: true));
+            Assert.True(bnk2.Success);
+            Assert.Equal("BNK-02", bnk2.Code);
+
+            var bnk3 = await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b2.Id, "Islami Bank PLC", "2050-0003", "Agrabad Br.", IsVerified: true));
+            Assert.True(bnk3.Success);
+            Assert.Equal("BNK-03", bnk3.Code);
 
             // Validation failures
             Assert.Equal(400, (await svc.PostBankTransactionAsync(new PostBankTransactionRequest("Invalid", "BNK-01", null, 100m, null, "Bad"))).StatusCode);
@@ -90,6 +106,12 @@ public class AccountingPhase5Tests
             Assert.True(dep.Success);
             Assert.StartsWith("CV-", dep.VoucherNo);
 
+            // Cross-branch transfer BNK-01 (BR-01) -> BNK-03 (BR-02) fails closed (no inter-branch GL config)
+            var crossTrf = await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                "Transfer", "BNK-01", "BNK-03", 500m, new DateOnly(2026, 12, 18), "Cross-branch attempt"));
+            Assert.False(crossTrf.Success);
+            Assert.Equal(400, crossTrf.StatusCode);
+
             // Duplicate ReferenceNo rejected (409)
             Assert.Equal(409, (await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
                 "Deposit", "BNK-01", null, 100m, new DateOnly(2026, 12, 18), "Dup", "BK-REF-1"))).StatusCode);
@@ -99,16 +121,20 @@ public class AccountingPhase5Tests
                 "Withdrawal", "BNK-01", null, 1200m, new DateOnly(2026, 12, 19), "Cheque #881"));
             Assert.True(wdr.Success);
 
-            // Transfer 800 from BNK-01 to BNK-02 (Dr 1020, Cr 1020)
+            // Same-branch Transfer 800 from BNK-01 to BNK-02 (Dr 1020, Cr 1020)
             var trf = await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
-                "Transfer", "BNK-01", "BNK-02", 800m, new DateOnly(2026, 12, 19), "Inter-branch transfer"));
+                "Transfer", "BNK-01", "BNK-02", 800m, new DateOnly(2026, 12, 19), "Same-branch transfer"));
             Assert.True(trf.Success);
 
-            // Verify balances: BNK-01 = 5000 - 1200 - 800 = 3000; BNK-02 = 800
+            // Verify balances: BNK-01 = 5000 - 1200 - 800 = 3000; BNK-02 = 800; BNK-03 = 0
             var res = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
             Assert.True(res.Success);
             Assert.Equal(3000m, res.BankAccounts.First(b => b.Code == "BNK-01").Balance);
             Assert.Equal(800m, res.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+            Assert.Equal(0m, res.BankAccounts.First(b => b.Code == "BNK-03").Balance);
+            Assert.Equal(3800m, res.GlBankBalance);
+            Assert.Equal(3800m, res.AllocatedSubledgerBalance);
+            Assert.Equal(0m, res.UnallocatedReconciliationBalance);
             Assert.Equal(3, res.TotalCount);
 
             // Cash Book (1010) reflects -5000 + 1200 = -3800; General Ledger (1020) reflects +3800
@@ -133,10 +159,18 @@ public class AccountingPhase5Tests
     [Fact]
     public async Task BankTransactions_DraftExclusion_Reversal_BranchIsolation_And_ConcurrentWithdrawalSafety()
     {
-        var (isoConn, b1, b2, _, _, _) = await CreateIsolatedLocalDbAsync();
+        var (isoConn, b1, b2, _, _, _, _) = await CreateIsolatedLocalDbAsync();
         try
         {
             var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            var adminInitCtx = new StubTenantContext { UserName = "bk-init", UserRole = AppRoles.Admin };
+            await using (var db = new AppDbContext(opts, adminInitCtx))
+            {
+                var svc = new AccountingService(db, adminInitCtx);
+                Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-1001", "Motijheel", IsVerified: true))).Success);
+                Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b2.Id, "Dutch-Bangla Bank PLC", "1151-2002", "Agrabad", IsVerified: true))).Success);
+            }
+
             var makerCtx = new StubTenantContext { UserName = "bk-maker", UserRole = AppRoles.Cashier, BranchId = b1.Id };
             var checkerCtx = new StubTenantContext { UserName = "bk-checker", UserRole = AppRoles.Accountant };
 
@@ -189,6 +223,7 @@ public class AccountingPhase5Tests
             var wdrResults = await Task.WhenAll(ConcurrentWithdraw(1), ConcurrentWithdraw(2));
             Assert.Equal(1, wdrResults.Count(r => r.Success));
             Assert.Equal(1, wdrResults.Count(r => !r.Success));
+            var winningWdrId = wdrResults.First(r => r.Success).VoucherId!.Value;
 
             await using (var db = new AppDbContext(opts, checkerCtx))
             {
@@ -197,15 +232,155 @@ public class AccountingPhase5Tests
                 Assert.Equal(300m, stateFinal.BankAccounts.First(b => b.Code == "BNK-01").Balance);
                 Assert.Single(stateFinal.Transactions);
 
-                // Reversal of Deposit by a third actor reduces balance cleanly
+                // Reversing the 1000 Deposit while only 300 remains must fail closed (400) to prevent negative bank balance
                 var adminCtx = new StubTenantContext { UserName = "bk-auditor", UserRole = AppRoles.Admin };
                 await using var audDb = new AppDbContext(opts, adminCtx);
                 var audSvc = new AccountingService(audDb, adminCtx);
-                var rev = await audSvc.ReverseVoucherAsync(draftId, new ReverseVoucherRequest("Audit reversal"));
+                var blockedRev = await audSvc.ReverseVoucherAsync(draftId, new ReverseVoucherRequest("Premature reversal"));
+                Assert.False(blockedRev.Success);
+                Assert.Equal(400, blockedRev.StatusCode);
+
+                // Reverse the 700 Withdrawal -> BNK-01 restored to 1000; then reverse the 1000 Deposit -> BNK-01 = 0
+                Assert.True((await audSvc.ReverseVoucherAsync(winningWdrId, new ReverseVoucherRequest("Reverse withdrawal"))).Success);
+                var afterWdrRev = await audSvc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+                Assert.Equal(1000m, afterWdrRev.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+
+                Assert.True((await audSvc.ReverseVoucherAsync(draftId, new ReverseVoucherRequest("Reverse deposit"))).Success);
+                var afterDepRev = await audSvc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+                Assert.Equal(0m, afterDepRev.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+            }
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
+
+    [Fact]
+    public async Task BankTransactions_UnallocatedOpeningBalance_Unrelated1020Isolation_And_RemarksSpoofing()
+    {
+        var (isoConn, b1, _, _, _, bank1020, cap3010) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var ctx = new StubTenantContext { UserName = "bk-admin", UserRole = AppRoles.Admin };
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            await using var db = new AppDbContext(opts, ctx);
+            var svc = new AccountingService(db, ctx);
+
+            // Seed historical opening balance JV-2026-0001 (৳1,000,000 on 1020) and an unrelated module 1020 posting (৳50,000)
+            db.Vouchers.Add(new Voucher
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                BranchId = b1.Id,
+                VoucherNo = "JV-2026-0001",
+                VoucherType = VoucherType.JV,
+                PostingDate = new DateOnly(2026, 7, 1),
+                Narration = "Opening institutional capital & initial cash/bank balances",
+                TotalDebit = 1_000_000m,
+                TotalCredit = 1_000_000m,
+                Status = VoucherStatus.Posted,
+                PostedBy = "system",
+                Lines = new List<VoucherLine>
+                {
+                    new() { TenantId = DbSeeder.DefaultTenantId, AccountId = bank1020.Id, Debit = 1_000_000m, Credit = 0m, Memo = "Opening Cash at Bank" },
+                    new() { TenantId = DbSeeder.DefaultTenantId, AccountId = cap3010.Id, Debit = 0m, Credit = 1_000_000m, Memo = "Institutional Capital" }
+                }
+            });
+            db.Vouchers.Add(new Voucher
+            {
+                TenantId = DbSeeder.DefaultTenantId,
+                BranchId = b1.Id,
+                VoucherNo = "RV-2026-0099",
+                VoucherType = VoucherType.RV,
+                PostingDate = new DateOnly(2026, 12, 10),
+                Narration = "Unrelated Loan/Savings 1020 posting",
+                TotalDebit = 50_000m,
+                TotalCredit = 50_000m,
+                Status = VoucherStatus.Posted,
+                PostedBy = "loan-user",
+                Lines = new List<VoucherLine>
+                {
+                    new() { TenantId = DbSeeder.DefaultTenantId, AccountId = bank1020.Id, Debit = 50_000m, Credit = 0m, Memo = "Bank receipt" },
+                    new() { TenantId = DbSeeder.DefaultTenantId, AccountId = cap3010.Id, Debit = 0m, Credit = 50_000m, Memo = "Offset" }
+                }
+            });
+            await db.SaveChangesAsync();
+
+            Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-9001", "Motijheel", IsVerified: true))).Success);
+            Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Dutch-Bangla Bank PLC", "1151-9002", "Gulshan", IsVerified: true))).Success);
+
+            var before = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+            Assert.Equal(0m, before.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+            Assert.Equal(0m, before.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+            Assert.Equal(1_050_000m, before.GlBankBalance);
+            Assert.Equal(0m, before.AllocatedSubledgerBalance);
+            Assert.Equal(1_050_000m, before.UnallocatedReconciliationBalance);
+            Assert.Empty(before.Transactions);
+
+            // Deposit 20,000 into BNK-01 with remarks containing BNK-02's bank name -> must NOT affect BNK-02!
+            var dep = await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                "Deposit", "BNK-01", null, 20_000m, new DateOnly(2026, 12, 20), "Note mentioning Dutch-Bangla Bank PLC"));
+            Assert.True(dep.Success);
+
+            var after = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+            Assert.Equal(20_000m, after.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+            Assert.Equal(0m, after.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+            Assert.Equal(1_070_000m, after.GlBankBalance);
+            Assert.Equal(20_000m, after.AllocatedSubledgerBalance);
+            Assert.Equal(1_050_000m, after.UnallocatedReconciliationBalance);
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
+
+    [Fact]
+    public async Task BankTransactions_InterBankTransferReversal_RestoresBothBankBalances_And_ReconcilesGl()
+    {
+        var (isoConn, b1, _, _, _, _, _) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            var makerCtx = new StubTenantContext { UserName = "bk-maker", UserRole = AppRoles.Accountant };
+            Guid trfVoucherId;
+
+            await using (var db = new AppDbContext(opts, makerCtx))
+            {
+                var svc = new AccountingService(db, makerCtx);
+                Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-7001", "Motijheel", IsVerified: true))).Success);
+                Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Dutch-Bangla Bank PLC", "1151-7002", "Gulshan", IsVerified: true))).Success);
+
+                Assert.True((await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                    "Deposit", "BNK-01", null, 10_000m, new DateOnly(2026, 12, 18), "Initial verified deposit"))).Success);
+
+                var trf = await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                    "Transfer", "BNK-01", "BNK-02", 4_000m, new DateOnly(2026, 12, 19), "Fund shift"));
+                Assert.True(trf.Success);
+                trfVoucherId = trf.VoucherId!.Value;
+
+                var mid = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+                Assert.Equal(6_000m, mid.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+                Assert.Equal(4_000m, mid.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+                Assert.Equal(10_000m, mid.GlBankBalance);
+                Assert.Equal(10_000m, mid.AllocatedSubledgerBalance);
+                Assert.Equal(0m, mid.UnallocatedReconciliationBalance);
+            }
+
+            // Checker reverses the Inter-Bank Transfer -> BNK-01 must restore to 10,000 and BNK-02 to 0
+            var checkerCtx = new StubTenantContext { UserName = "bk-checker", UserRole = AppRoles.Admin };
+            await using (var db = new AppDbContext(opts, checkerCtx))
+            {
+                var svc = new AccountingService(db, checkerCtx);
+                var rev = await svc.ReverseVoucherAsync(trfVoucherId, new ReverseVoucherRequest("Transfer entered in error"));
                 Assert.True(rev.Success);
 
-                var stateRev = await audSvc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
-                Assert.Equal(-700m, stateRev.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+                var afterRev = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+                Assert.Equal(10_000m, afterRev.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+                Assert.Equal(0m, afterRev.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+                Assert.Equal(10_000m, afterRev.GlBankBalance);
+                Assert.Equal(10_000m, afterRev.AllocatedSubledgerBalance);
+                Assert.Equal(0m, afterRev.UnallocatedReconciliationBalance);
             }
         }
         finally

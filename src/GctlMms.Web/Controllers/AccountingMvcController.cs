@@ -439,6 +439,51 @@ public class AccountingMvcController : Controller
         return RedirectToAction(nameof(Index), new { tab = "bank" });
     }
 
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    public async Task<IActionResult> CreateBankAccount(
+        Guid branchId,
+        string bankName,
+        string accountNo,
+        string branchSub,
+        bool isVerified = false,
+        CancellationToken ct = default)
+    {
+        var result = await _accounting.CreateBankAccountAsync(
+            new CreateBankAccountRequest(branchId, bankName, accountNo, branchSub, isVerified),
+            ct);
+
+        if (!result.Success)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "bank" });
+        }
+
+        TempData["Success"] = isVerified
+            ? $"Bank account registered and verified ({result.Code})."
+            : $"Bank account registered as Pending Verification ({result.Code}).";
+        return RedirectToAction(nameof(Index), new { tab = "bank" });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    public async Task<IActionResult> VerifyBankAccount(Guid bankAccountId, CancellationToken ct = default)
+    {
+        var result = await _accounting.VerifyBankAccountAsync(bankAccountId, ct);
+        if (!result.Success)
+        {
+            if (result.StatusCode == 403) return Forbid();
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "bank" });
+        }
+
+        TempData["Success"] = $"Bank account verified ({result.Code}) and enabled for financial posting.";
+        return RedirectToAction(nameof(Index), new { tab = "bank" });
+    }
+
     public async Task<IActionResult> Statements()
     {
         ViewData["Title"] = "Financial Statements (Trial Balance, Balance Sheet & Cash Book)";

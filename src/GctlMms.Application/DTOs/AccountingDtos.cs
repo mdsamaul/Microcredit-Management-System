@@ -321,14 +321,33 @@ public record PostBankTransactionRequest(
     bool SaveAsDraft = false
 );
 
+public record CreateBankAccountRequest(
+    Guid BranchId,
+    string BankName,
+    string AccountNo,
+    string BranchSub,
+    bool IsVerified = false
+);
+
+public record BankAccountOperationResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    Guid? BankAccountId = null,
+    string? Code = null
+);
+
 public record BankAccountSummaryDto(
+    Guid Id,
     string Code,
     string BankName,
     string AccountNo,
     string BranchSub,
     string BranchCode,
     Guid BranchId,
-    decimal Balance
+    decimal Balance,
+    bool IsVerified,
+    bool IsActive
 );
 
 public record BankTransactionRowDto(
@@ -362,6 +381,9 @@ public record BankTransactionsResultDto(
     int Page,
     int PageSize,
     int TotalPages,
+    decimal GlBankBalance,
+    decimal AllocatedSubledgerBalance,
+    decimal UnallocatedReconciliationBalance,
     List<BankAccountSummaryDto> BankAccounts,
     List<BankTransactionRowDto> Transactions,
     List<CashBookBranchOptionDto> Branches

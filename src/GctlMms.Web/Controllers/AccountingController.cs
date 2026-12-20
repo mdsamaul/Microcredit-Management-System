@@ -358,6 +358,42 @@ public class AccountingController : ControllerBase
         });
     }
 
+    [HttpPost("bank-accounts")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    public async Task<IActionResult> CreateBankAccount([FromBody] CreateBankAccountRequest req, CancellationToken ct = default)
+    {
+        var result = await _accounting.CreateBankAccountAsync(req, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                404 => NotFound(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new { id = result.BankAccountId, code = result.Code });
+    }
+
+    [HttpPost("bank-accounts/{id:guid}/verify")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    public async Task<IActionResult> VerifyBankAccount(Guid id, CancellationToken ct = default)
+    {
+        var result = await _accounting.VerifyBankAccountAsync(id, ct);
+        if (!result.Success)
+        {
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                404 => NotFound(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
+        }
+
+        return Ok(new { id = result.BankAccountId, code = result.Code });
+    }
+
     [HttpGet("trial-balance")]
     public async Task<IActionResult> GetTrialBalance()
     {

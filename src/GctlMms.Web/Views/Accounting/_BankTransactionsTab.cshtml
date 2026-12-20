@@ -24,17 +24,81 @@
     </div>
 }
 
+@{
+    var verifiedBanks = bk.BankAccounts.Where(b => b.IsVerified && b.IsActive).ToList();
+}
+
+<div class="mms-card mb-3 d-print-none" id="bkReconciliationCard">
+    <div class="mms-card-body py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div class="d-flex flex-wrap gap-4 align-items-center">
+            <div>
+                <div class="xsmall text-muted fw-semibold">GL 1020 Control Balance</div>
+                <div class="fw-bold" id="bkGlBalance">&#2547; @bk.GlBankBalance.ToString("N2")</div>
+            </div>
+            <div>
+                <div class="xsmall text-muted fw-semibold">Allocated Bank Subledger</div>
+                <div class="fw-bold text-primary" id="bkSubledgerBalance">&#2547; @bk.AllocatedSubledgerBalance.ToString("N2")</div>
+            </div>
+            <div>
+                <div class="xsmall text-muted fw-semibold">Reconciliation Pending (Unallocated)</div>
+                <div class="fw-bold @(bk.UnallocatedReconciliationBalance != 0m ? "text-warning" : "text-success")" id="bkUnallocatedBalance">&#2547; @bk.UnallocatedReconciliationBalance.ToString("N2")</div>
+            </div>
+        </div>
+        @if (bk.UnallocatedReconciliationBalance != 0m)
+        {
+            <span class="badge bg-warning-subtle text-warning border border-warning-subtle">
+                <i class="fa-solid fa-scale-unbalanced me-1"></i>Unallocated GL 1020 balance pending bank verification
+            </span>
+        }
+        else
+        {
+            <span class="badge bg-success-subtle text-success border border-success-subtle">
+                <i class="fa-solid fa-check-double me-1"></i>GL 1020 &amp; Bank Subledger Reconciled
+            </span>
+        }
+    </div>
+</div>
+
 <div class="row g-3 mb-3 d-print-none" id="bkAccountsRow">
-    @foreach (var b in bk.BankAccounts)
+    @if (bk.BankAccounts.Any())
     {
-        <div class="col-md-4">
-            <div class="kpi-card kpi-blue h-100">
-                <div>
-                    <div class="kpi-label">@b.BankName</div>
-                    <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
-                    <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub</div>
+        foreach (var b in bk.BankAccounts)
+        {
+            <div class="col-md-4">
+                <div class="kpi-card kpi-blue h-100">
+                    <div>
+                        <div class="kpi-label d-flex align-items-center gap-2">
+                            <span>@b.BankName</span>
+                            @if (b.IsVerified)
+                            {
+                                <span class="badge bg-success-subtle text-success" style="font-size:0.65rem;">Verified</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-warning-subtle text-warning" style="font-size:0.65rem;">Pending Verification</span>
+                            }
+                        </div>
+                        <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
+                        <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub (@b.BranchCode)</div>
+                        @if (!b.IsVerified && Model.CanPost)
+                        {
+                            <form asp-controller="AccountingMvc" asp-action="VerifyBankAccount" method="post" class="mt-2">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="bankAccountId" value="@b.Id" />
+                                <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">Verify Account</button>
+                            </form>
+                        }
+                    </div>
+                    <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
                 </div>
-                <div class="kpi-icon"><i class="fa-solid fa-building-columns"></i></div>
+            </div>
+        }
+    }
+    else
+    {
+        <div class="col-12">
+            <div class="alert alert-info mb-0 py-2 small" role="status">
+                <i class="fa-solid fa-circle-info me-1"></i>No institutional bank accounts registered yet. Register and verify a bank account below before posting bank transactions.
             </div>
         </div>
     }
@@ -56,19 +120,33 @@
                 </div>
                 <div class="mb-2">
                     <label class="form-label small fw-semibold" for="bt-acct">Primary Bank Account</label>
-                    <select name="primaryBankCode" id="bt-acct" class="form-select form-select-sm">
-                        @foreach (var b in bk.BankAccounts)
+                    <select name="primaryBankCode" id="bt-acct" class="form-select form-select-sm" disabled="@(!verifiedBanks.Any())">
+                        @if (verifiedBanks.Any())
                         {
-                            <option value="@b.Code">@b.BankName (@b.BranchCode)</option>
+                            foreach (var b in verifiedBanks)
+                            {
+                                <option value="@b.Code">@b.BankName (@b.BranchCode)</option>
+                            }
+                        }
+                        else
+                        {
+                            <option value="">No verified bank accounts</option>
                         }
                     </select>
                 </div>
                 <div class="mb-2 d-none" id="bt-to-wrap">
                     <label class="form-label small fw-semibold" for="bt-to">Destination Bank Account</label>
-                    <select name="destBankCode" id="bt-to" class="form-select form-select-sm">
-                        @foreach (var b in bk.BankAccounts)
+                    <select name="destBankCode" id="bt-to" class="form-select form-select-sm" disabled="@(!verifiedBanks.Any())">
+                        @if (verifiedBanks.Any())
                         {
-                            <option value="@b.Code">@b.BankName (@b.BranchCode)</option>
+                            foreach (var b in verifiedBanks)
+                            {
+                                <option value="@b.Code">@b.BankName (@b.BranchCode)</option>
+                            }
+                        }
+                        else
+                        {
+                            <option value="">No verified bank accounts</option>
                         }
                     </select>
                 </div>
@@ -91,11 +169,47 @@
                     <input id="bt-rem" type="text" name="remarks" maxlength="400" class="form-control form-control-sm" placeholder="Cheque / Deposit Slip No" required />
                 </div>
                 <div class="d-flex gap-2">
-                    <button type="submit" class="btn btn-navy btn-sm flex-fill" disabled="@(!Model.CanPost)">Post Bank Transaction</button>
-                    <button type="submit" name="saveAsDraft" value="true" class="btn btn-outline-secondary btn-sm" disabled="@(!Model.CanPost)">Save Draft</button>
+                    <button type="submit" class="btn btn-navy btn-sm flex-fill" disabled="@(!Model.CanPost || !verifiedBanks.Any())">Post Bank Transaction</button>
+                    <button type="submit" name="saveAsDraft" value="true" class="btn btn-outline-secondary btn-sm" disabled="@(!Model.CanPost || !verifiedBanks.Any())">Save Draft</button>
                 </div>
             </div>
         </form>
+
+        @if (Model.CanPost)
+        {
+            <form id="bank-account-form" asp-controller="AccountingMvc" asp-action="CreateBankAccount" method="post" class="mms-card mt-3">
+                @Html.AntiForgeryToken()
+                <div class="mms-card-header bg-light"><h6 class="mb-0">Register Bank Account</h6></div>
+                <div class="mms-card-body">
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold" for="ba-branch">Branch *</label>
+                        <select name="branchId" id="ba-branch" class="form-select form-select-sm" required>
+                            @foreach (var br in bk.Branches)
+                            {
+                                <option value="@br.Id">@br.BranchCode — @br.NameEn</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold" for="ba-name">Bank Name *</label>
+                        <input id="ba-name" type="text" name="bankName" maxlength="150" class="form-control form-control-sm" placeholder="e.g., Sonali Bank PLC" required />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold" for="ba-no">Account Number *</label>
+                        <input id="ba-no" type="text" name="accountNo" maxlength="64" class="form-control form-control-sm" placeholder="Verified institutional A/C no" required />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold" for="ba-sub">Bank Branch / Sub-Branch *</label>
+                        <input id="ba-sub" type="text" name="branchSub" maxlength="150" class="form-control form-control-sm" placeholder="e.g., Motijheel Corporate Br." required />
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" name="isVerified" value="true" id="ba-verified" />
+                        <label class="form-check-label small" for="ba-verified">Verified institutional details</label>
+                    </div>
+                    <button type="submit" class="btn btn-outline-navy btn-sm w-100">Add Bank Account</button>
+                </div>
+            </form>
+        }
     </div>
 
     <div class="col-lg-8">

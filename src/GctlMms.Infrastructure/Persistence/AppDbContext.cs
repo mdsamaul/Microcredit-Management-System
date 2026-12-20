@@ -39,6 +39,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<ChartOfAccount> ChartOfAccounts => Set<ChartOfAccount>();
     public DbSet<Voucher> Vouchers => Set<Voucher>();
     public DbSet<VoucherLine> VoucherLines => Set<VoucherLine>();
+    public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
+    public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<Samity> Samities => Set<Samity>();
     public DbSet<SamityMember> SamityMembers => Set<SamityMember>();
@@ -495,6 +497,42 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.HasIndex(x => new { x.AccountId, x.VoucherId });
             e.HasOne(x => x.Voucher).WithMany(v => v.Lines).HasForeignKey(x => x.VoucherId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Account).WithMany(a => a.VoucherLines).HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // BankAccount Configuration (Persisted Bank Subledger)
+        builder.Entity<BankAccount>(e =>
+        {
+            e.ToTable("BankAccounts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Code).HasMaxLength(32).IsRequired();
+            e.Property(x => x.BankName).HasMaxLength(150).IsRequired();
+            e.Property(x => x.AccountNo).HasMaxLength(64).IsRequired();
+            e.Property(x => x.BranchSub).HasMaxLength(150).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique().HasFilter("[IsDeleted] = 0");
+            e.HasIndex(x => new { x.TenantId, x.AccountNo }).IsUnique().HasFilter("[IsDeleted] = 0");
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.ChartOfAccount).WithMany().HasForeignKey(x => x.ChartOfAccountId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // BankTransaction Configuration (Bank Subledger Journal)
+        builder.Entity<BankTransaction>(e =>
+        {
+            e.ToTable("BankTransactions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TxType).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Remarks).HasMaxLength(400).IsRequired();
+            e.Property(x => x.Debit).HasPrecision(18, 2);
+            e.Property(x => x.Credit).HasPrecision(18, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+
+            e.HasIndex(x => new { x.TenantId, x.BankAccountId, x.PostingDate });
+            e.HasIndex(x => new { x.TenantId, x.VoucherId });
+            e.HasOne(x => x.BankAccount).WithMany(b => b.Transactions).HasForeignKey(x => x.BankAccountId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Voucher).WithMany().HasForeignKey(x => x.VoucherId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.CounterpartyBankAccount).WithMany().HasForeignKey(x => x.CounterpartyBankAccountId).OnDelete(DeleteBehavior.NoAction);
         });
 
         // RolePermission Configuration

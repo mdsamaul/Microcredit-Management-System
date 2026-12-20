@@ -499,6 +499,7 @@ public class AccountingBrowserQaTests
         await LoginAsync(page);
 
         await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=bank", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#bkReconciliationCard", new PageWaitForSelectorOptions { Timeout = 10000 });
         await page.WaitForSelectorAsync("#bkAccountsRow", new PageWaitForSelectorOptions { Timeout = 10000 });
         await page.WaitForSelectorAsync("#bkHistoryHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
 
