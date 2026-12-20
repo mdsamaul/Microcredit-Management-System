@@ -35,6 +35,7 @@ public class AccountingMvcController : Controller
         string? txType = null,
         string? fiscalYear = null,
         bool includeZero = false,
+        DateOnly? asOfDate = null,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,
         string? search = null,
@@ -176,6 +177,23 @@ public class AccountingMvcController : Controller
             ViewBag.Branches = new List<Branch>();
             ViewBag.Vouchers = new List<Voucher>();
             ViewBag.OrgName = tbResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
+
+        if (activeTab == "balance-sheet")
+        {
+            var bsResult = await _accounting.GetBalanceSheetAsync(
+                new BalanceSheetFilterRequest(branchId, fiscalYear, asOfDate, includeZero), ct);
+            if (!bsResult.Success && bsResult.StatusCode == 403)
+                return Forbid();
+
+            ViewBag.BalanceSheetVm = new BalanceSheetPageViewModel { Data = bsResult };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = bsResult.OrgName;
             return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
         }
 
