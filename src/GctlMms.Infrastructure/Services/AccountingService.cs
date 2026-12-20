@@ -884,6 +884,14 @@ public class AccountingService : IAccountingService
                 return new VoucherOperationResultDto(false, $"Only Draft vouchers can be edited (current status: {voucher.Status}).", 400);
             }
 
+            var hasBankSubledger = await _db.BankTransactions.AsNoTracking()
+                .AnyAsync(bt => bt.TenantId == _tenant.TenantId && bt.VoucherId == voucher.Id, ct);
+            if (hasBankSubledger)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Draft vouchers linked to bank subledger transactions cannot be edited directly. Create a new bank transaction instead.", 400);
+            }
+
             voucher.BranchId = request.BranchId;
             voucher.VoucherType = request.VoucherType;
             voucher.PostingDate = request.PostingDate.HasValue && request.PostingDate.Value != default

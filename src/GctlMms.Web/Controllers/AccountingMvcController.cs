@@ -148,6 +148,7 @@ public class AccountingMvcController : Controller
                 Data = bkResult,
                 CanPost = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier),
                 CanReverse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant),
+                CanManageBankAccounts = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant),
                 CurrentActor = _tenant.UserName ?? "system"
             };
             ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();

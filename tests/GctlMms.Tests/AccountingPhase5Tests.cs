@@ -381,6 +381,168 @@ public class AccountingPhase5Tests
                 Assert.Equal(10_000m, afterRev.GlBankBalance);
                 Assert.Equal(10_000m, afterRev.AllocatedSubledgerBalance);
                 Assert.Equal(0m, afterRev.UnallocatedReconciliationBalance);
+
+                // Repeated reversal of the original voucher and reversal of the reversing voucher are both rejected
+                var repOrig = await svc.ReverseVoucherAsync(trfVoucherId, new ReverseVoucherRequest("Duplicate reversal"));
+                Assert.False(repOrig.Success);
+                Assert.Equal(400, repOrig.StatusCode);
+
+                var repRev = await svc.ReverseVoucherAsync(rev.VoucherId!.Value, new ReverseVoucherRequest("Reverse the reversal"));
+                Assert.False(repRev.Success);
+                Assert.Equal(400, repRev.StatusCode);
+
+                var afterRep = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+                Assert.Equal(10_000m, afterRep.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+                Assert.Equal(0m, afterRep.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+                Assert.Equal(3, await db.Vouchers.CountAsync());
+                Assert.Equal(5, await db.BankTransactions.CountAsync());
+            }
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
+
+    [Fact]
+    public async Task BankTransactions_DraftEditProtection_OrdinaryDraftEditable_And_BankAccountAuthorization()
+    {
+        var (isoConn, b1, _, _, cash1010, bank1020, cap3010) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            var ctx = new StubTenantContext { UserName = "bk-admin", UserRole = AppRoles.Admin };
+            await using var db = new AppDbContext(opts, ctx);
+            var svc = new AccountingService(db, ctx);
+
+            var acc1 = await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-8888", "Motijheel", IsVerified: true));
+            Assert.True(acc1.Success);
+
+            // Duplicate AccountNo rejected (400)
+            var dupAcc = await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-8888", "Another Br", IsVerified: true));
+            Assert.False(dupAcc.Success);
+            Assert.Equal(400, dupAcc.StatusCode);
+
+            // 1. Draft Voucher linked to BankTransaction cannot be edited via UpdateDraftVoucherAsync (400)
+            var bkDraft = await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                "Deposit", "BNK-01", null, 5000m, new DateOnly(2026, 12, 18), "Bank draft", null, SaveAsDraft: true));
+            Assert.True(bkDraft.Success);
+            var bkDraftId = bkDraft.VoucherId!.Value;
+
+            var editAttempt = await svc.UpdateDraftVoucherAsync(bkDraftId, new CreateVoucherRequest(
+                b1.Id,
+                VoucherType.CV,
+                new DateOnly(2026, 12, 19),
+                "Tampered amount",
+                null,
+                new List<VoucherLineInput>
+                {
+                    new(bank1020.Id, 9000m, 0m, "Tampered Dr"),
+                    new(cash1010.Id, 0m, 9000m, "Tampered Cr")
+                }));
+            Assert.False(editAttempt.Success);
+            Assert.Equal(400, editAttempt.StatusCode);
+
+            // Verify API endpoint also returns 400 and all entities remain unchanged
+            var api = new AccountingController(db, ctx, svc);
+            var apiEditRes = await api.UpdateDraftVoucher(bkDraftId, new CreateVoucherRequest(
+                b1.Id, VoucherType.CV, new DateOnly(2026, 12, 19), "Tampered API", null,
+                new List<VoucherLineInput> { new(bank1020.Id, 9000m, 0m, "Dr"), new(cash1010.Id, 0m, 9000m, "Cr") }));
+            Assert.IsType<BadRequestObjectResult>(apiEditRes);
+
+            var unchangedVoucher = await db.Vouchers.AsNoTracking().Include(v => v.Lines).FirstAsync(v => v.Id == bkDraftId);
+            Assert.Equal(5000m, unchangedVoucher.TotalDebit);
+            Assert.Equal(5000m, unchangedVoucher.TotalCredit);
+            Assert.All(unchangedVoucher.Lines, l => Assert.Equal(5000m, l.Debit > 0 ? l.Debit : l.Credit));
+            var unchangedBt = await db.BankTransactions.AsNoTracking().SingleAsync(bt => bt.VoucherId == bkDraftId);
+            Assert.Equal(5000m, unchangedBt.Debit);
+
+            // 2. Ordinary Draft Voucher without BankTransactions remains editable
+            var ordDraft = await svc.SaveDraftVoucherAsync(new CreateVoucherRequest(
+                b1.Id, VoucherType.JV, new DateOnly(2026, 12, 18), "Ordinary draft", null,
+                new List<VoucherLineInput>
+                {
+                    new(cash1010.Id, 1000m, 0m, "Dr"),
+                    new(cap3010.Id, 0m, 1000m, "Cr")
+                }));
+            Assert.True(ordDraft.Success);
+
+            var ordEdit = await svc.UpdateDraftVoucherAsync(ordDraft.VoucherId!.Value, new CreateVoucherRequest(
+                b1.Id, VoucherType.JV, new DateOnly(2026, 12, 19), "Updated ordinary draft", null,
+                new List<VoucherLineInput>
+                {
+                    new(cash1010.Id, 2500m, 0m, "Dr updated"),
+                    new(cap3010.Id, 0m, 2500m, "Cr updated")
+                }));
+            Assert.True(ordEdit.Success);
+            Assert.Equal(2500m, ordEdit.TotalDebit);
+
+            // 3. Cashier is excluded from CreateBankAccount & VerifyBankAccount [Authorize(Roles)] on API and MVC
+            var apiCreateAttr = typeof(AccountingController).GetMethod(nameof(AccountingController.CreateBankAccount))!
+                .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+                .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Single();
+            var apiVerifyAttr = typeof(AccountingController).GetMethod(nameof(AccountingController.VerifyBankAccount))!
+                .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+                .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Single();
+            var mvcCreateAttr = typeof(AccountingMvcController).GetMethod(nameof(AccountingMvcController.CreateBankAccount))!
+                .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+                .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Single();
+            var mvcVerifyAttr = typeof(AccountingMvcController).GetMethod(nameof(AccountingMvcController.VerifyBankAccount))!
+                .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+                .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().Single();
+
+            foreach (var attr in new[] { apiCreateAttr, apiVerifyAttr, mvcCreateAttr, mvcVerifyAttr })
+            {
+                Assert.DoesNotContain(AppRoles.Cashier, attr.Roles!, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains(AppRoles.Admin, attr.Roles!, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains(AppRoles.Accountant, attr.Roles!, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
+
+    [Fact]
+    public async Task BankTransactions_ConcurrentSameBankTransfer_PreventsOverdraft()
+    {
+        var (isoConn, b1, _, _, _, _, _) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            var initCtx = new StubTenantContext { UserName = "bk-init", UserRole = AppRoles.Admin };
+            await using (var db = new AppDbContext(opts, initCtx))
+            {
+                var svc = new AccountingService(db, initCtx);
+                Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Sonali Bank PLC", "0104-5551", "Motijheel", IsVerified: true))).Success);
+                Assert.True((await svc.CreateBankAccountAsync(new CreateBankAccountRequest(b1.Id, "Dutch-Bangla Bank PLC", "1151-5552", "Gulshan", IsVerified: true))).Success);
+                Assert.True((await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                    "Deposit", "BNK-01", null, 1000m, new DateOnly(2026, 12, 18), "Seed balance"))).Success);
+            }
+
+            async Task<VoucherOperationResultDto> ConcurrentTransfer(int i)
+            {
+                var ctx = new StubTenantContext { UserName = $"bk-trf-{i}", UserRole = AppRoles.Accountant };
+                await using var db = new AppDbContext(opts, ctx);
+                var svc = new AccountingService(db, ctx);
+                return await svc.PostBankTransactionAsync(new PostBankTransactionRequest(
+                    "Transfer", "BNK-01", "BNK-02", 700m, new DateOnly(2026, 12, 19), $"Concurrent transfer {i}"));
+            }
+
+            var results = await Task.WhenAll(ConcurrentTransfer(1), ConcurrentTransfer(2));
+            Assert.Equal(1, results.Count(r => r.Success));
+            Assert.Equal(1, results.Count(r => !r.Success));
+
+            await using (var db = new AppDbContext(opts, initCtx))
+            {
+                var svc = new AccountingService(db, initCtx);
+                var state = await svc.GetBankTransactionsAsync(new BankTransactionFilterRequest());
+                Assert.Equal(300m, state.BankAccounts.First(b => b.Code == "BNK-01").Balance);
+                Assert.Equal(700m, state.BankAccounts.First(b => b.Code == "BNK-02").Balance);
+                Assert.Equal(1000m, state.GlBankBalance);
+                Assert.Equal(1000m, state.AllocatedSubledgerBalance);
+                Assert.Equal(0m, state.UnallocatedReconciliationBalance);
             }
         }
         finally

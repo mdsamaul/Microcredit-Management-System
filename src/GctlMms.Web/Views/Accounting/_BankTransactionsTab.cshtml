@@ -80,7 +80,7 @@
                         </div>
                         <div class="kpi-value">&#2547; @b.Balance.ToString("N2")</div>
                         <div class="kpi-sub">A/C: @b.AccountNo &bull; @b.BranchSub (@b.BranchCode)</div>
-                        @if (!b.IsVerified && Model.CanPost)
+                        @if (!b.IsVerified && Model.CanManageBankAccounts)
                         {
                             <form asp-controller="AccountingMvc" asp-action="VerifyBankAccount" method="post" class="mt-2">
                                 @Html.AntiForgeryToken()
@@ -175,7 +175,7 @@
             </div>
         </form>
 
-        @if (Model.CanPost)
+        @if (Model.CanManageBankAccounts)
         {
             <form id="bank-account-form" asp-controller="AccountingMvc" asp-action="CreateBankAccount" method="post" class="mms-card mt-3">
                 @Html.AntiForgeryToken()
