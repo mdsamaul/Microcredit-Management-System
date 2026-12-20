@@ -42,6 +42,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
     public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<AuditExceptionReview> AuditExceptionReviews => Set<AuditExceptionReview>();
     public DbSet<Samity> Samities => Set<Samity>();
     public DbSet<SamityMember> SamityMembers => Set<SamityMember>();
     public DbSet<SmsReminderLog> SmsReminderLogs => Set<SmsReminderLog>();
@@ -545,6 +546,24 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.ModuleTitle).HasMaxLength(120).IsRequired();
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.RoleName, x.ModuleKey }).IsUnique();
+        });
+
+        builder.Entity<AuditExceptionReview>(e =>
+        {
+            e.ToTable("AuditExceptionReviews");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ExceptionKey).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ExceptionType).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Severity).HasMaxLength(16).IsRequired();
+            e.Property(x => x.RefId).HasMaxLength(64);
+            e.Property(x => x.FlaggedActor).HasMaxLength(120);
+            e.Property(x => x.Summary).HasMaxLength(500).IsRequired();
+            e.Property(x => x.ReviewedBy).HasMaxLength(120);
+            e.Property(x => x.ReviewNotes).HasMaxLength(1000);
+            e.Property(x => x.ResolutionHistory).HasMaxLength(4000);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.TenantId, x.ExceptionKey }).IsUnique().HasFilter("[IsDeleted] = 0");
+            e.HasIndex(x => new { x.TenantId, x.Status, x.BranchId });
         });
 
         builder.Entity<Samity>(e =>

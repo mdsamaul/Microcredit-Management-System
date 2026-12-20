@@ -1,0 +1,399 @@
+@model GctlMms.Web.Models.AuditDashboardPageViewModel
+@{
+    var d = Model.Data;
+    var sec = Model.ActiveSection;
+    var branchParam = d.SelectedBranchId?.ToString() ?? string.Empty;
+    var fromParam = d.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = d.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-shield-halved text-primary me-2"></i>Internal Control &amp; Audit</h1>
+        <div class="page-subtitle">Searchable financial audit trail, segregation-of-duties checks, reversals &amp; exception review workflow</div>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary btn-sm" id="au-csv"
+           asp-controller="AuditMvc" asp-action="ExportCsv"
+           asp-route-branchId="@branchParam" asp-route-module="@d.SelectedModule"
+           asp-route-actorName="@d.SelectedActor" asp-route-search="@d.Search"
+           asp-route-fromDate="@fromParam" asp-route-toDate="@toParam"
+           asp-route-sensitiveOnly="@d.SensitiveOnly">
+            <i class="fa-solid fa-file-csv me-1"></i>Export CSV
+        </a>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print</button>
+    </div>
+</div>
+
+@if (TempData["Success"] is string okMsg)
+{
+    <div class="alert alert-success alert-dismissible fade show d-print-none" role="alert">
+        <i class="fa-solid fa-circle-check me-1"></i>@okMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+@if (TempData["Error"] is string errMsg)
+{
+    <div class="alert alert-danger alert-dismissible fade show d-print-none" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>@errMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+@if (!d.Success && !string.IsNullOrWhiteSpace(d.Error))
+{
+    <div class="alert alert-danger d-print-none" role="alert">@d.Error</div>
+}
+
+<div class="row g-3 mb-3 d-print-none" id="auditKpiRow">
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Events (Filtered)</div>
+                <div class="kpi-value">@d.TotalEvents</div>
+                <div class="kpi-sub">Immutable audit log</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-clipboard-list"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-green h-100">
+            <div>
+                <div class="kpi-label">Today (UTC)</div>
+                <div class="kpi-value">@d.TodayEvents</div>
+                <div class="kpi-sub">Active actors: @d.DistinctActors</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-calendar-day"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-amber h-100">
+            <div>
+                <div class="kpi-label">Sensitive Actions</div>
+                <div class="kpi-value">@d.SensitiveEvents</div>
+                <div class="kpi-sub">Reversals, approvals &amp; security</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-red h-100">
+            <div>
+                <div class="kpi-label">Open Exceptions</div>
+                <div class="kpi-value">@d.OpenExceptionsCount</div>
+                <div class="kpi-sub">Control &amp; SoD alerts</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-user-shield"></i></div>
+        </div>
+    </div>
+</div>
+
+<ul class="nav nav-tabs mb-3 d-print-none" id="auditTabs">
+    <li class="nav-item">
+        <a class="nav-link @(sec == "trail" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index" asp-route-section="trail" asp-route-branchId="@branchParam">Audit Trail (@d.TotalEvents)</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link @(sec == "exceptions" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index" asp-route-section="exceptions" asp-route-branchId="@branchParam">Control Exceptions (@d.Exceptions.Count)</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link @(sec == "users" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index" asp-route-section="users" asp-route-branchId="@branchParam">User Activity (@d.UserActivityReport.Count)</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link @(sec == "reversals" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index" asp-route-section="reversals" asp-route-branchId="@branchParam">Reversals (@d.ReversalReport.Count)</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link @(sec == "sod" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index" asp-route-section="sod" asp-route-branchId="@branchParam">SoD Checks (@d.IncompatiblePermissions.Count)</a>
+    </li>
+</ul>
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="auditFilterForm" method="get" asp-controller="AuditMvc" asp-action="Index" class="row g-2 align-items-end">
+            <input type="hidden" name="section" value="@sec" />
+            <div class="col-12 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="auBranchId">Branch</label>
+                @if (d.IsBranchLocked)
+                {
+                    var lockedBr = d.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBr?.Id ?? d.SelectedBranchId)" />
+                    <select id="auBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBr is not null ? $"{lockedBr.BranchCode} — {lockedBr.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="auBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in d.Branches)
+                        {
+                            <option value="@b.Id" selected="@(d.SelectedBranchId == b.Id)">@b.BranchCode — @b.NameEn</option>
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="auModule">Module</label>
+                <select id="auModule" name="module" class="form-select form-select-sm">
+                    <option value="">All Modules</option>
+                    @foreach (var m in d.ModuleOptions)
+                    {
+                        <option value="@m" selected="@(string.Equals(d.SelectedModule, m, StringComparison.OrdinalIgnoreCase))">@m</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="auActor">Actor</label>
+                <select id="auActor" name="actorName" class="form-select form-select-sm">
+                    <option value="">All Users</option>
+                    @foreach (var a in d.ActorOptions)
+                    {
+                        <option value="@a" selected="@(string.Equals(d.SelectedActor, a, StringComparison.OrdinalIgnoreCase))">@a</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="auFrom">From</label>
+                <input id="auFrom" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="auTo">To</label>
+                <input id="auTo" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-12 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="auSearch">Search</label>
+                <input id="auSearch" type="text" name="search" value="@d.Search" class="form-control form-control-sm" placeholder="Ref, action..." />
+            </div>
+            <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="auSensitive" name="sensitiveOnly" value="true" checked="@d.SensitiveOnly" />
+                    <label class="form-check-label xsmall" for="auSensitive">Sensitive Actions Only</label>
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                    <a asp-controller="AuditMvc" asp-action="Index" asp-route-section="@sec" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+@if (sec == "trail")
+{
+    <div class="mms-card">
+        <div class="mms-card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0" id="auditMainHeader">System &amp; Financial Audit Trail</h6>
+            <span class="xsmall text-muted">Showing @d.TrailRows.Count of @d.TotalEvents</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Time (UTC)</th>
+                        <th>Module</th>
+                        <th>Action</th>
+                        <th>Reference</th>
+                        <th>Details</th>
+                        <th>Branch</th>
+                        <th>By</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (d.TrailRows.Any())
+                    {
+                        foreach (var r in d.TrailRows)
+                        {
+                            <tr>
+                                <td class="small text-nowrap">@r.TimestampUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                                <td class="small">@r.Module</td>
+                                <td class="small fw-semibold @(r.IsSensitive ? "text-warning-emphasis" : "")">@r.Action</td>
+                                <td><code>@(r.RefId ?? "-")</code></td>
+                                <td class="xsmall text-muted">@r.Details</td>
+                                <td class="small">@r.BranchCode</td>
+                                <td class="small">@r.ActorName <span class="xsmall text-muted">(@r.ActorRole)</span></td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="7" class="text-center text-muted py-4">No audit events match the selected filters.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (d.TotalPages > 1)
+        {
+            <div class="mms-card-footer d-print-none d-flex justify-content-between align-items-center p-2 px-3 border-top">
+                <span class="xsmall text-muted">Page @d.Page of @d.TotalPages</span>
+                <div class="btn-group btn-group-sm">
+                    <a class="btn btn-outline-secondary @(d.Page <= 1 ? "disabled" : "")"
+                       asp-controller="AuditMvc" asp-action="Index" asp-route-section="trail"
+                       asp-route-branchId="@branchParam" asp-route-module="@d.SelectedModule"
+                       asp-route-actorName="@d.SelectedActor" asp-route-search="@d.Search"
+                       asp-route-fromDate="@fromParam" asp-route-toDate="@toParam"
+                       asp-route-sensitiveOnly="@d.SensitiveOnly" asp-route-page="@(d.Page - 1)">Prev</a>
+                    <a class="btn btn-outline-secondary @(d.Page >= d.TotalPages ? "disabled" : "")"
+                       asp-controller="AuditMvc" asp-action="Index" asp-route-section="trail"
+                       asp-route-branchId="@branchParam" asp-route-module="@d.SelectedModule"
+                       asp-route-actorName="@d.SelectedActor" asp-route-search="@d.Search"
+                       asp-route-fromDate="@fromParam" asp-route-toDate="@toParam"
+                       asp-route-sensitiveOnly="@d.SensitiveOnly" asp-route-page="@(d.Page + 1)">Next</a>
+                </div>
+            </div>
+        }
+    </div>
+}
+else if (sec == "exceptions")
+{
+    <div class="mms-card">
+        <div class="mms-card-header"><h6 class="mb-0" id="auditMainHeader">Internal Control Exceptions &amp; Review Workflow</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Severity</th>
+                        <th>Type</th>
+                        <th>Branch / Ref</th>
+                        <th>Summary</th>
+                        <th>Status</th>
+                        <th>Review</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (d.Exceptions.Any())
+                    {
+                        foreach (var ex in d.Exceptions)
+                        {
+                            var sevCls = ex.Severity == "High" ? "bg-danger-subtle text-danger" : "bg-warning-subtle text-warning";
+                            var stCls = ex.Status == "Resolved" ? "badge-active" : (ex.Status == "UnderReview" ? "badge-pending" : "badge-rejected");
+                            <tr>
+                                <td><span class="badge @sevCls">@ex.Severity</span></td>
+                                <td class="small fw-semibold">@ex.ExceptionType</td>
+                                <td class="small">@ex.BranchCode &bull; <code>@(ex.RefId ?? "-")</code></td>
+                                <td class="xsmall">
+                                    <div>@ex.Summary</div>
+                                    @if (!string.IsNullOrWhiteSpace(ex.ReviewNotes))
+                                    {
+                                        <div class="text-muted mt-1">Note (@ex.ReviewedBy): @ex.ReviewNotes</div>
+                                    }
+                                </td>
+                                <td><span class="status-badge @stCls">@ex.Status</span></td>
+                                <td class="d-print-none">
+                                    <form asp-controller="AuditMvc" asp-action="ReviewException" method="post" class="d-flex gap-1 align-items-center">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="exceptionKey" value="@ex.ExceptionKey" />
+                                        <input type="hidden" name="exceptionType" value="@ex.ExceptionType" />
+                                        <input type="hidden" name="severity" value="@ex.Severity" />
+                                        <input type="hidden" name="branchId" value="@ex.BranchId" />
+                                        <input type="hidden" name="refId" value="@ex.RefId" />
+                                        <input type="hidden" name="flaggedActor" value="@ex.FlaggedActor" />
+                                        <input type="hidden" name="summary" value="@ex.Summary" />
+                                        <select name="newStatus" class="form-select form-select-sm" style="width:115px;">
+                                            <option value="Open" selected="@(ex.Status == "Open")">Open</option>
+                                            <option value="UnderReview" selected="@(ex.Status == "UnderReview")">Under Review</option>
+                                            <option value="Resolved" selected="@(ex.Status == "Resolved")">Resolved</option>
+                                        </select>
+                                        <input type="text" name="reviewNotes" maxlength="1000" class="form-control form-control-sm" style="width:150px;" placeholder="Review note..." required />
+                                        <button type="submit" class="btn btn-navy btn-sm">Save</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="6" class="text-center text-muted py-4">No internal control exceptions detected.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else if (sec == "users")
+{
+    <div class="mms-card">
+        <div class="mms-card-header"><h6 class="mb-0" id="auditMainHeader">User Activity Audit Report</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead><tr><th>Actor</th><th>Role</th><th class="num-col">Total Events</th><th class="num-col">Sensitive Events</th><th>Last Activity (UTC)</th></tr></thead>
+                <tbody>
+                    @if (d.UserActivityReport.Any())
+                    {
+                        foreach (var u in d.UserActivityReport)
+                        {
+                            <tr>
+                                <td class="fw-semibold">@u.ActorName</td>
+                                <td class="small">@u.ActorRole</td>
+                                <td class="num-col">@u.TotalEvents</td>
+                                <td class="num-col fw-semibold text-warning-emphasis">@u.SensitiveEvents</td>
+                                <td class="small">@u.LastActivityUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="5" class="text-center text-muted py-4">No user activity recorded.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else if (sec == "reversals")
+{
+    <div class="mms-card">
+        <div class="mms-card-header"><h6 class="mb-0" id="auditMainHeader">Reversal &amp; Adjustment Report</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead><tr><th>Date</th><th>Voucher No</th><th>Branch</th><th class="num-col">Amount</th><th>Status</th><th>Posted By</th><th>Reason / Narration</th></tr></thead>
+                <tbody>
+                    @if (d.ReversalReport.Any())
+                    {
+                        foreach (var rv in d.ReversalReport)
+                        {
+                            <tr>
+                                <td class="small">@rv.PostingDate.ToString("yyyy-MM-dd")</td>
+                                <td><code>@rv.VoucherNo</code></td>
+                                <td class="small">@rv.BranchCode</td>
+                                <td class="num-col fw-semibold">&#2547; @rv.Amount.ToString("N2")</td>
+                                <td><span class="status-badge @(rv.Status == "Reversed" ? "badge-rejected" : "badge-active")">@rv.Status</span></td>
+                                <td class="small">@rv.PostedBy</td>
+                                <td class="xsmall text-muted">@(rv.Reason ?? rv.Narration)</td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="7" class="text-center text-muted py-4">No reversed or reversing vouchers found.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else
+{
+    <div class="mms-card">
+        <div class="mms-card-header"><h6 class="mb-0" id="auditMainHeader">Segregation of Duties (Incompatible Permissions)</h6></div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead><tr><th>Role</th><th>Rule</th><th>Description</th></tr></thead>
+                <tbody>
+                    @if (d.IncompatiblePermissions.Any())
+                    {
+                        foreach (var ip in d.IncompatiblePermissions)
+                        {
+                            <tr>
+                                <td class="fw-semibold">@ip.RoleName</td>
+                                <td><code>@ip.RuleCode</code></td>
+                                <td class="small">@ip.Description</td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="3" class="text-center text-success py-4"><i class="fa-solid fa-circle-check me-1"></i>No incompatible role permission combinations detected.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
