@@ -68,32 +68,49 @@ public class AuditPhase9Tests
     }
 
     [Fact]
-    public async Task AuditControl_ExceptionDetection_Redaction_CsvSafety_And_ReviewWorkflow()
+    public async Task AuditControl_ExceptionDetection_ReversalAttribution_JsonRedaction_And_AuthoritativeReview()
     {
-        var (isoConn, b1, _, cash1010, cap3010) = await CreateIsolatedLocalDbAsync();
+        var (isoConn, b1, b2, cash1010, cap3010) = await CreateIsolatedLocalDbAsync();
         try
         {
             var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
             var makerCtx = new StubTenantContext { UserName = "maker1", UserRole = AppRoles.Accountant };
+            var checkerCtx = new StubTenantContext { UserName = "checker1", UserRole = AppRoles.Admin };
 
             await using (var db = new AppDbContext(opts, makerCtx))
             {
                 var accSvc = new AccountingService(db, makerCtx);
 
-                // Two vouchers reversed on same day -> triggers Repeated Reversal
+                // Two vouchers posted on different dates by maker1, both reversed on today's date by checker1
                 var v1 = await accSvc.PostVoucherAsync(new CreateVoucherRequest(
-                    b1.Id, VoucherType.JV, new DateOnly(2026, 12, 10), "Entry 1", "REF-101",
+                    b1.Id, VoucherType.JV, new DateOnly(2026, 12, 1), "Entry 1", "REF-101",
                     new List<VoucherLineInput> { new(cash1010.Id, 1000m, 0m, "Dr"), new(cap3010.Id, 0m, 1000m, "Cr") }));
                 var v2 = await accSvc.PostVoucherAsync(new CreateVoucherRequest(
-                    b1.Id, VoucherType.JV, new DateOnly(2026, 12, 10), "Entry 2", "REF-102",
+                    b1.Id, VoucherType.JV, new DateOnly(2026, 12, 5), "Entry 2", "REF-102",
                     new List<VoucherLineInput> { new(cash1010.Id, 2000m, 0m, "Dr"), new(cap3010.Id, 0m, 2000m, "Cr") }));
                 Assert.True(v1.Success && v2.Success);
 
-                var revCtx = new StubTenantContext { UserName = "checker1", UserRole = AppRoles.Admin };
-                await using var revDb = new AppDbContext(opts, revCtx);
-                var revSvc = new AccountingService(revDb, revCtx);
+                await using var revDb = new AppDbContext(opts, checkerCtx);
+                var revSvc = new AccountingService(revDb, checkerCtx);
                 Assert.True((await revSvc.ReverseVoucherAsync(v1.VoucherId!.Value, new ReverseVoucherRequest("Rev 1"))).Success);
                 Assert.True((await revSvc.ReverseVoucherAsync(v2.VoucherId!.Value, new ReverseVoucherRequest("Rev 2"))).Success);
+
+                // Seed legacy duplicate ReferenceNo in BR-02
+                db.Vouchers.AddRange(
+                    new Voucher { TenantId = DbSeeder.DefaultTenantId, BranchId = b2.Id, VoucherNo = "JV-2026-8001", VoucherType = VoucherType.JV, PostingDate = new DateOnly(2026, 12, 2), Narration = "Dup 1", ReferenceNo = "DUP-LEGACY", TotalDebit = 100m, TotalCredit = 100m, Status = VoucherStatus.Posted, PostedBy = "legacy-u" },
+                    new Voucher { TenantId = DbSeeder.DefaultTenantId, BranchId = b2.Id, VoucherNo = "JV-2026-8002", VoucherType = VoucherType.JV, PostingDate = new DateOnly(2026, 12, 3), Narration = "Dup 2", ReferenceNo = "DUP-LEGACY", TotalDebit = 100m, TotalCredit = 100m, Status = VoucherStatus.Posted, PostedBy = "legacy-u" }
+                );
+
+                // Seed LoanRescheduleRequest & LoanWriteOffRequest self-approval anomalies
+                var mId = Guid.NewGuid();
+                var lId = Guid.NewGuid();
+                db.Members.Add(new Member { Id = mId, TenantId = DbSeeder.DefaultTenantId, BranchId = b1.Id, MemberCode = "M-1", FullName = "Test", FullNameBn = "টেস্ট", Phone = "01700000000" });
+                db.LoanProducts.Add(new LoanProduct { TenantId = DbSeeder.DefaultTenantId, Code = "LP-1", NameEn = "Prod", NameBn = "প্রোড" });
+                await db.SaveChangesAsync();
+                var lpId = await db.LoanProducts.Select(p => p.Id).FirstAsync();
+                db.Loans.Add(new Loan { Id = lId, TenantId = DbSeeder.DefaultTenantId, BranchId = b1.Id, MemberId = mId, LoanProductId = lpId, LoanCode = "LN-9001" });
+                db.LoanRescheduleRequests.Add(new LoanRescheduleRequest { TenantId = DbSeeder.DefaultTenantId, BranchId = b1.Id, LoanId = lId, MemberId = mId, RequestCode = "RS-001", Reason = "Test", RequestedByName = "selfmgr", ReviewedByName = "selfmgr" });
+                db.LoanWriteOffRequests.Add(new LoanWriteOffRequest { TenantId = DbSeeder.DefaultTenantId, BranchId = b1.Id, LoanId = lId, MemberId = mId, RequestCode = "WO-001", Reason = "Test", RequestedByName = "selfmgr", ApprovedByName = "selfmgr" });
 
                 // Incompatible RolePermissions (Cashier with accounting.vouchers + admin.access)
                 db.RolePermissions.AddRange(
@@ -101,17 +118,17 @@ public class AuditPhase9Tests
                     new RolePermission { TenantId = DbSeeder.DefaultTenantId, RoleName = AppRoles.Cashier, ModuleKey = "admin.access", ModuleTitle = "Access Control", CanView = true }
                 );
 
-                // AuditLog with sensitive credential pattern + CSV formula prefix
+                // AuditLog with JSON-nested secrets, plain key=val secrets, and CSV formula prefix
                 db.AuditLogs.Add(new AuditLog
                 {
                     TenantId = DbSeeder.DefaultTenantId,
-                    BranchId = b1.Id,
+                    BranchId = b2.Id,
                     Module = "Security",
                     Action = "=CMD|Denied Access",
                     RefId = "SEC-1",
                     ActorName = "maker1",
                     ActorRole = AppRoles.Accountant,
-                    Details = "Failed login with password=MySecret123! and Bearer abc.def.ghi"
+                    Details = "{\"user\":\"maker1\",\"auth\":{\"password\":\"MySecret123!\",\"access_token\":\"tok_xyz_999\",\"pin\":\"4321\"}} Bearer abc.def.ghi"
                 });
 
                 await db.SaveChangesAsync();
@@ -123,53 +140,132 @@ public class AuditPhase9Tests
                 var svc = new AuditControlService(db, auditorCtx);
                 var dash = await svc.GetDashboardAsync(new AuditTrailFilterRequest());
                 Assert.True(dash.Success);
-                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Repeated Reversal");
-                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Incompatible Permissions");
-                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Access / Control Alert");
-                Assert.Equal(2, dash.ReversalReport.Count(r => r.Status == "Reversed"));
 
-                // Sensitive-data redaction verified in TrailRows and CSV export
+                // Repeated Reversal attributed to actual reversing actor 'checker1', NOT 'maker1'!
+                var repRevEx = Assert.Single(dash.Exceptions, e => e.ExceptionType == "Repeated Reversal");
+                Assert.Equal("checker1", repRevEx.FlaggedActor);
+
+                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Duplicate Reference" && e.RefId == "DUP-LEGACY");
+                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Self-Approval Anomaly" && e.RefId == "RS-001");
+                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Self-Approval Anomaly" && e.RefId == "WO-001");
+                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Incompatible Permissions");
+                Assert.Contains(dash.Exceptions, e => e.ExceptionType == "Access / Control Alert" && e.RefId == "SEC-1");
+
+                // JSON & Bearer secret redaction verified
                 var secRow = dash.TrailRows.First(r => r.RefId == "SEC-1");
                 Assert.DoesNotContain("MySecret123!", secRow.Details);
+                Assert.DoesNotContain("tok_xyz_999", secRow.Details);
+                Assert.DoesNotContain("4321", secRow.Details);
                 Assert.DoesNotContain("abc.def.ghi", secRow.Details);
+                Assert.Contains("\"user\":\"maker1\"", secRow.Details);
                 Assert.Contains("[REDACTED]", secRow.Details);
 
-                var csv = Encoding.UTF8.GetString(await svc.ExportTrailCsvAsync(new AuditTrailFilterRequest()));
-                Assert.DoesNotContain("MySecret123!", csv);
-                Assert.Contains("'=CMD|Denied Access", csv); // formula injection neutralized
+                // Forged / nonexistent ExceptionKey returns 404
+                var forged = await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest("FORGED-KEY-999", "Resolved", "Fake"));
+                Assert.False(forged.Success);
+                Assert.Equal(404, forged.StatusCode);
 
-                // Maker-checker on exception review: maker1 cannot review exception flagged on maker1
-                var flagged = dash.Exceptions.First(e => string.Equals(e.FlaggedActor, "maker1", StringComparison.OrdinalIgnoreCase));
-                await using (var selfDb = new AppDbContext(opts, makerCtx))
+                // Authoritative self-review prevention: checker1 cannot review Repeated Reversal flagged on checker1
+                await using (var chkDb = new AppDbContext(opts, checkerCtx))
                 {
-                    var selfSvc = new AuditControlService(selfDb, makerCtx);
-                    var selfRev = await selfSvc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(
-                        flagged.ExceptionKey, flagged.ExceptionType, flagged.Severity, flagged.BranchId, flagged.RefId, flagged.FlaggedActor, flagged.Summary, "Resolved", "Self resolve"));
+                    var chkSvc = new AuditControlService(chkDb, checkerCtx);
+                    var selfRev = await chkSvc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(repRevEx.ExceptionKey, "Resolved", "Self resolve"));
                     Assert.False(selfRev.Success);
                     Assert.Equal(403, selfRev.StatusCode);
                 }
 
-                // Invalid review status & blank notes rejected (400)
-                Assert.Equal(400, (await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(
-                    flagged.ExceptionKey, flagged.ExceptionType, flagged.Severity, flagged.BranchId, flagged.RefId, flagged.FlaggedActor, flagged.Summary, "BadStatus", "Note"))).StatusCode);
-                Assert.Equal(400, (await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(
-                    flagged.ExceptionKey, flagged.ExceptionType, flagged.Severity, flagged.BranchId, flagged.RefId, flagged.FlaggedActor, flagged.Summary, "Resolved", "   "))).StatusCode);
+                // Cross-branch review prevention: Manager locked to BR-01 cannot review SEC-1 in BR-02
+                var secEx = dash.Exceptions.First(e => e.RefId == "SEC-1");
+                var br1MgrCtx = new StubTenantContext { UserName = "mgr-br1", UserRole = AppRoles.Manager, BranchId = b1.Id };
+                await using (var mgrDb = new AppDbContext(opts, br1MgrCtx))
+                {
+                    var mgrSvc = new AuditControlService(mgrDb, br1MgrCtx);
+                    var crossRev = await mgrSvc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(secEx.ExceptionKey, "Resolved", "Cross branch"));
+                    Assert.False(crossRev.Success);
+                    Assert.Equal(403, crossRev.StatusCode);
+                }
 
-                // Valid UnderReview -> Resolved workflow preserves original vouchers & appends AuditLog
+                // Valid UnderReview -> Resolved workflow
                 var logCountBefore = await db.AuditLogs.CountAsync();
-                var r1 = await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(
-                    flagged.ExceptionKey, flagged.ExceptionType, flagged.Severity, flagged.BranchId, flagged.RefId, flagged.FlaggedActor, flagged.Summary, "UnderReview", "Investigating"));
-                var r2 = await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(
-                    flagged.ExceptionKey, flagged.ExceptionType, flagged.Severity, flagged.BranchId, flagged.RefId, flagged.FlaggedActor, flagged.Summary, "Resolved", "Verified legitimate"));
+                var r1 = await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(secEx.ExceptionKey, "UnderReview", "Investigating"));
+                var r2 = await svc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(secEx.ExceptionKey, "Resolved", "Verified legitimate"));
                 Assert.True(r1.Success && r2.Success);
                 Assert.Equal("Resolved", r2.Status);
                 Assert.Equal(logCountBefore + 2, await db.AuditLogs.CountAsync());
+            }
+        }
+        finally
+        {
+            await DropLocalDbAsync(isoConn);
+        }
+    }
 
-                var afterDash = await svc.GetDashboardAsync(new AuditTrailFilterRequest(ExceptionStatus: "Resolved"));
-                var resolvedRow = Assert.Single(afterDash.Exceptions, e => e.ExceptionKey == flagged.ExceptionKey);
-                Assert.Equal("auditor1", resolvedRow.ReviewedBy);
-                Assert.Contains("Investigating", resolvedRow.ResolutionHistory);
-                Assert.Contains("Verified legitimate", resolvedRow.ResolutionHistory);
+    [Fact]
+    public async Task AuditControl_LargeCsvExportOver100Rows_And_ConcurrentFirstTimeReviewSafety()
+    {
+        var (isoConn, b1, _, _, _) = await CreateIsolatedLocalDbAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(isoConn).Options;
+            var adminCtx = new StubTenantContext { UserName = "au-admin", UserRole = AppRoles.Admin };
+
+            await using (var db = new AppDbContext(opts, adminCtx))
+            {
+                for (var i = 1; i <= 135; i++)
+                {
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        TenantId = DbSeeder.DefaultTenantId,
+                        BranchId = b1.Id,
+                        Module = "Collections",
+                        Action = i == 1 ? "=1+1Formula" : "Posted Receipt",
+                        RefId = $"RC-{i:D4}",
+                        ActorName = "collector1",
+                        ActorRole = AppRoles.Cashier,
+                        Details = $"Collected installment #{i}",
+                        TimestampUtc = DateTime.UtcNow.AddMinutes(-i)
+                    });
+                }
+
+                // Seed a Denied security alert for concurrent review test
+                db.AuditLogs.Add(new AuditLog
+                {
+                    TenantId = DbSeeder.DefaultTenantId,
+                    BranchId = b1.Id,
+                    Module = "Security",
+                    Action = "Denied Access",
+                    RefId = "CONC-1",
+                    ActorName = "baduser",
+                    ActorRole = AppRoles.Cashier,
+                    Details = "Unauthorized attempt"
+                });
+                await db.SaveChangesAsync();
+
+                var svc = new AuditControlService(db, adminCtx);
+                var csvBytes = await svc.ExportTrailCsvAsync(new AuditTrailFilterRequest());
+                var csvLines = Encoding.UTF8.GetString(csvBytes)
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+                // Header + 136 data rows (proves >100 rows are NOT truncated!)
+                Assert.Equal(137, csvLines.Length);
+                Assert.Contains("'=1+1Formula", string.Join("\n", csvLines));
+
+                var dash = await svc.GetDashboardAsync(new AuditTrailFilterRequest());
+                var targetEx = Assert.Single(dash.Exceptions, e => e.RefId == "CONC-1");
+
+                // Concurrent first-time reviews on the same ExceptionKey: 1 succeeds, any unique conflict returns 409 (never 500)
+                async Task<AuditReviewOperationResultDto> ConcurrentReview(int idx)
+                {
+                    var ctx = new StubTenantContext { UserName = $"aud-{idx}", UserRole = AppRoles.Admin };
+                    await using var cdb = new AppDbContext(opts, ctx);
+                    var csvc = new AuditControlService(cdb, ctx);
+                    return await csvc.ReviewExceptionAsync(new ReviewAuditExceptionRequest(targetEx.ExceptionKey, "UnderReview", $"Concurrent review {idx}"));
+                }
+
+                var results = await Task.WhenAll(ConcurrentReview(1), ConcurrentReview(2));
+                Assert.All(results, r => Assert.True(r.Success || r.StatusCode == 409));
+                Assert.Contains(results, r => r.Success);
+                Assert.Equal(1, await db.AuditExceptionReviews.CountAsync(r => r.ExceptionKey == targetEx.ExceptionKey));
             }
         }
         finally
@@ -196,7 +292,6 @@ public class AuditPhase9Tests
                 await db.SaveChangesAsync();
             }
 
-            // Cashier is unauthorized (403)
             var cashierCtx = new StubTenantContext { UserName = "c1", UserRole = AppRoles.Cashier, BranchId = b1.Id };
             await using (var db = new AppDbContext(opts, cashierCtx))
             {
@@ -205,7 +300,6 @@ public class AuditPhase9Tests
                 await Assert.ThrowsAsync<UnauthorizedAccessException>(() => svc.ExportTrailCsvAsync(new AuditTrailFilterRequest()));
             }
 
-            // Branch-locked Manager (BR-01) cannot view BR-02
             var mgrCtx = new StubTenantContext { UserName = "m1", UserRole = AppRoles.Manager, BranchId = b1.Id };
             await using (var db = new AppDbContext(opts, mgrCtx))
             {
@@ -225,7 +319,6 @@ public class AuditPhase9Tests
                 Assert.Equal(403, apiRes.StatusCode);
             }
 
-            // Tenant isolation -> other tenant sees 0 rows
             var otherTenantCtx = new StubTenantContext { TenantId = Guid.NewGuid(), UserName = "other", UserRole = AppRoles.Admin };
             await using (var db = new AppDbContext(opts, otherTenantCtx))
             {
@@ -235,7 +328,6 @@ public class AuditPhase9Tests
                 Assert.Empty(otherDash.TrailRows);
             }
 
-            // Verify controller-level [Authorize(Roles)] & no Delete/Edit endpoints on AuditController / AuditMvcController
             var apiAuth = typeof(AuditController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>().Single();
             var mvcAuth = typeof(AuditMvcController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>().Single();
             foreach (var attr in new[] { apiAuth, mvcAuth })

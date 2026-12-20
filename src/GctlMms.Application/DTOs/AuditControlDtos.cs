@@ -103,12 +103,6 @@ public record AuditControlDashboardResultDto(
 
 public record ReviewAuditExceptionRequest(
     string ExceptionKey,
-    string ExceptionType,
-    string Severity,
-    Guid? BranchId,
-    string? RefId,
-    string? FlaggedActor,
-    string Summary,
     string NewStatus,
     string ReviewNotes
 );

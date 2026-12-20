@@ -77,9 +77,13 @@ public class AuditController : ControllerBase
         var result = await _audit.ReviewExceptionAsync(req, ct);
         if (!result.Success)
         {
-            return result.StatusCode == 403
-                ? StatusCode(403, new { message = result.Error })
-                : BadRequest(new { message = result.Error });
+            return result.StatusCode switch
+            {
+                403 => StatusCode(403, new { message = result.Error }),
+                404 => NotFound(new { message = result.Error }),
+                409 => Conflict(new { message = result.Error }),
+                _ => BadRequest(new { message = result.Error })
+            };
         }
 
         return Ok(new { status = result.Status });

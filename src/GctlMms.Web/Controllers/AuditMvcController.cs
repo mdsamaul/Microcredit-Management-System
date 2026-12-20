@@ -77,18 +77,12 @@ public class AuditMvcController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ReviewException(
         string exceptionKey,
-        string exceptionType,
-        string severity,
-        Guid? branchId,
-        string? refId,
-        string? flaggedActor,
-        string summary,
         string newStatus,
         string reviewNotes,
         CancellationToken ct = default)
     {
         var result = await _audit.ReviewExceptionAsync(
-            new ReviewAuditExceptionRequest(exceptionKey, exceptionType, severity, branchId, refId, flaggedActor, summary, newStatus, reviewNotes),
+            new ReviewAuditExceptionRequest(exceptionKey, newStatus, reviewNotes),
             ct);
 
         if (!result.Success)
