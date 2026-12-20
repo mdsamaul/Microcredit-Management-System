@@ -142,4 +142,117 @@ public class AccountingBrowserQaTests
         var apiBadDate = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/cashbook?fromDate=2026-12-20&toDate=2026-12-10', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
         Assert.Equal(400, apiBadDate);
     }
+
+    [Theory]
+    [InlineData(1440, 900)]
+    [InlineData(1366, 768)]
+    [InlineData(768, 1024)]
+    [InlineData(390, 844)]
+    public async Task Accounting_GeneralLedger_ViewportQa_PassWithoutOverflowOrErrors(int width, int height)
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        Directory.CreateDirectory(ScreenshotDir);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
+        var page = await context.NewPageAsync();
+
+        var consoleErrors = new List<string>();
+        var pageErrors = new List<string>();
+        var failedRequests = new List<string>();
+        page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
+        page.PageError += (_, err) => pageErrors.Add(err);
+        page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
+
+        await LoginAsync(page);
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=ledger&code=1010", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#glSelectedTitle", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync(".table-mms", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(overflow, $"Horizontal overflow detected on General Ledger at {width}x{height}");
+
+        await page.ScreenshotAsync(new PageScreenshotOptions
+        {
+            Path = Path.Combine(ScreenshotDir, $"general-ledger-{width}x{height}.png"),
+            FullPage = false
+        });
+
+        Assert.Empty(consoleErrors);
+        Assert.Empty(pageErrors);
+        Assert.Empty(failedRequests);
+    }
+
+    [Fact]
+    public async Task Accounting_GeneralLedger_InteractiveAccountSwitch_Filters_And_ApiWork()
+    {
+        if (!await IsServerReachableAsync())
+        {
+            _output.WriteLine($"SKIPPED: Dev server not reachable at {BaseUrl}");
+            return;
+        }
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = 1440, Height = 900 } });
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync($"{BaseUrl}/Account/Login", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        var uname = await page.InputValueAsync("#login-username");
+        var pwd = await page.InputValueAsync("#login-password");
+        await page.ClickAsync("#lg-submit");
+        await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
+            new PageWaitForURLOptions { Timeout = 15000 });
+        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
+
+        var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
+            const r = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: p })
+            });
+            const j = await r.json();
+            return j.token || '';
+        }", new[] { uname, pwd });
+
+        await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=ledger&code=1010", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#glSelectedTitle", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        // Switch to another COA account from sidebar
+        var coaLink = page.Locator(".list-group-item", new PageLocatorOptions { HasText = "2010" }).First;
+        if (await coaLink.CountAsync() > 0)
+        {
+            await coaLink.ClickAsync();
+            await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+            Assert.Contains("code=2010", page.Url, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Filter by search text
+        await page.FillAsync("#glSearch", "RV-");
+        await page.ClickAsync("#glFilterForm button[type='submit']");
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        Assert.Contains("search=RV-", page.Url, StringComparison.OrdinalIgnoreCase);
+
+        // Invalid date range shows validation alert
+        await page.FillAsync("#glFromDate", "2026-12-20");
+        await page.FillAsync("#glToDate", "2026-12-10");
+        await page.ClickAsync("#glFilterForm button[type='submit']");
+        await page.WaitForSelectorAsync(".alert-danger", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        // API endpoint returns 401 without token, 200 with JWT, and 400 for invalid date range / unknown account
+        var apiUnauth = await page.EvaluateAsync<int>("async () => (await fetch('/api/accounting/ledger?code=1010')).status");
+        Assert.Equal(401, apiUnauth);
+
+        var apiOk = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/ledger?code=1010', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(200, apiOk);
+
+        var apiBadAccount = await page.EvaluateAsync<int>("async (tok) => (await fetch('/api/accounting/ledger?code=UNKNOWN999', { headers: { Authorization: 'Bearer ' + tok } })).status", jwt);
+        Assert.Equal(400, apiBadAccount);
+    }
 }

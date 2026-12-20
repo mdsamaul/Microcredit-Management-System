@@ -79,3 +79,74 @@ public record CashBookResultDto(
     List<CashBookEntryDto> Entries,
     List<CashBookBranchOptionDto> Branches
 );
+
+public record GeneralLedgerFilterRequest(
+    string? AccountCode = "1010",
+    Guid? BranchId = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    string? Search = null,
+    int Page = 1,
+    int PageSize = 100
+);
+
+public record GeneralLedgerAccountSummaryDto(
+    Guid Id,
+    string AccountCode,
+    string NameEn,
+    string NameBn,
+    AccountCategory Category,
+    bool IsDebitNormal,
+    bool IsSystemAccount,
+    bool IsActive,
+    decimal Balance
+);
+
+public record GeneralLedgerEntryDto(
+    Guid VoucherId,
+    DateOnly Date,
+    string VoucherNo,
+    string VoucherType,
+    string? ReferenceNo,
+    string Status,
+    Guid BranchId,
+    string BranchName,
+    string Narration,
+    decimal Debit,
+    decimal Credit,
+    decimal RunningBalance
+);
+
+public record GeneralLedgerResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    string OrgName,
+    GeneralLedgerAccountSummaryDto? SelectedAccount,
+    Guid? SelectedBranchId,
+    DateOnly? FromDate,
+    DateOnly? ToDate,
+    string? Search,
+    bool IsBranchLocked,
+    decimal OpeningBalance,
+    decimal TotalDebit,
+    decimal TotalCredit,
+    decimal ClosingBalance,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    List<GeneralLedgerEntryDto> Entries,
+    List<GeneralLedgerAccountSummaryDto> Accounts,
+    List<CashBookBranchOptionDto> Branches
+);
+
+public record CreateCoaResultDto(
+    bool Success,
+    string? Error,
+    int StatusCode,
+    Guid? Id = null,
+    string? AccountCode = null,
+    string? NameEn = null,
+    string? Category = null
+);

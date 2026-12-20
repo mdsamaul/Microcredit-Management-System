@@ -60,6 +60,30 @@ public class AccountingMvcController : Controller
             return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
         }
 
+        if (activeTab == "ledger")
+        {
+            var glResult = await _accounting.GetGeneralLedgerAsync(
+                new GeneralLedgerFilterRequest(code, branchId, fromDate, toDate, search, page, pageSize), ct);
+            if (!glResult.Success && glResult.StatusCode == 403)
+                return Forbid();
+
+            var canManageCoa = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+            ViewBag.GeneralLedgerVm = new GeneralLedgerPageViewModel
+            {
+                GeneralLedger = glResult,
+                CanManageCoa = canManageCoa
+            };
+            ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
+            ViewBag.SelectedAccount = null;
+            ViewBag.LedgerEntries = new List<LedgerEntryRow>();
+            ViewBag.Branches = new List<Branch>();
+            ViewBag.BankAccounts = new List<BankAccountDto>();
+            ViewBag.BankTransactions = new List<BankTxRow>();
+            ViewBag.Vouchers = new List<Voucher>();
+            ViewBag.OrgName = glResult.OrgName;
+            return View("~/Views/Accounting/Index.cshtml", new List<ChartOfAccount>());
+        }
+
         var coa = await _db.ChartOfAccounts.AsNoTracking().OrderBy(c => c.AccountCode).ToListAsync();
         var rawSums = await _db.VoucherLines.AsNoTracking()
             .Where(l => l.Voucher != null && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed))
@@ -303,43 +327,17 @@ public class AccountingMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
-    public async Task<IActionResult> CreateCoaAccount(string accountCode, string nameEn, AccountCategory category)
+    public async Task<IActionResult> CreateCoaAccount(string accountCode, string nameEn, AccountCategory category, CancellationToken ct = default)
     {
-        var code = (accountCode ?? "").Trim();
-        var name = (nameEn ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
+        var result = await _accounting.CreateCoaAccountAsync(new CreateCoaRequest(accountCode, nameEn, nameEn, category), ct);
+        if (!result.Success)
         {
-            TempData["Error"] = "Account code and name are required.";
-            return RedirectToAction(nameof(Index), new { tab = "ledger" });
+            TempData["Error"] = result.Error;
+            return RedirectToAction(nameof(Index), new { tab = "ledger", code = result.AccountCode });
         }
 
-        if (await _db.ChartOfAccounts.AnyAsync(a => a.AccountCode == code))
-        {
-            TempData["Error"] = $"Account code {code} already exists.";
-            return RedirectToAction(nameof(Index), new { tab = "ledger", code });
-        }
-
-        _db.ChartOfAccounts.Add(new ChartOfAccount
-        {
-            TenantId = _tenant.TenantId,
-            AccountCode = code,
-            NameEn = name,
-            NameBn = name,
-            Category = category,
-            IsSystemAccount = false,
-            IsActive = true
-        });
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId, BranchId = _tenant.BranchId ?? Guid.Empty, Module = "Accounts & Finance",
-            Action = "Added COA Account", RefId = code,
-            ActorName = _tenant.UserName ?? "system", ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
-            Details = $"Added {code} — {name} ({category})"
-        });
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Ledger account {code} ({name}) created.";
-        return RedirectToAction(nameof(Index), new { tab = "ledger", code });
+        TempData["Success"] = $"Ledger account {result.AccountCode} ({result.NameEn}) created.";
+        return RedirectToAction(nameof(Index), new { tab = "ledger", code = result.AccountCode });
     }
 
     [HttpPost]
