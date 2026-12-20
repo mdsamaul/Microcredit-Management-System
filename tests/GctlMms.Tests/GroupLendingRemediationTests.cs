@@ -430,4 +430,234 @@ public class GroupLendingRemediationTests
             await DropDbAsync(fx.ConnStr);
         }
     }
+
+    [Fact]
+    public async Task Concurrent_GroupLoanApplications_GenerateUniqueCodes()
+    {
+        var fx = await CreateFixtureAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(fx.ConnStr).Options;
+            var adminCtx = new StubTenantContext { UserId = "adm", UserName = "adm", UserRole = AppRoles.Admin };
+            var mgrCtx = new StubTenantContext { UserId = "mgr", UserName = "mgr", UserRole = AppRoles.Manager };
+
+            Guid s1Id, s2Id;
+            await using (var db = new AppDbContext(opts, adminCtx))
+            {
+                var svc = CreateSvc(db, adminCtx);
+                s1Id = (await svc.SaveSamityAsync(new SaveSamityRequest(null, "S1", "C1", fx.B1.Id, fx.M1.Id, null, "FO", "Sunday", "10:00", "L1", null, 2, 10, "Active", new() { fx.M1.Id, fx.M2.Id }))).Samity!.Id;
+                s2Id = (await svc.SaveSamityAsync(new SaveSamityRequest(null, "S2", "C1", fx.B1.Id, fx.M3.Id, null, "FO", "Monday", "10:00", "L2", null, 2, 10, "Active", new() { fx.M3.Id, fx.M4.Id }))).Samity!.Id;
+            }
+            await using (var db = new AppDbContext(opts, mgrCtx))
+            {
+                var svc = CreateSvc(db, mgrCtx);
+                await svc.VerifySamityAsync(s1Id, new VerifySamityRequest(true, "OK"));
+                await svc.VerifySamityAsync(s2Id, new VerifySamityRequest(true, "OK"));
+            }
+
+            var t1 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { UserId = "fo1", UserName = "fo1", UserRole = AppRoles.LoanOfficer, BranchId = fx.B1.Id };
+                await using var db = new AppDbContext(opts, c);
+                return await CreateSvc(db, c).SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(null, s1Id, fx.GroupProd.Id, "Trade 1", 10000m, 20m, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Weekly, 10, new DateOnly(2026, 12, 20), 0, HolidayAdjustmentRule.NextBusinessDay, "clamp", true, new() { new(fx.M1.Id, 5000m), new(fx.M2.Id, 5000m) }));
+            });
+            var t2 = Task.Run(async () =>
+            {
+                var c = new StubTenantContext { UserId = "fo2", UserName = "fo2", UserRole = AppRoles.LoanOfficer, BranchId = fx.B1.Id };
+                await using var db = new AppDbContext(opts, c);
+                return await CreateSvc(db, c).SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(null, s2Id, fx.GroupProd.Id, "Trade 2", 10000m, 20m, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Weekly, 10, new DateOnly(2026, 12, 20), 0, HolidayAdjustmentRule.NextBusinessDay, "clamp", true, new() { new(fx.M3.Id, 5000m), new(fx.M4.Id, 5000m) }));
+            });
+
+            var res = await Task.WhenAll(t1, t2);
+            Assert.True(res[0].Succeeded && res[1].Succeeded);
+            Assert.NotEqual(res[0].Application!.ApplicationCode, res[1].Application!.ApplicationCode);
+        }
+        finally
+        {
+            await DropDbAsync(fx.ConnStr);
+        }
+    }
+
+    [Fact]
+    public async Task CrossBranch_CollectionInjection_IsRejected_Atomically()
+    {
+        var fx = await CreateFixtureAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(fx.ConnStr).Options;
+            var foCtx = new StubTenantContext { UserId = "fo", UserName = "fo", UserRole = AppRoles.LoanOfficer };
+            var mgrCtx = new StubTenantContext { UserId = "mgr", UserName = "mgr", UserRole = AppRoles.Manager };
+
+            var m6 = new Member
+            {
+                TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B2.Id, MemberCode = "MEM-202", FullName = "Branch2 M2",
+                FatherOrSpouseName = "P", DateOfBirth = new DateOnly(1990, 1, 1), Occupation = "Trade", MonthlyIncome = 20000m,
+                Phone = "01711", PresentAddress = "CTG", PermanentAddress = "CTG", NidNumber = "202999",
+                NidVerified = true, VerificationStatus = KycVerificationStatus.Verified, Status = MemberStatus.Active
+            };
+            await using (var db = new AppDbContext(opts, new StubTenantContext { UserRole = AppRoles.Admin }))
+            {
+                db.Members.Add(m6);
+                await db.SaveChangesAsync();
+            }
+
+            Guid sA, sB, appA, appB;
+            await using (var db = new AppDbContext(opts, foCtx))
+            {
+                var svc = CreateSvc(db, foCtx);
+                sA = (await svc.SaveSamityAsync(new SaveSamityRequest(null, "Branch1 Samity", "C1", fx.B1.Id, fx.M1.Id, null, "FO", "Sunday", "10:00", "L1", null, 2, 10, "Active", new() { fx.M1.Id, fx.M2.Id }))).Samity!.Id;
+                sB = (await svc.SaveSamityAsync(new SaveSamityRequest(null, "Branch2 Samity", "C2", fx.B2.Id, fx.M5Branch2.Id, null, "FO", "Monday", "10:00", "L2", null, 2, 10, "Active", new() { fx.M5Branch2.Id, m6.Id }))).Samity!.Id;
+            }
+            await using (var db = new AppDbContext(opts, mgrCtx))
+            {
+                var svc = CreateSvc(db, mgrCtx);
+                await svc.VerifySamityAsync(sA, new VerifySamityRequest(true, "OK"));
+                await svc.VerifySamityAsync(sB, new VerifySamityRequest(true, "OK"));
+            }
+            await using (var db = new AppDbContext(opts, foCtx))
+            {
+                var svc = CreateSvc(db, foCtx);
+                appA = (await svc.SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(null, sA, fx.GroupProd.Id, "A", 10000m, 20m, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Weekly, 10, new DateOnly(2026, 12, 15), 0, HolidayAdjustmentRule.NextBusinessDay, "clamp", true, new() { new(fx.M1.Id, 5000m), new(fx.M2.Id, 5000m) }))).Application!.Id;
+                appB = (await svc.SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(null, sB, fx.GroupProd.Id, "B", 10000m, 20m, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Weekly, 10, new DateOnly(2026, 12, 15), 0, HolidayAdjustmentRule.NextBusinessDay, "clamp", true, new() { new(fx.M5Branch2.Id, 5000m), new(m6.Id, 5000m) }))).Application!.Id;
+            }
+            Guid loanA, loanB;
+            await using (var db = new AppDbContext(opts, mgrCtx))
+            {
+                var svc = CreateSvc(db, mgrCtx);
+                await svc.ReviewGroupLoanAsync(appA, new ReviewGroupLoanRequest("Verify", "OK"));
+                loanA = (await svc.ReviewGroupLoanAsync(appA, new ReviewGroupLoanRequest("Approve", "OK"))).Application!.Allocations[0].LoanId!.Value;
+                await svc.DisburseGroupLoanAsync(appA, new DisburseGroupLoanRequest("Cash", new DateOnly(2026, 12, 5), "DA", "A"));
+
+                await svc.ReviewGroupLoanAsync(appB, new ReviewGroupLoanRequest("Verify", "OK"));
+                loanB = (await svc.ReviewGroupLoanAsync(appB, new ReviewGroupLoanRequest("Approve", "OK"))).Application!.Allocations[0].LoanId!.Value;
+                await svc.DisburseGroupLoanAsync(appB, new DisburseGroupLoanRequest("Cash", new DateOnly(2026, 12, 5), "DB", "B"));
+
+                // Submit Branch B loan inside Branch A meeting -> 403, 0 collections committed
+                var crossBranch = await svc.CollectGroupMeetingAsync(new CollectGroupMeetingRequest(
+                    sA, new DateOnly(2026, 12, 15), "Cash", "XB-1", "Cross branch",
+                    new() { new(loanA, 500m), new(loanB, 500m) }));
+                Assert.False(crossBranch.Succeeded);
+                Assert.Equal(403, crossBranch.StatusCode);
+                Assert.Equal(0, await db.LoanCollections.CountAsync());
+
+                // Legitimate same-branch collection succeeds
+                var ok = await svc.CollectGroupMeetingAsync(new CollectGroupMeetingRequest(
+                    sA, new DateOnly(2026, 12, 15), "Cash", "OK-1", "Valid",
+                    new() { new(loanA, 500m) }));
+                Assert.True(ok.Succeeded);
+            }
+        }
+        finally
+        {
+            await DropDbAsync(fx.ConnStr);
+        }
+    }
+
+    [Fact]
+    public async Task GlReconciliation_DateFilter_IndividualLoanIsolation_SingleSamity_And_MissingCoa()
+    {
+        var fx = await CreateFixtureAsync();
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(fx.ConnStr).Options;
+            var foCtx = new StubTenantContext { UserId = "fo", UserName = "fo", UserRole = AppRoles.LoanOfficer, BranchId = fx.B1.Id };
+            var mgrCtx = new StubTenantContext { UserId = "mgr", UserName = "mgr", UserRole = AppRoles.Manager, BranchId = fx.B1.Id };
+
+            // Create 2 Samities in Branch 1 + 1 Individual Loan in Branch 1
+            Guid s1, s2;
+            await using (var db = new AppDbContext(opts, foCtx))
+            {
+                var svc = CreateSvc(db, foCtx);
+                s1 = (await svc.SaveSamityAsync(new SaveSamityRequest(null, "S1", "C1", fx.B1.Id, fx.M1.Id, null, "FO", "Sunday", "10:00", "L1", null, 2, 10, "Active", new() { fx.M1.Id, fx.M2.Id }))).Samity!.Id;
+                s2 = (await svc.SaveSamityAsync(new SaveSamityRequest(null, "S2", "C1", fx.B1.Id, fx.M3.Id, null, "FO", "Monday", "10:00", "L2", null, 2, 10, "Active", new() { fx.M3.Id, fx.M4.Id }))).Samity!.Id;
+            }
+            await using (var db = new AppDbContext(opts, mgrCtx))
+            {
+                var svc = CreateSvc(db, mgrCtx);
+                await svc.VerifySamityAsync(s1, new VerifySamityRequest(true, "OK"));
+                await svc.VerifySamityAsync(s2, new VerifySamityRequest(true, "OK"));
+            }
+
+            // Historical group loan on S1 (Nov) + current group loan on S2 (Dec)
+            Guid app1, app2;
+            await using (var db = new AppDbContext(opts, foCtx))
+            {
+                var svc = CreateSvc(db, foCtx);
+                app1 = (await svc.SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(null, s1, fx.GroupProd.Id, "Nov", 10000m, 20m, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, 6, new DateOnly(2026, 12, 1), 0, HolidayAdjustmentRule.NextBusinessDay, "clamp", true, new() { new(fx.M1.Id, 5000m), new(fx.M2.Id, 5000m) }))).Application!.Id;
+                app2 = (await svc.SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(null, s2, fx.GroupProd.Id, "Dec", 12000m, 20m, InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, 6, new DateOnly(2026, 12, 20), 0, HolidayAdjustmentRule.NextBusinessDay, "clamp", true, new() { new(fx.M3.Id, 6000m), new(fx.M4.Id, 6000m) }))).Application!.Id;
+            }
+
+            await using (var db = new AppDbContext(opts, mgrCtx))
+            {
+                var svc = CreateSvc(db, mgrCtx);
+                await svc.ReviewGroupLoanAsync(app1, new ReviewGroupLoanRequest("Verify", "OK"));
+                var d1 = await svc.ReviewGroupLoanAsync(app1, new ReviewGroupLoanRequest("Approve", "OK"));
+                await svc.DisburseGroupLoanAsync(app1, new DisburseGroupLoanRequest("Cash", new DateOnly(2026, 11, 10), "NOV-D", "Nov"));
+
+                await svc.ReviewGroupLoanAsync(app2, new ReviewGroupLoanRequest("Verify", "OK"));
+                await svc.ReviewGroupLoanAsync(app2, new ReviewGroupLoanRequest("Approve", "OK"));
+                await svc.DisburseGroupLoanAsync(app2, new DisburseGroupLoanRequest("Cash", new DateOnly(2026, 12, 5), "DEC-D", "Dec"));
+
+                // Collect on S1 in Dec
+                var l1 = d1.Application!.Allocations[0].LoanId!.Value;
+                await svc.CollectGroupMeetingAsync(new CollectGroupMeetingRequest(s1, new DateOnly(2026, 12, 10), "Cash", "DEC-C", "Dec", new() { new(l1, 900m) }));
+
+                // Add an unrelated individual loan + voucher in Branch 1 on 1030 & 4010
+                var indLoan = new Loan
+                {
+                    TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B1.Id, MemberId = fx.M1.Id, LoanProductId = fx.NonGroupProd.Id,
+                    LoanCode = "LN-IND-999", Purpose = "Personal", RequestedAmount = 8000m, ApprovedAmount = 8000m,
+                    AnnualInterestRate = 18m, InstallmentCount = 12, FirstInstallmentDate = new DateOnly(2026, 12, 25),
+                    Status = LoanStatus.Active, DisbursedDate = new DateOnly(2026, 12, 6)
+                };
+                db.Loans.Add(indLoan);
+                var coa1030 = await db.ChartOfAccounts.FirstAsync(a => a.AccountCode == "1030");
+                var coa4010 = await db.ChartOfAccounts.FirstAsync(a => a.AccountCode == "4010");
+                var coa1010 = await db.ChartOfAccounts.FirstAsync(a => a.AccountCode == "1010");
+                db.Vouchers.Add(new Voucher
+                {
+                    TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B1.Id, VoucherNo = "PV-IND-999", VoucherType = VoucherType.PV,
+                    PostingDate = new DateOnly(2026, 12, 6), ReferenceNo = "LN-IND-999", TotalDebit = 8000m, TotalCredit = 8000m, Status = VoucherStatus.Posted,
+                    Lines = new List<VoucherLine>
+                    {
+                        new() { TenantId = DbSeeder.DefaultTenantId, AccountId = coa1030.Id, Debit = 8000m, Credit = 0m },
+                        new() { TenantId = DbSeeder.DefaultTenantId, AccountId = coa1010.Id, Debit = 0m, Credit = 8000m },
+                        new() { TenantId = DbSeeder.DefaultTenantId, AccountId = coa4010.Id, Debit = 0m, Credit = 0m }
+                    }
+                });
+                await db.SaveChangesAsync();
+
+                // 1. Date-filtered reconciliation (Dec only) with historical Nov disbursement + individual loan in branch -> Reconciled
+                var decAll = await svc.GetPerformanceSummaryAsync(fx.B1.Id, null, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31));
+                Assert.True(decAll.GlReconciliation!.IsAvailable);
+                Assert.Equal("Reconciled", decAll.GlReconciliation.Status);
+                Assert.Equal(0m, decAll.GlReconciliation.PortfolioDiscrepancy);
+                Assert.Equal(0m, decAll.GlReconciliation.InterestDiscrepancy);
+
+                // 2. Single-Samity filtered reconciliation (S1 only, Dec) -> Reconciled
+                var decS1 = await svc.GetPerformanceSummaryAsync(fx.B1.Id, s1, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31));
+                Assert.True(decS1.GlReconciliation!.IsAvailable);
+                Assert.Equal("Reconciled", decS1.GlReconciliation.Status);
+
+                // 3. Missing COA 4010 -> Reconciliation unavailable
+                coa4010.IsActive = false;
+                await db.SaveChangesAsync();
+                var no4010 = await svc.GetPerformanceSummaryAsync(fx.B1.Id);
+                Assert.False(no4010.GlReconciliation!.IsAvailable);
+                Assert.Equal("Reconciliation unavailable", no4010.GlReconciliation.Status);
+
+                // 4. Missing COA 1030 -> Reconciliation unavailable
+                coa4010.IsActive = true;
+                coa1030.IsActive = false;
+                await db.SaveChangesAsync();
+                var no1030 = await svc.GetPerformanceSummaryAsync(fx.B1.Id);
+                Assert.False(no1030.GlReconciliation!.IsAvailable);
+                Assert.Equal("Reconciliation unavailable", no1030.GlReconciliation.Status);
+            }
+        }
+        finally
+        {
+            await DropDbAsync(fx.ConnStr);
+        }
+    }
 }

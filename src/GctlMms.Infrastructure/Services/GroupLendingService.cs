@@ -1867,17 +1867,27 @@ public sealed class GroupLendingService : IGroupLendingService
         if (toDate.HasValue)
             loansQuery = loansQuery.Where(l => (l.DisbursedDate ?? l.ApplicationDate) <= toDate.Value);
 
-        var loans = await loansQuery.ToListAsync(ct);
-        var loanIds = loans.Select(l => l.Id).ToList();
+        var allLoans = await _db.Loans.AsNoTracking()
+            .Include(l => l.Member)
+            .Include(l => l.ScheduleItems)
+            .Where(l => (l.Status == LoanStatus.Active || l.Status == LoanStatus.Closed) &&
+                        l.SamityId.HasValue && samityIds.Contains(l.SamityId.Value))
+            .ToListAsync(ct);
 
-        var collectionsQuery = _db.LoanCollections.AsNoTracking()
-            .Where(c => loanIds.Contains(c.LoanId) && c.Status == CollectionStatus.Posted);
-        if (fromDate.HasValue)
-            collectionsQuery = collectionsQuery.Where(c => c.CollectionDate >= fromDate.Value);
-        if (toDate.HasValue)
-            collectionsQuery = collectionsQuery.Where(c => c.CollectionDate <= toDate.Value);
+        var periodLoans = allLoans.Where(l =>
+            (!fromDate.HasValue || (l.DisbursedDate ?? l.ApplicationDate) >= fromDate.Value) &&
+            (!toDate.HasValue || (l.DisbursedDate ?? l.ApplicationDate) <= toDate.Value)).ToList();
 
-        var postedCollections = await collectionsQuery.ToListAsync(ct);
+        var allLoanIds = allLoans.Select(l => l.Id).ToList();
+        var allScopedCollections = await _db.LoanCollections.AsNoTracking()
+            .Where(c => allLoanIds.Contains(c.LoanId))
+            .ToListAsync(ct);
+
+        var postedCollections = allScopedCollections.Where(c =>
+            c.Status == CollectionStatus.Posted &&
+            (!fromDate.HasValue || c.CollectionDate >= fromDate.Value) &&
+            (!toDate.HasValue || c.CollectionDate <= toDate.Value)).ToList();
+
         var totalCollected = R2(postedCollections.Sum(c => c.TotalPaid));
         var totalPrincipalCollected = R2(postedCollections.Sum(c => c.PrincipalPaid));
         var totalInterestCollected = R2(postedCollections.Sum(c => c.InterestPaid));
@@ -1890,8 +1900,9 @@ public sealed class GroupLendingService : IGroupLendingService
 
         foreach (var s in samities)
         {
-            var sLoans = loans.Where(l => l.SamityId == s.Id).ToList();
-            var disbursed = R2(sLoans.Sum(l => l.ApprovedAmount));
+            var sLoans = allLoans.Where(l => l.SamityId == s.Id).ToList();
+            var sPeriodLoans = periodLoans.Where(l => l.SamityId == s.Id).ToList();
+            var disbursed = R2(sPeriodLoans.Sum(l => l.ApprovedAmount));
             decimal outPrin = 0m, overdue = 0m, par30 = 0m, dueToDate = 0m, paidToDate = 0m;
 
             foreach (var l in sLoans)
@@ -1956,8 +1967,10 @@ public sealed class GroupLendingService : IGroupLendingService
 
         var par30Pct = grandOutPrin > 0m ? R2(grandPar30 / grandOutPrin * 100m) : 0m;
         var grandEff = grandDueUpToToday > 0m ? R2(grandPaidUpToToday / grandDueUpToToday * 100m) : 100m;
+        var businessPortfolioMeasure = R2(grandDisbursed - totalPrincipalCollected);
 
-        // GL Reconciliation against configured Loan Portfolio & Interest Income COA accounts
+        // GL Reconciliation against configured Loan Portfolio (1030) & Interest Income (4010)
+        // Scoped strictly to source documents (PV -> LoanCode, RV -> ReceiptNo, and reversing JV -> OrigVoucherNo)
         var coaAccounts = await _db.ChartOfAccounts.AsNoTracking()
             .Where(a => a.IsActive && (a.AccountCode == "1030" || a.AccountCode == "4010"))
             .ToDictionaryAsync(a => a.AccountCode, a => a.Id, ct);
@@ -1971,7 +1984,7 @@ public sealed class GroupLendingService : IGroupLendingService
                 totalCollected,
                 totalPrincipalCollected,
                 totalInterestCollected,
-                grandOutPrin,
+                businessPortfolioMeasure,
                 0m,
                 0m,
                 0m,
@@ -1980,41 +1993,64 @@ public sealed class GroupLendingService : IGroupLendingService
         }
         else
         {
-            var voucherLinesQuery = _db.VoucherLines.AsNoTracking()
-                .Include(vl => vl.Voucher)
-                .Where(vl => vl.Voucher != null &&
-                             (vl.Voucher.Status == VoucherStatus.Posted || vl.Voucher.Status == VoucherStatus.Reversed) &&
-                             (vl.AccountId == portfolioAccId || vl.AccountId == interestAccId));
+            var scopedLoanCodes = allLoans.Select(l => l.LoanCode).Where(x => !string.IsNullOrEmpty(x)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var scopedReceiptNos = allScopedCollections.Select(c => c.ReceiptNo).Where(x => !string.IsNullOrEmpty(x)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var scopedRefNos = scopedLoanCodes.Concat(scopedReceiptNos).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var origVouchersQuery = _db.Vouchers.AsNoTracking()
+                .Where(v => (v.Status == VoucherStatus.Posted || v.Status == VoucherStatus.Reversed) &&
+                            (v.VoucherType == VoucherType.PV || v.VoucherType == VoucherType.RV) &&
+                            v.ReferenceNo != null && scopedRefNos.Contains(v.ReferenceNo));
 
             if (effectiveBranchId.HasValue)
-                voucherLinesQuery = voucherLinesQuery.Where(vl => vl.Voucher!.BranchId == effectiveBranchId.Value);
-            if (fromDate.HasValue)
-                voucherLinesQuery = voucherLinesQuery.Where(vl => vl.Voucher!.PostingDate >= fromDate.Value);
-            if (toDate.HasValue)
-                voucherLinesQuery = voucherLinesQuery.Where(vl => vl.Voucher!.PostingDate <= toDate.Value);
+                origVouchersQuery = origVouchersQuery.Where(v => v.BranchId == effectiveBranchId.Value);
 
-            var glLines = await voucherLinesQuery
-                .Select(vl => new { vl.AccountId, vl.Debit, vl.Credit })
+            var origVouchers = await origVouchersQuery
+                .Select(v => new { v.Id, v.VoucherNo, v.PostingDate })
                 .ToListAsync(ct);
+
+            var origVoucherNos = origVouchers.Select(v => v.VoucherNo).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var reversingVouchersQuery = _db.Vouchers.AsNoTracking()
+                .Where(v => v.Status == VoucherStatus.Posted &&
+                            v.VoucherType == VoucherType.JV &&
+                            v.ReferenceNo != null && origVoucherNos.Contains(v.ReferenceNo));
+
+            if (effectiveBranchId.HasValue)
+                reversingVouchersQuery = reversingVouchersQuery.Where(v => v.BranchId == effectiveBranchId.Value);
+
+            var reversingVouchers = await reversingVouchersQuery
+                .Select(v => new { v.Id, v.VoucherNo, v.PostingDate })
+                .ToListAsync(ct);
+
+            var scopedVoucherIds = origVouchers
+                .Concat(reversingVouchers)
+                .Where(v => (!fromDate.HasValue || v.PostingDate >= fromDate.Value) &&
+                            (!toDate.HasValue || v.PostingDate <= toDate.Value))
+                .Select(v => v.Id)
+                .ToHashSet();
+
+            var glLines = scopedVoucherIds.Count == 0
+                ? new List<(Guid AccountId, decimal Debit, decimal Credit)>()
+                : (await _db.VoucherLines.AsNoTracking()
+                    .Where(vl => scopedVoucherIds.Contains(vl.VoucherId) &&
+                                 (vl.AccountId == portfolioAccId || vl.AccountId == interestAccId))
+                    .Select(vl => new { vl.AccountId, vl.Debit, vl.Credit })
+                    .ToListAsync(ct))
+                    .Select(x => (x.AccountId, x.Debit, x.Credit))
+                    .ToList();
 
             var glPortfolio = R2(glLines.Where(x => x.AccountId == portfolioAccId).Sum(x => x.Debit - x.Credit));
             var glInterest = R2(glLines.Where(x => x.AccountId == interestAccId).Sum(x => x.Credit - x.Debit));
 
-            // Compare all branch/filtered active+closed loans' outstanding principal if not filtered to single samity
-            var allScopeOutPrin = samityId.HasValue
-                ? grandOutPrin
-                : R2(await _db.LoanScheduleItems.AsNoTracking()
-                    .Include(i => i.Loan)
-                    .Where(i => i.Loan != null && i.Loan.Status == LoanStatus.Active &&
-                                (!effectiveBranchId.HasValue || i.Loan.BranchId == effectiveBranchId.Value) &&
-                                i.PrincipalDue > i.PrincipalPaid)
-                    .SumAsync(i => (decimal?)(i.PrincipalDue - i.PrincipalPaid), ct) ?? 0m);
-
-            var portDiff = R2(glPortfolio - allScopeOutPrin);
+            var portDiff = R2(glPortfolio - businessPortfolioMeasure);
             var intDiff = R2(glInterest - totalInterestCollected);
             var status = Math.Abs(portDiff) < 0.01m && Math.Abs(intDiff) < 0.01m
                 ? "Reconciled"
                 : "Variance Detected";
+
+            var scopeDesc = fromDate.HasValue || toDate.HasValue
+                ? "Period net portfolio movement (Disbursed - Principal Collected) and Interest Income reconciled against source-linked GL 1030/4010 vouchers."
+                : "Cumulative group loan outstanding principal and interest income reconciled against source-linked GL 1030/4010 vouchers.";
 
             glRecon = new GroupGlReconciliationDto(
                 true,
@@ -2022,14 +2058,12 @@ public sealed class GroupLendingService : IGroupLendingService
                 totalCollected,
                 totalPrincipalCollected,
                 totalInterestCollected,
-                allScopeOutPrin,
+                businessPortfolioMeasure,
                 glPortfolio,
                 glInterest,
                 portDiff,
                 intDiff,
-                samityId.HasValue
-                    ? "GL balances reflect branch-wide 1030/4010; single-samity filter shows group-level subledger."
-                    : "Compared active Loan Portfolio (GL 1030) and Interest Income (GL 4010) against posted vouchers.");
+                scopeDesc);
         }
 
         return new GroupPerformanceSummaryDto(
