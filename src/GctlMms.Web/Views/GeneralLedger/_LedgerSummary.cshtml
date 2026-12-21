@@ -1,0 +1,44 @@
+@model GctlMms.Web.Models.AccountsFinance.GeneralLedgerStandaloneViewModel
+@{
+    var gl = Model.Ledger.Core;
+    var sel = gl.SelectedAccount;
+}
+
+@if (sel is not null)
+{
+    <div class="row g-2 mb-3 d-print-none">
+        <div class="col-6 col-md-3">
+            <div class="kpi-card h-100">
+                <div>
+                    <div class="kpi-label">Opening Balance</div>
+                    <div class="kpi-value" id="glOpeningBalance">&#2547; @gl.OpeningBalance.ToString("N2")</div>
+                    <div class="kpi-sub">@(gl.FromDate.HasValue ? $"Before {gl.FromDate.Value:yyyy-MM-dd}" : "FY start")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card kpi-green h-100">
+                <div>
+                    <div class="kpi-label">Total Debit (Dr)</div>
+                    <div class="kpi-value text-success" id="glTotalDebit">&#2547; @gl.TotalDebit.ToString("N2")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card kpi-red h-100">
+                <div>
+                    <div class="kpi-label">Total Credit (Cr)</div>
+                    <div class="kpi-value text-danger" id="glTotalCredit">&#2547; @gl.TotalCredit.ToString("N2")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card kpi-blue h-100">
+                <div>
+                    <div class="kpi-label">Closing Balance</div>
+                    <div class="kpi-value" id="glClosingBalance">&#2547; @gl.ClosingBalance.ToString("N2")</div>
+                </div>
+            </div>
+        </div>
+    </div>
+}

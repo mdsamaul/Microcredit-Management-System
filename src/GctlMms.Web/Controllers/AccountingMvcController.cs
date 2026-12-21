@@ -80,12 +80,18 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "ledger")
         {
+            if (!await _permissions.HasPermissionAsync("accounting.ledger", PermissionOperation.View, ct))
+                return Forbid();
+
             var glResult = await _accounting.GetGeneralLedgerAsync(
                 new GeneralLedgerFilterRequest(code, branchId, fromDate, toDate, search, page, pageSize), ct);
             if (!glResult.Success && glResult.StatusCode == 403)
                 return Forbid();
 
-            var canManageCoa = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+            var canManageCoa = (User is not null
+                    ? (User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant))
+                    : (_tenant.UserRole is AppRoles.Admin or AppRoles.Accountant))
+                && await _permissions.HasPermissionAsync("accounting.ledger", PermissionOperation.Add, ct);
             ViewBag.GeneralLedgerVm = new GeneralLedgerPageViewModel
             {
                 GeneralLedger = glResult,
@@ -452,6 +458,7 @@ public class AccountingMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.ledger", PermissionOperation.Add)]
     public async Task<IActionResult> CreateCoaAccount(string accountCode, string nameEn, AccountCategory category, CancellationToken ct = default)
     {
         var result = await _accounting.CreateCoaAccountAsync(new CreateCoaRequest(accountCode, nameEn, nameEn, category), ct);

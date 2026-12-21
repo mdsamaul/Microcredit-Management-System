@@ -1,0 +1,65 @@
+@model GctlMms.Web.Models.AccountsFinance.GeneralLedgerStandaloneViewModel
+@{
+    var mod = Model.Ledger;
+    var gl = mod.Core;
+    var sel = gl.SelectedAccount;
+    var branchParam = gl.SelectedBranchId?.ToString() ?? string.Empty;
+    var fromParam = gl.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = gl.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var searchParam = gl.Search ?? string.Empty;
+    var fyParam = mod.SelectedFiscalYear;
+    var monthParam = mod.SelectedAccountingMonth?.ToString() ?? string.Empty;
+    var typeParam = mod.SelectedVoucherType?.ToString() ?? string.Empty;
+    var vnoParam = mod.VoucherNo ?? string.Empty;
+    var refParam = mod.ReferenceNo ?? string.Empty;
+}
+
+<div class="mms-card">
+    <div class="mms-card-header d-flex justify-content-between align-items-center gap-2">
+        <h6 class="mb-0">Chart of Accounts (@gl.Accounts.Count)</h6>
+    </div>
+    <div class="p-2 border-bottom">
+        <input id="glAccountQuickSearch" type="search" class="form-control form-control-sm"
+               value="@(mod.AccountSearch ?? string.Empty)"
+               placeholder="Filter code or account name..." aria-label="Filter COA accounts" />
+    </div>
+    <div id="glCoaList" class="list-group list-group-flush" style="max-height:540px;overflow-y:auto;">
+        @if (mod.HierarchyGroups.Any())
+        {
+            foreach (var grp in mod.HierarchyGroups)
+            {
+                <div class="list-group-item bg-light py-1 px-3 d-flex justify-content-between align-items-center gl-coa-group">
+                    <span class="xsmall fw-bold text-uppercase text-muted">@grp.CategoryName (@(grp.IsDebitNormal ? "Dr" : "Cr"))</span>
+                    <span class="xsmall fw-semibold text-navy">&#2547; @grp.TotalBalance.ToString("N2")</span>
+                </div>
+                foreach (var a in grp.Accounts)
+                {
+                    var isSel = sel is not null && a.Id == sel.Id;
+                    <a asp-controller="GeneralLedger" asp-action="Index"
+                       asp-route-code="@a.AccountCode"
+                       asp-route-branchId="@branchParam"
+                       asp-route-fiscalYear="@fyParam"
+                       asp-route-accountingMonth="@monthParam"
+                       asp-route-fromDate="@fromParam"
+                       asp-route-toDate="@toParam"
+                       asp-route-voucherType="@typeParam"
+                       asp-route-voucherNo="@vnoParam"
+                       asp-route-referenceNo="@refParam"
+                       asp-route-search="@searchParam"
+                       data-coa-search="@($"{a.AccountCode} {a.NameEn} {a.NameBn} {a.Category}".ToLowerInvariant())"
+                       class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 gl-coa-item @(isSel ? "active" : "")">
+                        <div class="text-start">
+                            <div class="small fw-semibold"><code>@a.AccountCode</code> @a.NameEn</div>
+                            <div class="xsmall @(isSel ? "text-white-50" : "text-muted")">@a.Category</div>
+                        </div>
+                        <strong class="small">&#2547; @a.Balance.ToString("N2")</strong>
+                    </a>
+                }
+            }
+        }
+        else
+        {
+            <div class="p-3 text-center text-muted small">No matching accounts found.</div>
+        }
+    </div>
+</div>

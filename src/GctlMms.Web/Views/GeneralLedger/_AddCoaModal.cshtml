@@ -1,0 +1,43 @@
+@using GctlMms.Domain.Enums
+
+<div class="modal fade" id="addCoaModal" tabindex="-1" aria-labelledby="addCoaModalTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form asp-controller="GeneralLedger" asp-action="CreateAccount" method="post">
+                @Html.AntiForgeryToken()
+                <div class="modal-header bg-navy text-white">
+                    <h5 class="modal-title" id="addCoaModalTitle">Add Chart of Accounts Entry</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label class="form-label xsmall fw-bold" for="glCoaCode">Account Code *</label>
+                        <input id="glCoaCode" name="accountCode" class="form-control form-control-sm" required maxlength="20" placeholder="e.g. 5060" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label xsmall fw-bold" for="glCoaNameEn">Account Name (English) *</label>
+                        <input id="glCoaNameEn" name="nameEn" class="form-control form-control-sm" required maxlength="150" placeholder="e.g. Training &amp; Capacity Building" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label xsmall fw-bold" for="glCoaNameBn">Account Name (Bangla)</label>
+                        <input id="glCoaNameBn" name="nameBn" class="form-control form-control-sm" maxlength="150" placeholder="Optional Bangla label" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label xsmall fw-bold" for="glCoaCategory">Account Category *</label>
+                        <select id="glCoaCategory" name="category" class="form-select form-select-sm" required>
+                            <option value="@((int)AccountCategory.Asset)">Asset (Debit Normal)</option>
+                            <option value="@((int)AccountCategory.Liability)">Liability (Credit Normal)</option>
+                            <option value="@((int)AccountCategory.Equity)">Equity (Credit Normal)</option>
+                            <option value="@((int)AccountCategory.Income)">Income (Credit Normal)</option>
+                            <option value="@((int)AccountCategory.Expense)" selected>Expense (Debit Normal)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-navy btn-sm">Create Account</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
