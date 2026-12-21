@@ -1,0 +1,14 @@
+using GctlMms.Application.DTOs;
+
+namespace GctlMms.Application.Common.Interfaces.AccountsFinance;
+
+public interface IVoucherService
+{
+    Task<VoucherRegisterResultDto> GetVouchersAsync(VoucherFilterRequest filter, CancellationToken ct = default);
+    Task<VoucherListItemDto?> GetVoucherByIdAsync(Guid voucherId, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> SaveDraftVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> UpdateDraftVoucherAsync(Guid voucherId, CreateVoucherRequest request, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> PostDraftVoucherAsync(Guid voucherId, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> PostVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> ReverseVoucherAsync(Guid voucherId, ReverseVoucherRequest request, CancellationToken ct = default);
+}

@@ -1,0 +1,66 @@
+@model GctlMms.Web.Models.AccountsFinance.VoucherFormViewModel
+@{
+    var todayVal = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
+}
+
+<form id="voucher-form" asp-controller="Voucher" asp-action="Post" method="post" class="mms-card mb-3 d-print-none">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="draftId" id="v-draft-id" value="" />
+    <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+        <h6 class="mb-0" id="v-form-title">New Double-Entry Voucher</h6>
+        <span class="badge bg-navy" id="vch-bal-status">Debit = Credit Required</span>
+    </div>
+    <div class="mms-card-body">
+        <div class="row g-2 mb-3">
+            <div class="col-md-2">
+                <label class="form-label xsmall fw-bold" for="v-type">Voucher Type</label>
+                <select name="voucherType" id="v-type" class="form-select form-select-sm">
+                    <option value="1">Receipt Voucher (RV)</option>
+                    <option value="2">Payment Voucher (PV)</option>
+                    <option value="3">Journal Voucher (JV)</option>
+                    <option value="4">Contra Voucher (CV)</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label xsmall fw-bold" for="v-date">Date</label>
+                <input type="date" name="postingDate" id="v-date" class="form-control form-control-sm" value="@todayVal" required />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label xsmall fw-bold" for="v-branch">Branch</label>
+                <select name="branchId" id="v-branch" class="form-select form-select-sm">
+                    @foreach (var b in Model.Branches)
+                    {
+                        if (Model.SelectedBranchId == b.Id)
+                        {
+                            <option value="@b.Id" selected>@b.NameEn</option>
+                        }
+                        else
+                        {
+                            <option value="@b.Id">@b.NameEn</option>
+                        }
+                    }
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label xsmall fw-bold" for="v-ref">Reference No</label>
+                <input type="text" name="referenceNo" id="v-ref" class="form-control form-control-sm" placeholder="Optional" maxlength="64" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label xsmall fw-bold" for="v-narr">Narration *</label>
+                <input type="text" name="narration" id="v-narr" class="form-control form-control-sm" placeholder="Describe transaction purpose..." maxlength="500" required />
+            </div>
+        </div>
+
+        @await Html.PartialAsync("~/Views/Voucher/_VoucherLines.cshtml", Model)
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="v-add-line"><i class="fa-solid fa-plus me-1"></i>Add Line</button>
+            <div class="d-flex flex-wrap align-items-center gap-2 small">
+                <span>Total Dr: <strong id="v-sum-dr">&#2547; 0.00</strong></span>
+                <span>Total Cr: <strong id="v-sum-cr">&#2547; 0.00</strong></span>
+                <button type="submit" id="v-save-draft-btn" formaction="@Url.Action("SaveDraft", "Voucher")" class="btn btn-outline-navy btn-sm px-3"><i class="fa-solid fa-floppy-disk me-1"></i>Save as Draft</button>
+                <button type="submit" id="v-post-btn" class="btn btn-navy btn-sm px-3"><i class="fa-solid fa-check me-1"></i>Post Voucher</button>
+            </div>
+        </div>
+    </div>
+</form>

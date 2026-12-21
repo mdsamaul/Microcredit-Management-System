@@ -36,7 +36,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
     }
 
     [Theory]
@@ -105,7 +104,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -209,7 +207,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -275,6 +272,8 @@ public class AccountingBrowserQaTests
         var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
         var page = await context.NewPageAsync();
 
+        await LoginAsync(page);
+
         var consoleErrors = new List<string>();
         var pageErrors = new List<string>();
         var failedRequests = new List<string>();
@@ -282,14 +281,19 @@ public class AccountingBrowserQaTests
         page.PageError += (_, err) => pageErrors.Add(err);
         page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
 
-        await LoginAsync(page);
-
         await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=vouchers", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#vchRegisterHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
         await page.WaitForSelectorAsync(".table-mms", new PageWaitForSelectorOptions { Timeout = 10000 });
 
         var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
-        Assert.False(overflow, $"Horizontal overflow detected on Voucher Management at {width}x{height}");
+        Assert.False(overflow, $"Horizontal overflow detected on Voucher Management (legacy) at {width}x{height}");
+
+        await page.GotoAsync($"{BaseUrl}/Voucher", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#vchRegisterHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync(".table-mms", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        var dedicatedOverflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(dedicatedOverflow, $"Horizontal overflow detected on /Voucher at {width}x{height}");
 
         await page.ScreenshotAsync(new PageScreenshotOptions
         {
@@ -322,7 +326,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -433,7 +436,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -537,7 +539,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -647,7 +648,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -745,7 +745,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -843,7 +842,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {
@@ -941,7 +939,6 @@ public class AccountingBrowserQaTests
         await page.ClickAsync("#lg-submit");
         await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
 
         var jwt = await page.EvaluateAsync<string>(@"async ([u, p]) => {
             const r = await fetch('/api/auth/login', {

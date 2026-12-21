@@ -266,7 +266,7 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
     public async Task<IActionResult> PostVoucher(
         Guid branchId,
         VoucherType voucherType,
@@ -307,7 +307,7 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
     public async Task<IActionResult> SaveDraftVoucher(
         Guid? draftId,
         Guid branchId,
@@ -351,7 +351,7 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
     public async Task<IActionResult> PostDraftVoucher(Guid id, CancellationToken ct = default)
     {
         var result = await _accounting.PostDraftVoucherAsync(id, ct);
@@ -368,7 +368,7 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
     public async Task<IActionResult> PostSimpleVoucher(Guid branchId, VoucherType voucherType, Guid debitAccountId, Guid creditAccountId, decimal amount, string narration, CancellationToken ct = default)
     {
         if (debitAccountId == creditAccountId)

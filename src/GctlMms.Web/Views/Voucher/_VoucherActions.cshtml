@@ -1,0 +1,49 @@
+@model (GctlMms.Application.DTOs.VoucherListItemDto Voucher, GctlMms.Web.Models.AccountsFinance.VoucherListViewModel ListVm)
+@{
+    var v = Model.Voucher;
+    var vm = Model.ListVm;
+    var isDraft = v.Status == "Draft";
+    var vPayload = System.Text.Json.JsonSerializer.Serialize(new
+    {
+        id = v.Id,
+        no = v.VoucherNo,
+        type = v.VoucherType,
+        typeVal = v.VoucherType switch { "RV" => 1, "PV" => 2, "JV" => 3, "CV" => 4, _ => 1 },
+        date = v.PostingDate.ToString("yyyy-MM-dd"),
+        branchId = v.BranchId,
+        branch = v.BranchName,
+        refNo = v.ReferenceNo ?? "",
+        status = v.Status,
+        narration = v.Narration,
+        total = v.TotalDebit,
+        lines = v.Lines.Select(l => new
+        {
+            accountId = l.AccountId,
+            code = l.AccountCode,
+            name = l.AccountName,
+            memo = string.IsNullOrWhiteSpace(l.Memo) ? "-" : l.Memo,
+            debit = l.Debit,
+            credit = l.Credit
+        })
+    });
+}
+
+<div class="btn-group btn-group-sm">
+    <button type="button" class="btn btn-outline-navy view-v-btn" data-vch="@vPayload" title="View / Print"><i class="fa-solid fa-eye"></i></button>
+    @if (isDraft && vm.CanEditDraft)
+    {
+        <button type="button" class="btn btn-outline-primary edit-draft-btn" data-vch="@vPayload" title="Edit Draft"><i class="fa-solid fa-pen"></i></button>
+        @if (vm.CanPost && !string.Equals(v.PostedBy, vm.CurrentActor, StringComparison.OrdinalIgnoreCase))
+        {
+            <form asp-controller="Voucher" asp-action="PostDraft" method="post" class="d-inline">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" value="@v.Id" />
+                <button type="submit" class="btn btn-outline-success" title="Post Draft Voucher"><i class="fa-solid fa-check"></i></button>
+            </form>
+        }
+    }
+    @if (v.Status == "Posted" && v.ReversedVoucherId == null && vm.CanReverse && !string.Equals(v.PostedBy, vm.CurrentActor, StringComparison.OrdinalIgnoreCase))
+    {
+        <button type="button" class="btn btn-outline-danger rev-v-btn" data-id="@v.Id" data-no="@v.VoucherNo" title="Reverse Voucher"><i class="fa-solid fa-rotate-left"></i></button>
+    }
+</div>

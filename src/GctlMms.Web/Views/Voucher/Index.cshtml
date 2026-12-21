@@ -1,0 +1,32 @@
+@model GctlMms.Web.Models.AccountsFinance.VoucherPageViewModel
+@{
+    var reg = Model.List.Register;
+}
+
+<div id="voucher-org-name" data-org-name="@Model.Details.OrgName" class="d-none"></div>
+
+<div class="page-header mb-3 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-file-invoice-dollar text-primary me-2"></i>Voucher Management</h1>
+        <div class="page-subtitle">Create balanced Receipt, Payment, Journal &amp; Contra Vouchers; reverse (never delete) posted vouchers</div>
+    </div>
+</div>
+
+@if (!reg.Success && !string.IsNullOrWhiteSpace(reg.Error))
+{
+    <div class="alert alert-danger d-print-none" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>@reg.Error
+    </div>
+}
+
+@if (Model.List.CanPost)
+{
+    @await Html.PartialAsync("~/Views/Voucher/_VoucherForm.cshtml", Model.Form)
+}
+
+@await Html.PartialAsync("~/Views/Voucher/_VoucherList.cshtml", Model.List)
+@await Html.PartialAsync("~/Views/Voucher/_VoucherDetails.cshtml", Model.Details)
+
+@section Scripts {
+    <script src="~/js/accounts-finance/voucher.js" asp-append-version="true"></script>
+}
