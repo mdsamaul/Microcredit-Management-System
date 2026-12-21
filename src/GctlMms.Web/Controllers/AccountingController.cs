@@ -5,6 +5,7 @@ using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services.AccountsFinance;
+using GctlMms.Web.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -113,6 +114,7 @@ public class AccountingController : ControllerBase
 
     [HttpGet("vouchers")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.View)]
     public async Task<IActionResult> GetVouchers(
         [FromQuery] Guid? branchId,
         [FromQuery] VoucherType? type,
@@ -146,6 +148,7 @@ public class AccountingController : ControllerBase
 
     [HttpPost("vouchers")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Add)]
     public async Task<IActionResult> PostVoucher([FromBody] CreateVoucherRequest req, CancellationToken ct = default)
     {
         var result = await _voucherService.PostVoucherAsync(req, ct);
@@ -171,6 +174,7 @@ public class AccountingController : ControllerBase
 
     [HttpPost("vouchers/draft")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Add)]
     public async Task<IActionResult> SaveDraftVoucher([FromBody] CreateVoucherRequest req, CancellationToken ct = default)
     {
         var result = await _voucherService.SaveDraftVoucherAsync(req, ct);
@@ -196,6 +200,7 @@ public class AccountingController : ControllerBase
 
     [HttpPut("vouchers/{id:guid}/draft")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> UpdateDraftVoucher(Guid id, [FromBody] CreateVoucherRequest req, CancellationToken ct = default)
     {
         var result = await _voucherService.UpdateDraftVoucherAsync(id, req, ct);
@@ -222,6 +227,7 @@ public class AccountingController : ControllerBase
 
     [HttpPost("vouchers/{id:guid}/post")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> PostDraftVoucher(Guid id, CancellationToken ct = default)
     {
         var result = await _voucherService.PostDraftVoucherAsync(id, ct);
@@ -248,6 +254,7 @@ public class AccountingController : ControllerBase
 
     [HttpPost("vouchers/{id:guid}/reverse")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> ReverseVoucher(Guid id, [FromBody] ReverseVoucherRequest req, CancellationToken ct = default)
     {
         var result = await _voucherService.ReverseVoucherAsync(id, req, ct);

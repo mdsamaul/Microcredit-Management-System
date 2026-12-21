@@ -2,6 +2,7 @@ using GctlMms.Application.Common.Interfaces;
 using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Enums;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models.AccountsFinance;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,15 +14,18 @@ public class VoucherController : Controller
 {
     private readonly IVoucherService _voucherService;
     private readonly ITenantContext _tenant;
+    private readonly IPermissionService _permissions;
 
-    public VoucherController(IVoucherService voucherService, ITenantContext tenant)
+    public VoucherController(IVoucherService voucherService, ITenantContext tenant, IPermissionService permissions)
     {
         _voucherService = voucherService;
         _tenant = tenant;
+        _permissions = permissions;
     }
 
     [HttpGet("/Voucher")]
     [HttpGet("/Voucher/Index")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.View)]
     public async Task<IActionResult> Index(
         Guid? branchId = null,
         VoucherType? voucherType = null,
@@ -40,8 +44,9 @@ public class VoucherController : Controller
         if (!register.Success && register.StatusCode == 403)
             return Forbid();
 
-        var canPostOrDraft = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
-        var canReverse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+        var hasMutationRole = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+        var canAdd = hasMutationRole && await _permissions.HasPermissionAsync("accounting.vouchers", PermissionOperation.Add, ct);
+        var canEdit = hasMutationRole && await _permissions.HasPermissionAsync("accounting.vouchers", PermissionOperation.Edit, ct);
 
         var vm = new VoucherPageViewModel
         {
@@ -59,10 +64,10 @@ public class VoucherController : Controller
                     Page = register.Page,
                     PageSize = register.PageSize
                 },
-                CanCreateDraft = canPostOrDraft,
-                CanEditDraft = canPostOrDraft,
-                CanPost = canPostOrDraft,
-                CanReverse = canReverse,
+                CanCreateDraft = canAdd,
+                CanEditDraft = canEdit,
+                CanPost = canAdd || canEdit,
+                CanReverse = canEdit,
                 CurrentActor = _tenant.UserName ?? string.Empty
             },
             Form = new VoucherFormViewModel
@@ -81,6 +86,7 @@ public class VoucherController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("accounting.vouchers", PermissionOperation.View)]
     public async Task<IActionResult> Details(Guid id, CancellationToken ct = default)
     {
         var item = await _voucherService.GetVoucherByIdAsync(id, ct);
@@ -106,10 +112,15 @@ public class VoucherController : Controller
         List<string?>? memos,
         CancellationToken ct = default)
     {
+        var isUpdate = draftId.HasValue && draftId.Value != Guid.Empty;
+        var requiredOp = isUpdate ? PermissionOperation.Edit : PermissionOperation.Add;
+        if (!await _permissions.HasPermissionAsync("accounting.vouchers", requiredOp, ct))
+            return Forbid();
+
         var lines = BuildLines(accountIds, debits, credits, memos);
         var req = new CreateVoucherRequest(branchId, voucherType, postingDate, narration, referenceNo, lines);
-        var result = draftId.HasValue && draftId.Value != Guid.Empty
-            ? await _voucherService.UpdateDraftVoucherAsync(draftId.Value, req, ct)
+        var result = isUpdate
+            ? await _voucherService.UpdateDraftVoucherAsync(draftId!.Value, req, ct)
             : await _voucherService.SaveDraftVoucherAsync(req, ct);
 
         if (!result.Success)
@@ -126,6 +137,7 @@ public class VoucherController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Add)]
     public async Task<IActionResult> Post(
         Guid branchId,
         VoucherType voucherType,
@@ -156,6 +168,7 @@ public class VoucherController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> PostDraft(Guid id, CancellationToken ct = default)
     {
         var result = await _voucherService.PostDraftVoucherAsync(id, ct);
@@ -173,6 +186,7 @@ public class VoucherController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Add)]
     public async Task<IActionResult> PostSimple(
         Guid branchId,
         VoucherType voucherType,
@@ -211,6 +225,7 @@ public class VoucherController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> Reverse(Guid id, string reason, CancellationToken ct = default)
     {
         var result = await _voucherService.ReverseVoucherAsync(id, new ReverseVoucherRequest(reason), ct);
