@@ -1,0 +1,106 @@
+@model GctlMms.Web.Models.AccountsFinance.GeneralLedgerStandaloneViewModel
+@using GctlMms.Domain.Enums
+@{
+    var mod = Model.Ledger;
+    var gl = mod.Core;
+    var codeParam = gl.SelectedAccount?.AccountCode ?? string.Empty;
+    var fromParam = gl.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = gl.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var searchParam = gl.Search ?? string.Empty;
+    var months = new (int Val, string Label)[]
+    {
+        (7, "Jul"), (8, "Aug"), (9, "Sep"), (10, "Oct"), (11, "Nov"), (12, "Dec"),
+        (1, "Jan"), (2, "Feb"), (3, "Mar"), (4, "Apr"), (5, "May"), (6, "Jun")
+    };
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="glFilterForm" method="get" asp-controller="GeneralLedger" asp-action="Index" class="row g-2 align-items-end">
+            <input type="hidden" name="code" value="@codeParam" />
+            <div class="col-12 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="glBranchId">Branch</label>
+                @if (gl.IsBranchLocked)
+                {
+                    var lockedBranch = gl.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? gl.SelectedBranchId)" />
+                    <select id="glBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="glBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in gl.Branches)
+                        {
+                            if (gl.SelectedBranchId == b.Id)
+                            {
+                                <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                            }
+                            else
+                            {
+                                <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                            }
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="glFiscalYear">Fiscal Year</label>
+                <select id="glFiscalYear" name="fiscalYear" class="form-select form-select-sm">
+                    <option value="ALL" selected="@(string.Equals(mod.SelectedFiscalYear, "ALL", StringComparison.OrdinalIgnoreCase))">All Years</option>
+                    @foreach (var fy in mod.FiscalYearOptions)
+                    {
+                        <option value="@fy" selected="@(string.Equals(mod.SelectedFiscalYear, fy, StringComparison.OrdinalIgnoreCase))">@fy</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="glAccountingMonth">Period</label>
+                <select id="glAccountingMonth" name="accountingMonth" class="form-select form-select-sm">
+                    <option value="">Full Range</option>
+                    @foreach (var m in months)
+                    {
+                        <option value="@m.Val" selected="@(mod.SelectedAccountingMonth == m.Val)">@m.Label</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="glFromDate">From Date</label>
+                <input id="glFromDate" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="glToDate">To Date</label>
+                <input id="glToDate" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+            </div>
+
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="glVoucherType">Voucher Type</label>
+                <select id="glVoucherType" name="voucherType" class="form-select form-select-sm">
+                    <option value="">All Types</option>
+                    <option value="1" selected="@(mod.SelectedVoucherType == VoucherType.RV)">RV</option>
+                    <option value="2" selected="@(mod.SelectedVoucherType == VoucherType.PV)">PV</option>
+                    <option value="3" selected="@(mod.SelectedVoucherType == VoucherType.JV)">JV</option>
+                    <option value="4" selected="@(mod.SelectedVoucherType == VoucherType.CV)">CV</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="glVoucherNo">Voucher No</label>
+                <input id="glVoucherNo" type="text" name="voucherNo" value="@(mod.VoucherNo ?? string.Empty)" class="form-control form-control-sm" placeholder="e.g. RV-2026-" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="glReferenceNo">Reference No</label>
+                <input id="glReferenceNo" type="text" name="referenceNo" value="@(mod.ReferenceNo ?? string.Empty)" class="form-control form-control-sm" placeholder="Ref no..." />
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="glSearch">Search</label>
+                <input id="glSearch" type="text" name="search" value="@searchParam" class="form-control form-control-sm" placeholder="Narration, memo..." />
+            </div>
+            <div class="col-12 col-md-3 d-flex gap-2">
+                <button type="submit" class="btn btn-navy btn-sm flex-fill"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                <a asp-controller="GeneralLedger" asp-action="Index" asp-route-code="@codeParam" class="btn btn-outline-secondary btn-sm">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>

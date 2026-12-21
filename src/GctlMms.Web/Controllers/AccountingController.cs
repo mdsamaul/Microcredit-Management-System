@@ -21,19 +21,31 @@ public class AccountingController : ControllerBase
     private readonly ITenantContext _tenant;
     private readonly IAccountingService _accounting;
     private readonly IVoucherService _voucherService;
+    private readonly IGeneralLedgerService _generalLedgerService;
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
         : this(db, tenant, accounting, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
     {
     }
 
-    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting, IVoucherService voucherService)
+        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService))
+    {
+    }
+
+    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
+    public AccountingController(
+        AppDbContext db,
+        ITenantContext tenant,
+        IAccountingService accounting,
+        IVoucherService voucherService,
+        IGeneralLedgerService generalLedgerService)
     {
         _db = db;
         _tenant = tenant;
         _accounting = accounting;
         _voucherService = voucherService;
+        _generalLedgerService = generalLedgerService;
     }
 
     [HttpGet("cashbook")]
@@ -60,6 +72,7 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("ledger")]
+    [RequirePermission("accounting.ledger", PermissionOperation.View)]
     public async Task<IActionResult> GetGeneralLedger(
         [FromQuery] string? code,
         [FromQuery] Guid? branchId,
@@ -70,7 +83,7 @@ public class AccountingController : ControllerBase
         [FromQuery] int pageSize = 100,
         CancellationToken ct = default)
     {
-        var result = await _accounting.GetGeneralLedgerAsync(
+        var result = await _generalLedgerService.GetGeneralLedgerAsync(
             new GeneralLedgerFilterRequest(code, branchId, fromDate, toDate, search, page, pageSize), ct);
 
         if (!result.Success)

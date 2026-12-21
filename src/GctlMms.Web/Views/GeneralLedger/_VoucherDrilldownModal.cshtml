@@ -1,0 +1,18 @@
+@model string
+
+<div class="modal fade" id="glDrilldownModal" tabindex="-1" aria-labelledby="glDrilldownTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title" id="glDrilldownTitle">Source Voucher Details</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="glDrilldownBody" data-org-name="@Model">
+                <div class="text-center text-muted py-4">Loading voucher...</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
