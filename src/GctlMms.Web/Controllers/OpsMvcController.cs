@@ -410,9 +410,9 @@ public class OpsMvcController : Controller
                                && u.IsActive
                                && r.Name == AppRoles.LoanOfficer
                                && (!effectiveBranchId.HasValue || u.BranchId == effectiveBranchId.Value)
-                            select u.FullName;
+                            select new { u.Id, u.UserName, u.FullName };
 
-        var officerNames = await officersQuery
+        var officers = await officersQuery
             .Distinct()
             .ToListAsync(ct);
 
@@ -435,28 +435,52 @@ public class OpsMvcController : Controller
 
         var loans = await loansQuery.ToListAsync(ct);
 
-        var allNames = officerNames
-            .Union(cols.Select(c => c.CollectorName).Where(n => !string.IsNullOrWhiteSpace(n)), StringComparer.OrdinalIgnoreCase)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var duplicateFullNames = officers
+            .GroupBy(o => o.FullName, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        if (_tenant.UserRole == AppRoles.LoanOfficer && !string.IsNullOrWhiteSpace(_tenant.UserName))
+        if (_tenant.UserRole == AppRoles.LoanOfficer)
         {
-            var me = _tenant.UserName;
-            allNames = allNames.Where(n => string.Equals(n, me, StringComparison.OrdinalIgnoreCase)).ToList();
+            var myUserId = _tenant.UserId;
+            var myUserName = _tenant.UserName;
+            officers = officers.Where(o =>
+                (!string.IsNullOrWhiteSpace(myUserId) && string.Equals(o.Id.ToString(), myUserId, StringComparison.OrdinalIgnoreCase)) ||
+                (string.IsNullOrWhiteSpace(myUserId) && !string.IsNullOrWhiteSpace(myUserName) && string.Equals(o.UserName, myUserName, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
         }
 
-        var rows = allNames.Select(name =>
+        var matchedColIds = new HashSet<Guid>();
+        var rows = new List<OfficerPerformanceRowDto>();
+
+        foreach (var o in officers)
         {
-            var myCols = cols.Where(c => string.Equals(c.CollectorName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+            var userIdStr = o.Id.ToString();
+            var isDupName = duplicateFullNames.Contains(o.FullName);
+
+            var myCols = cols.Where(c =>
+                (!string.IsNullOrWhiteSpace(o.UserName) && string.Equals(c.CollectorName, o.UserName, StringComparison.OrdinalIgnoreCase)) ||
+                (!isDupName && string.Equals(c.CollectorName, o.FullName, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            foreach (var c in myCols) matchedColIds.Add(c.Id);
+
             var cashCols = myCols.Where(c => string.Equals(c.PaymentMethod, "Cash", StringComparison.OrdinalIgnoreCase)).ToList();
             var verifiedPct = cashCols.Count == 0
                 ? 100
                 : (int)Math.Round(cashCols.Count(c => c.CashierVerified) * 100.0 / cashCols.Count);
-            var myLoans = loans.Where(l => string.Equals(l.CreatedByUserId, name, StringComparison.OrdinalIgnoreCase)).ToList();
 
-            return new OfficerPerformanceRowDto(
-                name,
+            var myLoans = loans.Where(l =>
+                !string.IsNullOrWhiteSpace(l.CreatedByUserId) &&
+                string.Equals(l.CreatedByUserId, userIdStr, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var displayName = isDupName && !string.IsNullOrWhiteSpace(o.UserName)
+                ? $"{o.FullName} ({o.UserName})"
+                : o.FullName;
+
+            rows.Add(new OfficerPerformanceRowDto(
+                displayName,
                 myCols.Count,
                 myCols.Select(c => c.MemberId).Distinct().Count(),
                 Math.Round(myCols.Sum(c => c.TotalPaid), 2),
@@ -467,8 +491,40 @@ public class OpsMvcController : Controller
                 null,
                 verifiedPct,
                 myLoans.Count,
-                Math.Round(myLoans.Sum(l => l.RequestedAmount), 2));
-        }).OrderByDescending(r => r.TotalCollected).ToList();
+                Math.Round(myLoans.Sum(l => l.RequestedAmount), 2)));
+        }
+
+        if (_tenant.UserRole != AppRoles.LoanOfficer)
+        {
+            var extraCollectors = cols
+                .Where(c => !matchedColIds.Contains(c.Id) && !string.IsNullOrWhiteSpace(c.CollectorName))
+                .GroupBy(c => c.CollectorName, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var grp in extraCollectors)
+            {
+                var myCols = grp.ToList();
+                var cashCols = myCols.Where(c => string.Equals(c.PaymentMethod, "Cash", StringComparison.OrdinalIgnoreCase)).ToList();
+                var verifiedPct = cashCols.Count == 0
+                    ? 100
+                    : (int)Math.Round(cashCols.Count(c => c.CashierVerified) * 100.0 / cashCols.Count);
+
+                rows.Add(new OfficerPerformanceRowDto(
+                    grp.Key,
+                    myCols.Count,
+                    myCols.Select(c => c.MemberId).Distinct().Count(),
+                    Math.Round(myCols.Sum(c => c.TotalPaid), 2),
+                    Math.Round(myCols.Sum(c => c.PrincipalPaid), 2),
+                    Math.Round(myCols.Sum(c => c.InterestPaid), 2),
+                    Math.Round(myCols.Sum(c => c.PenaltyPaid), 2),
+                    null,
+                    null,
+                    verifiedPct,
+                    0,
+                    0m));
+            }
+        }
+
+        rows = rows.OrderByDescending(r => r.TotalCollected).ThenByDescending(r => r.ApplicationsSubmitted).ToList();
 
         var vm = new OfficerPerformancePageViewModel
         {

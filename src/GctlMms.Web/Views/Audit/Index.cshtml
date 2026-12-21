@@ -424,20 +424,48 @@ else
 @section Scripts {
     <script>
         (function () {
+            function addField(parent, colClass, labelText, valueText, isCode) {
+                const col = document.createElement('div');
+                col.className = colClass;
+                const strong = document.createElement('strong');
+                strong.textContent = labelText + ' ';
+                col.appendChild(strong);
+                if (isCode) {
+                    const code = document.createElement('code');
+                    code.textContent = valueText || '-';
+                    col.appendChild(code);
+                } else {
+                    col.appendChild(document.createTextNode(valueText || ''));
+                }
+                parent.appendChild(col);
+            }
+
             const modalEl = document.getElementById('auditDetailModal');
             document.querySelectorAll('.au-detail-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const d = btn.dataset;
-                    document.getElementById('au-detail-body').innerHTML = `
-                        <div class="row g-2">
-                            <div class="col-6"><strong>Timestamp:</strong> ${d.time || ''}</div>
-                            <div class="col-6"><strong>Branch:</strong> ${d.branch || ''}</div>
-                            <div class="col-6"><strong>Module:</strong> ${d.mod || ''}</div>
-                            <div class="col-6"><strong>Action:</strong> ${d.act || ''}</div>
-                            <div class="col-6"><strong>Reference:</strong> <code>${d.ref || '-'}</code></div>
-                            <div class="col-6"><strong>Actor:</strong> ${d.actor || ''}</div>
-                            <div class="col-12 border-top pt-2"><strong>Details:</strong><div class="mt-1 text-muted">${d.details || ''}</div></div>
-                        </div>`;
+                    const body = document.getElementById('au-detail-body');
+                    body.replaceChildren();
+                    const grid = document.createElement('div');
+                    grid.className = 'row g-2';
+                    addField(grid, 'col-6', 'Timestamp:', d.time || '');
+                    addField(grid, 'col-6', 'Branch:', d.branch || '');
+                    addField(grid, 'col-6', 'Module:', d.mod || '');
+                    addField(grid, 'col-6', 'Action:', d.act || '');
+                    addField(grid, 'col-6', 'Reference:', d.ref || '-', true);
+                    addField(grid, 'col-6', 'Actor:', d.actor || '');
+                    const detailsCol = document.createElement('div');
+                    detailsCol.className = 'col-12 border-top pt-2';
+                    const detailsLabel = document.createElement('strong');
+                    detailsLabel.textContent = 'Details:';
+                    const detailsBody = document.createElement('div');
+                    detailsBody.className = 'mt-1 text-muted';
+                    detailsBody.textContent = d.details || '';
+                    detailsCol.appendChild(detailsLabel);
+                    detailsCol.appendChild(detailsBody);
+                    grid.appendChild(detailsCol);
+                    body.appendChild(grid);
+                    if (window.GCTL_I18N && document.documentElement.lang === 'bn') window.GCTL_I18N.apply('bn');
                     if (modalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modalEl).show();
                 });
             });

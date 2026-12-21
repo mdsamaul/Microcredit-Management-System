@@ -122,8 +122,6 @@
                             @if (CanViewMod("loans.disbursement")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Disbursement" ? "active" : "")" asp-controller="LoansMvc" asp-action="Disbursement">Loan Disbursement</a> }
                             @if (CanViewMod("loans.schedule")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Schedule" || act == "Simulator") ? "active" : "")" asp-controller="LoansMvc" asp-action="Schedule">Loan Schedule</a> }
                             @if (CanViewMod("loans.renewal")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Renewal" ? "active" : "")" asp-controller="LoansMvc" asp-action="Renewal">Loan Renewal</a> }
-                            @if (CanViewMod("loans.closing")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Rescheduling" ? "active" : "")" asp-controller="LoansMvc" asp-action="Rescheduling">Loan Rescheduling</a> }
-                            @if (CanViewMod("loans.closing")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "WriteOff" ? "active" : "")" asp-controller="LoansMvc" asp-action="WriteOff">Loan Write-off</a> }
                             @if (CanViewMod("loans.closing")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && (act == "Closing" || act == "Certificate" || act == "SettlementReceipt") ? "active" : "")" asp-controller="LoansMvc" asp-action="Closing">Loan Settlement &amp; Closure</a> }
                         </div>
                     </div>

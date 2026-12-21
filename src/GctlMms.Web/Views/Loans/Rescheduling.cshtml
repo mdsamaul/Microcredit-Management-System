@@ -308,25 +308,47 @@
                 });
             });
 
+            function addField(parent, colClass, labelText, valueText, badgeClass) {
+                const col = document.createElement('div');
+                col.className = colClass;
+                const strong = document.createElement('strong');
+                strong.textContent = labelText + ' ';
+                col.appendChild(strong);
+                if (badgeClass) {
+                    const span = document.createElement('span');
+                    span.className = badgeClass;
+                    span.textContent = valueText || '';
+                    col.appendChild(span);
+                } else {
+                    col.appendChild(document.createTextNode(valueText || ''));
+                }
+                parent.appendChild(col);
+            }
+
             const viewModalEl = document.getElementById('rsViewModal');
             document.querySelectorAll('.rs-view-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const d = btn.dataset;
                     document.getElementById('rs-view-title').textContent = 'Rescheduling ' + (d.code || '');
-                    document.getElementById('rs-view-body').innerHTML = `
-                        <div class="row g-2">
-                            <div class="col-6"><strong>Loan:</strong> ${d.loan || ''}</div>
-                            <div class="col-6"><strong>Member:</strong> ${d.member || ''}</div>
-                            <div class="col-6"><strong>Branch:</strong> ${d.branch || ''}</div>
-                            <div class="col-6"><strong>Status:</strong> <span class="badge bg-secondary">${d.status || ''}</span></div>
-                            <div class="col-6"><strong>Requested by:</strong> ${d.reqby || ''} (${d.reqdate || ''})</div>
-                            <div class="col-6"><strong>First due:</strong> ${d.firstdue || ''}</div>
-                            <div class="col-6"><strong>Principal:</strong> &#2547; ${d.prin || '0.00'}</div>
-                            <div class="col-6"><strong>Interest:</strong> &#2547; ${d.int || '0.00'}</div>
-                            <div class="col-12"><strong>Terms:</strong> ${d.terms || ''}</div>
-                            <div class="col-12"><strong>Reason:</strong> ${d.reason || ''}</div>
-                            ${d.revby ? `<div class="col-12 border-top pt-2"><strong>Reviewed by:</strong> ${d.revby}${d.revnotes ? ' &mdash; ' + d.revnotes : ''}</div>` : ''}
-                        </div>`;
+                    const body = document.getElementById('rs-view-body');
+                    body.replaceChildren();
+                    const grid = document.createElement('div');
+                    grid.className = 'row g-2';
+                    addField(grid, 'col-6', 'Loan:', d.loan || '');
+                    addField(grid, 'col-6', 'Member:', d.member || '');
+                    addField(grid, 'col-6', 'Branch:', d.branch || '');
+                    addField(grid, 'col-6', 'Status:', d.status || '', 'badge bg-secondary');
+                    addField(grid, 'col-6', 'Requested by:', (d.reqby || '') + ' (' + (d.reqdate || '') + ')');
+                    addField(grid, 'col-6', 'First due:', d.firstdue || '');
+                    addField(grid, 'col-6', 'Principal:', '৳ ' + (d.prin || '0.00'));
+                    addField(grid, 'col-6', 'Interest:', '৳ ' + (d.int || '0.00'));
+                    addField(grid, 'col-12', 'Terms:', d.terms || '');
+                    addField(grid, 'col-12', 'Reason:', d.reason || '');
+                    if (d.revby) {
+                        addField(grid, 'col-12 border-top pt-2', 'Reviewed by:', d.revby + (d.revnotes ? ' — ' + d.revnotes : ''));
+                    }
+                    body.appendChild(grid);
+                    if (window.GCTL_I18N && document.documentElement.lang === 'bn') window.GCTL_I18N.apply('bn');
                     if (viewModalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(viewModalEl).show();
                 });
             });

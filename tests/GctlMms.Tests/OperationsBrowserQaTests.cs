@@ -113,7 +113,7 @@ public class OperationsBrowserQaTests
             await page.ScreenshotAsync(new PageScreenshotOptions { Path = shotPath, FullPage = true });
         }
 
-        // Verify sidebar Operations & Control has the exact 7 items in order on desktop
+        // Verify sidebar Operations & Control has the exact 7 items in order and no duplicates in Loan Management
         if (width >= 992)
         {
             await page.GotoAsync($"{BaseUrl}/LoansMvc/Rescheduling", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
@@ -130,10 +130,42 @@ public class OperationsBrowserQaTests
                 "Backup & Restore"
             }, sidebarLabels);
 
+            var allSidebarHrefs = await page.EvaluateAsync<string[]>(
+                @"() => Array.from(document.querySelectorAll('#sidebar a.nav-sub-btn, #sidebar a.nav-item-btn')).map(a => a.getAttribute('href') || '')");
+            Assert.DoesNotContain(allSidebarHrefs, h => h.Contains("/LoansMvc/WriteOff", StringComparison.OrdinalIgnoreCase));
+            Assert.Single(allSidebarHrefs, h => h.Contains("/LoansMvc/Rescheduling", StringComparison.OrdinalIgnoreCase));
+            Assert.Single(allSidebarHrefs, h => h.Contains("/AuditMvc", StringComparison.OrdinalIgnoreCase));
+
             // Verify New Request modal opens and closes cleanly
             await page.ClickAsync("#rs-new-btn");
             await page.WaitForSelectorAsync("#rsNewModal.show", new PageWaitForSelectorOptions { Timeout = 5000 });
             await page.ClickAsync("#rsNewModal .btn-close");
+
+            // Verify Bangla localization translates Operations & Control navigation & headings
+            await page.ClickAsync("#lang-toggle-btn");
+            var bnLabels = await page.EvaluateAsync<string[]>(
+                @"() => Array.from(document.querySelectorAll('#ops-nav-group .nav-submenu .nav-sub-btn')).map(a => a.textContent.trim())");
+            Assert.Equal("ঋণ পুনঃতফসিল", bnLabels[0]);
+            Assert.Equal("ব্যাকআপ ও রিস্টোর", bnLabels[6]);
+            await page.ClickAsync("#lang-toggle-btn");
+
+            // Verify DOM XSS protection on actual Audit Detail modal click handler
+            await page.GotoAsync($"{BaseUrl}/AuditMvc/Index", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+            var hasAuditBtn = await page.Locator(".au-detail-btn").CountAsync() > 0;
+            if (hasAuditBtn)
+            {
+                await page.EvaluateAsync(@"() => {
+                    window.__xssTriggered = false;
+                    const btn = document.querySelector('.au-detail-btn');
+                    btn.dataset.details = '<img src=x onerror=""window.__xssTriggered=true""><script>window.__xssTriggered=true<\/script>';
+                    btn.click();
+                }");
+                await page.WaitForSelectorAsync("#auditDetailModal.show", new PageWaitForSelectorOptions { Timeout = 5000 });
+                var detailText = await page.TextContentAsync("#au-detail-body");
+                Assert.Contains("<img src=x onerror=", detailText);
+                Assert.False(await page.EvaluateAsync<bool>("() => Boolean(window.__xssTriggered)"));
+                await page.ClickAsync("#auditDetailModal .btn-close");
+            }
         }
 
         Assert.True(networkFailures.Count == 0, $"Network failures: {string.Join(" | ", networkFailures)}");

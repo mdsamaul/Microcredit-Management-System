@@ -396,7 +396,14 @@
                 btn.addEventListener('click', () => {
                     document.getElementById('ho-res-id').value = btn.dataset.id || '';
                     document.getElementById('ho-res-title').textContent = 'Resolve Discrepancy — ' + (btn.dataset.no || '');
-                    document.getElementById('ho-res-info').innerHTML = `Variance recorded: <strong>&#2547;${btn.dataset.var || '0.00'}</strong>. Record supervisor resolution note below.`;
+                    const infoEl = document.getElementById('ho-res-info');
+                    infoEl.replaceChildren();
+                    infoEl.appendChild(document.createTextNode('Variance recorded: '));
+                    const strong = document.createElement('strong');
+                    strong.textContent = '৳' + (btn.dataset.var || '0.00');
+                    infoEl.appendChild(strong);
+                    infoEl.appendChild(document.createTextNode('. Record supervisor resolution note below.'));
+                    if (window.GCTL_I18N && document.documentElement.lang === 'bn') window.GCTL_I18N.apply('bn');
                     if (resModalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(resModalEl).show();
                 });
             });
