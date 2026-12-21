@@ -216,6 +216,18 @@ public class VoucherAuthorizationTests
                 {
                     TenantId = DbSeeder.DefaultTenantId,
                     RoleName = AppRoles.Cashier,
+                    ModuleKey = "accounting.cashbook",
+                    ModuleTitle = "Cash Book",
+                    CanView = true,
+                    CanAdd = false,
+                    CanEdit = false,
+                    CanDelete = false,
+                    CanPrint = true
+                },
+                new RolePermission
+                {
+                    TenantId = DbSeeder.DefaultTenantId,
+                    RoleName = AppRoles.Cashier,
                     ModuleKey = "accounting.vouchers",
                     ModuleTitle = "Voucher Management",
                     CanView = true,

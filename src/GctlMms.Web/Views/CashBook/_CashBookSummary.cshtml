@@ -1,0 +1,76 @@
+@model GctlMms.Web.Models.AccountsFinance.CashBookStandaloneViewModel
+@{
+    var cb = Model.CashBook;
+    var sum = cb.SelectedSummary;
+    var cashSum = cb.CashSummary;
+    var bankSum = cb.BankSummary;
+}
+
+<div class="row g-3 mb-3 d-print-none">
+    <div class="col-6 col-md-3">
+        <div class="kpi-card h-100">
+            <div>
+                <div class="kpi-label">Opening Balance</div>
+                <div class="kpi-value" id="cbOpeningBalance">&#2547; @sum.OpeningBalance.ToString("N2")</div>
+                <div class="kpi-sub">@(cb.FromDate.HasValue ? $"Before {cb.FromDate.Value:yyyy-MM-dd}" : "FY start")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-door-open"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-green h-100">
+            <div>
+                <div class="kpi-label">Total Receipts (Dr)</div>
+                <div class="kpi-value text-success" id="cbTotalReceived">&#2547; @sum.TotalReceipts.ToString("N2")</div>
+                <div class="kpi-sub">Net: &#2547; @sum.NetMovement.ToString("N2")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-arrow-down"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-red h-100">
+            <div>
+                <div class="kpi-label">Total Payments (Cr)</div>
+                <div class="kpi-value text-danger" id="cbTotalPaid">&#2547; @sum.TotalPayments.ToString("N2")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-arrow-up"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Closing Balance</div>
+                <div class="kpi-value" id="cbClosingBalance">&#2547; @sum.ClosingBalance.ToString("N2")</div>
+                <div class="kpi-sub">@(cb.SelectedAccount is not null ? $"{cb.SelectedAccount.AccountCode} — {cb.SelectedAccount.NameEn}" : cb.SelectedScope)</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-wallet"></i></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-3 d-print-none">
+    <div class="col-12 col-md-6">
+        <div class="mms-card">
+            <div class="mms-card-body py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle me-1">Cash</span>
+                    <span class="small fw-semibold">Opening &#2547; @cashSum.OpeningBalance.ToString("N2")</span>
+                    <span class="xsmall text-muted ms-2">In &#2547; @cashSum.TotalReceipts.ToString("N2") / Out &#2547; @cashSum.TotalPayments.ToString("N2")</span>
+                </div>
+                <strong class="text-navy" id="cbCashClosing">&#2547; @cashSum.ClosingBalance.ToString("N2")</strong>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-6">
+        <div class="mms-card">
+            <div class="mms-card-body py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle me-1">Bank</span>
+                    <span class="small fw-semibold">Opening &#2547; @bankSum.OpeningBalance.ToString("N2")</span>
+                    <span class="xsmall text-muted ms-2">In &#2547; @bankSum.TotalReceipts.ToString("N2") / Out &#2547; @bankSum.TotalPayments.ToString("N2")</span>
+                </div>
+                <strong class="text-navy" id="cbBankClosing">&#2547; @bankSum.ClosingBalance.ToString("N2")</strong>
+            </div>
+        </div>
+    </div>
+</div>

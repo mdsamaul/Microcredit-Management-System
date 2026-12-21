@@ -63,6 +63,9 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "cashbook")
         {
+            if (!await _permissions.HasPermissionAsync("accounting.cashbook", PermissionOperation.View, ct))
+                return Forbid();
+
             var cbResult = await _accounting.GetCashBookAsync(
                 new CashBookFilterRequest(branchId, fromDate, toDate, search, page, pageSize), ct);
             if (!cbResult.Success && cbResult.StatusCode == 403)
