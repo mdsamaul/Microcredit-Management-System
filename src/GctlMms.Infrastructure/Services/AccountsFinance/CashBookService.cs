@@ -561,25 +561,16 @@ public class CashBookService : ICashBookService
         return s is "CASH" or "BANK" or "ALL" ? s : null;
     }
 
-    private static bool IsCashAccount(ChartOfAccount c, string primaryCashCode)
-    {
-        if (string.Equals(c.AccountCode, primaryCashCode, StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (int.TryParse(c.AccountCode, out var num) && num >= 1010 && num <= 1019)
-            return true;
-        return false;
-    }
+    private static bool IsCashAccount(ChartOfAccount c, string primaryCashCode) =>
+        c.Category == AccountCategory.Asset
+        && c.IsActive
+        && string.Equals(c.AccountCode, primaryCashCode, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsBankAccount(ChartOfAccount c, HashSet<Guid> bankCoaIds)
-    {
-        if (bankCoaIds.Contains(c.Id))
-            return true;
-        if (string.Equals(c.AccountCode, DefaultBankAccountCode, StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (int.TryParse(c.AccountCode, out var num) && num >= 1020 && num <= 1029)
-            return true;
-        return false;
-    }
+    private static bool IsBankAccount(ChartOfAccount c, HashSet<Guid> bankCoaIds) =>
+        c.Category == AccountCategory.Asset
+        && c.IsActive
+        && (bankCoaIds.Contains(c.Id)
+            || string.Equals(c.AccountCode, DefaultBankAccountCode, StringComparison.OrdinalIgnoreCase));
 
     private static CashBookSectionSummaryDto BuildSummary(IEnumerable<CashBookAccountOptionDto> items)
     {

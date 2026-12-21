@@ -333,4 +333,80 @@ public class CashBookPhase3Tests
         Assert.Equal("accounting.cashbook", apiPerm.Arguments![0]);
         Assert.Equal(PermissionOperation.View, apiPerm.Arguments[1]);
     }
+
+    [Fact]
+    public async Task CashBook_CoaClassification_RejectsUnmappedRangeAccounts_And_SupportsExplicitBankAndCashMappings()
+    {
+        var fx = await CreateFixtureAsync();
+        var ctx = new StubTenantContext { UserName = "acc1", UserRole = AppRoles.Accountant };
+        var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(fx.ConnStr).Options;
+
+        try
+        {
+            await using var db = new AppDbContext(opts, ctx);
+
+            // Add accounts inside 1010..1019 and 1020..1029 that are NOT Cash/Bank, plus custom mapped/inactive accounts
+            var staffAdv1015 = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1015", NameEn = "Staff Advances", NameBn = "অগ্রিম", Category = AccountCategory.Asset, IsActive = true };
+            var fdr1025 = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1025", NameEn = "Fixed Deposit / FDR", NameBn = "এফডিআর", Category = AccountCategory.Asset, IsActive = true };
+            var customBank1080 = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1080", NameEn = "BRAC Bank Escrow", NameBn = "ব্র্যাক ব্যাংক", Category = AccountCategory.Asset, IsActive = true };
+            var inactiveBankCoa1085 = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1085", NameEn = "Closed Bank COA", NameBn = "বন্ধ", Category = AccountCategory.Asset, IsActive = false };
+            var inactiveMapTarget1090 = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "1090", NameEn = "Unlinked Bank COA", NameBn = "আনলিংকড", Category = AccountCategory.Asset, IsActive = true };
+            db.ChartOfAccounts.AddRange(staffAdv1015, fdr1025, customBank1080, inactiveBankCoa1085, inactiveMapTarget1090);
+
+            // Multiple active BankAccounts pointing to 1020, 1 active pointing to 1080, 1 inactive pointing to 1090
+            db.BankAccounts.AddRange(
+                new BankAccount { TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B1.Id, ChartOfAccountId = fx.Bank1020.Id, Code = "BNK-01", BankName = "Sonali Bank", AccountNo = "001", IsVerified = true, IsActive = true },
+                new BankAccount { TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B1.Id, ChartOfAccountId = fx.Bank1020.Id, Code = "BNK-02", BankName = "DBBL", AccountNo = "002", IsVerified = true, IsActive = true },
+                new BankAccount { TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B1.Id, ChartOfAccountId = customBank1080.Id, Code = "BNK-03", BankName = "BRAC Bank", AccountNo = "003", IsVerified = true, IsActive = true },
+                new BankAccount { TenantId = DbSeeder.DefaultTenantId, BranchId = fx.B1.Id, ChartOfAccountId = inactiveMapTarget1090.Id, Code = "BNK-04", BankName = "Inactive Bank", AccountNo = "004", IsVerified = true, IsActive = false });
+            await db.SaveChangesAsync();
+
+            var (cb, gl, vch, _) = CreateServices(db, ctx);
+
+            // Post movements to 1010, 1015, 1020, 1025, 1080, 1090, 1100
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.RV, new DateOnly(2026, 8, 1), "Cash 1010", null,
+                new() { new(fx.Cash1010.Id, 100m, 0m, null), new(fx.Income4010.Id, 0m, 100m, null) }))).Success);
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.JV, new DateOnly(2026, 8, 2), "Staff adv 1015", null,
+                new() { new(staffAdv1015.Id, 500m, 0m, null), new(fx.Income4010.Id, 0m, 500m, null) }))).Success);
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.RV, new DateOnly(2026, 8, 3), "Bank 1020", null,
+                new() { new(fx.Bank1020.Id, 250m, 0m, null), new(fx.Income4010.Id, 0m, 250m, null) }))).Success);
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.JV, new DateOnly(2026, 8, 4), "FDR 1025", null,
+                new() { new(fdr1025.Id, 800m, 0m, null), new(fx.Income4010.Id, 0m, 800m, null) }))).Success);
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.RV, new DateOnly(2026, 8, 5), "Custom bank 1080", null,
+                new() { new(customBank1080.Id, 350m, 0m, null), new(fx.Income4010.Id, 0m, 350m, null) }))).Success);
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.JV, new DateOnly(2026, 8, 6), "Inactive bank map 1090", null,
+                new() { new(inactiveMapTarget1090.Id, 600m, 0m, null), new(fx.Income4010.Id, 0m, 600m, null) }))).Success);
+            Assert.True((await vch.PostVoucherAsync(new CreateVoucherRequest(fx.B1.Id, VoucherType.JV, new DateOnly(2026, 8, 7), "Loan 1100", null,
+                new() { new(fx.Loan1100.Id, 900m, 0m, null), new(fx.Income4010.Id, 0m, 900m, null) }))).Success);
+
+            var allRes = await cb.GetModuleCashBookAsync(new CashBookQueryRequest(Scope: "ALL", FiscalYear: "FY 2026-27"));
+            Assert.True(allRes.Success);
+
+            // Included: 1010 (Cash), 1020 (Bank, deduplicated across 2 BankAccounts), 1080 (custom mapped active Bank)
+            var codes = allRes.Accounts.Select(a => a.AccountCode).OrderBy(c => c).ToList();
+            Assert.Equal(new[] { "1010", "1020", "1080" }, codes);
+            Assert.Equal(100m, allRes.CashSummary.ClosingBalance);
+            Assert.Equal(600m, allRes.BankSummary.ClosingBalance); // 250 (1020, not 500) + 350 (1080)
+            Assert.Equal(700m, allRes.SelectedSummary.ClosingBalance); // 100 + 600, no 1015/1025/1090/1100
+
+            // 1015, 1025, 1085 (inactive COA), 1090 (inactive BankAccount), 1100 all rejected when explicitly queried
+            foreach (var badCode in new[] { "1015", "1025", "1085", "1090", "1100" })
+            {
+                var bad = await cb.GetModuleCashBookAsync(new CashBookQueryRequest(AccountCode: badCode, FiscalYear: "FY 2026-27"));
+                Assert.False(bad.Success);
+                Assert.Equal(400, bad.StatusCode);
+            }
+
+            // Reconcile 1080 custom bank with GL
+            var cb1080 = await cb.GetModuleCashBookAsync(new CashBookQueryRequest(AccountCode: "1080", FiscalYear: "FY 2026-27"));
+            var gl1080 = await gl.GetModuleLedgerAsync(new GeneralLedgerQueryRequest(AccountCode: "1080", FiscalYear: "FY 2026-27"));
+            Assert.Equal(gl1080.Core.ClosingBalance, cb1080.SelectedSummary.ClosingBalance);
+            Assert.Equal(350m, cb1080.SelectedSummary.ClosingBalance);
+        }
+        finally
+        {
+            await using var cleanup = new AppDbContext(opts, ctx);
+            await cleanup.Database.EnsureDeletedAsync();
+        }
+    }
 }
