@@ -719,6 +719,8 @@ public class AccountingBrowserQaTests
         var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
         var page = await context.NewPageAsync();
 
+        await LoginAsync(page);
+
         var consoleErrors = new List<string>();
         var pageErrors = new List<string>();
         var failedRequests = new List<string>();
@@ -726,14 +728,19 @@ public class AccountingBrowserQaTests
         page.PageError += (_, err) => pageErrors.Add(err);
         page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
 
-        await LoginAsync(page);
-
         await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=balance-sheet", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#bsBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
         await page.WaitForSelectorAsync("#bsTotalAssets", new PageWaitForSelectorOptions { Timeout = 10000 });
 
         var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
-        Assert.False(overflow, $"Horizontal overflow detected on Balance Sheet at {width}x{height}");
+        Assert.False(overflow, $"Horizontal overflow detected on Balance Sheet (legacy) at {width}x{height}");
+
+        await page.GotoAsync($"{BaseUrl}/BalanceSheet", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#bsBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync("#bsTotalAssets", new PageWaitForSelectorOptions { Timeout = 10000 });
+
+        var dedicatedOverflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(dedicatedOverflow, $"Horizontal overflow detected on /BalanceSheet at {width}x{height}");
 
         await page.ScreenshotAsync(new PageScreenshotOptions
         {

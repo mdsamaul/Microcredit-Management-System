@@ -220,6 +220,9 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "balance-sheet")
         {
+            if (!await _permissions.HasPermissionAsync("accounting.balance-sheet", PermissionOperation.View, ct))
+                return Forbid();
+
             var bsResult = await _accounting.GetBalanceSheetAsync(
                 new BalanceSheetFilterRequest(branchId, fiscalYear, asOfDate, includeZero), ct);
             if (!bsResult.Success && bsResult.StatusCode == 403)
