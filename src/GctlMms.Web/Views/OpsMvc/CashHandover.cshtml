@@ -116,26 +116,35 @@
 
             @if (b is not null)
             {
+                <div class="alert alert-info py-2 px-3 small mb-3">
+                    <i class="fa-solid fa-circle-info me-1"></i>@b.ScopeNote
+                </div>
                 <div class="row g-2 mb-3">
                     <div class="col-6 col-md-3">
                         <div class="p-2 rounded bg-light border">
-                            <div class="text-muted small">Cash Loan Collections (@b.CashCollectionCount)</div>
-                            <div class="fw-bold">&#2547;@b.CashCollectionsTotal.ToString("N2")</div>
+                            <div class="text-muted small">Cash Collections (@b.CashCollectionCount)</div>
+                            <div class="fw-bold text-success">+&#2547;@b.CashCollectionsTotal.ToString("N2")</div>
                         </div>
                     </div>
                     <div class="col-6 col-md-3">
                         <div class="p-2 rounded bg-light border">
-                            <div class="text-muted small">Cash Savings Deposits (@b.CashSavingsDepositCount)</div>
-                            <div class="fw-bold">&#2547;@b.CashSavingsDepositsTotal.ToString("N2")</div>
+                            <div class="text-muted small">Cash Savings Dep. (@b.CashSavingsDepositCount)</div>
+                            <div class="fw-bold text-success">+&#2547;@b.CashSavingsDepositsTotal.ToString("N2")</div>
                         </div>
                     </div>
-                    <div class="col-6 col-md-3">
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="text-muted small">Cash Savings W/D (@b.CashSavingsWithdrawalCount)</div>
+                            <div class="fw-bold text-danger">&minus;&#2547;@b.CashSavingsWithdrawalsTotal.ToString("N2")</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
                         <div class="p-2 rounded bg-primary-subtle border border-primary-subtle">
-                            <div class="text-primary small fw-semibold">Authoritative Expected Cash</div>
+                            <div class="text-primary small fw-semibold">Expected Custodian Cash</div>
                             <div class="fw-bold text-primary">&#2547;@b.ExpectedCashAmount.ToString("N2")</div>
                         </div>
                     </div>
-                    <div class="col-6 col-md-3">
+                    <div class="col-12 col-md-2">
                         <div class="p-2 rounded bg-light border">
                             <div class="text-muted small">Status</div>
                             <div class="fw-semibold">

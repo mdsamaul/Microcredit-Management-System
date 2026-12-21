@@ -1061,4 +1061,92 @@ public class OperationsPhase1Tests
             await CleanupAsync(fx.ConnStr);
         }
     }
+
+    [Fact]
+    public async Task Concurrency_DeterministicTwoConnectionOrdering_PostingWins_And_DayEndWins()
+    {
+        var fx = await CreateFixtureAsync();
+        try
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(fx.ConnStr).Options;
+
+            var cashierCtx = new StubTenantContext { BranchId = fx.B1.Id, UserName = "cashier1", UserRole = AppRoles.Cashier };
+            var mgrCtx = new StubTenantContext { BranchId = fx.B1.Id, UserName = "manager1", UserRole = AppRoles.Manager };
+
+            Guid dayEndId;
+            await using (var db = new AppDbContext(opts, cashierCtx))
+            {
+                var req = await new OperationsControlService(db, cashierCtx).RequestDayEndCloseAsync(new RequestDayEndCloseRequest(fx.B1.Id, today, "Close"));
+                Assert.True(req.Success, req.Message);
+                dayEndId = req.Data!.Id;
+            }
+
+            // SCENARIO 1: Posting acquires lock first -> Day-End Close waits -> Posting commits -> Day-End Close validates new total (50,150)
+            await using (var dbA = new AppDbContext(opts, mgrCtx))
+            {
+                await using var txA = await dbA.Database.BeginTransactionAsync();
+                var postRes = await new AccountingService(dbA, mgrCtx).PostVoucherAsync(new CreateVoucherRequest(
+                    fx.B1.Id, VoucherType.JV, today, "Scenario 1 Posting Wins", null,
+                    new List<VoucherLineInput> { new(fx.Acc1010.Id, 150m, 0m, "Dr"), new(fx.Acc1020.Id, 0m, 150m, "Cr") }));
+                Assert.True(postRes.Success, postRes.Error);
+
+                var closeTask = Task.Run(async () =>
+                {
+                    await using var dbB = new AppDbContext(opts, mgrCtx);
+                    return await new OperationsControlService(dbB, mgrCtx).ApproveDayEndCloseAsync(dayEndId, new ApproveDayEndCloseRequest(true, "Close after posting"));
+                });
+
+                // Close MUST block while txA holds the exclusive business-date lock
+                var finishedEarly = await Task.WhenAny(closeTask, Task.Delay(350)) == closeTask;
+                Assert.False(finishedEarly, "Day-End Close should wait while Posting holds the business-date lock.");
+
+                await txA.CommitAsync();
+                var closeRes = await closeTask;
+                Assert.True(closeRes.Success, closeRes.Message);
+                Assert.Equal(50150m, closeRes.Data!.CashClosingBalance);
+            }
+
+            // Reopen for Scenario 2
+            await using (var db = new AppDbContext(opts, mgrCtx))
+            {
+                var reopen = await new OperationsControlService(db, mgrCtx).ReopenDayEndCloseAsync(dayEndId, new ReopenDayEndCloseRequest("Reopen for Scenario 2"));
+                Assert.True(reopen.Success, reopen.Message);
+            }
+            await using (var db = new AppDbContext(opts, cashierCtx))
+            {
+                var req = await new OperationsControlService(db, cashierCtx).RequestDayEndCloseAsync(new RequestDayEndCloseRequest(fx.B1.Id, today, "Close again"));
+                Assert.True(req.Success, req.Message);
+            }
+
+            // SCENARIO 2: Day-End Close acquires lock first -> Posting waits -> Close commits -> Posting is rejected (400)
+            await using (var dbA = new AppDbContext(opts, mgrCtx))
+            {
+                await using var txA = await dbA.Database.BeginTransactionAsync();
+                var closeRes = await new OperationsControlService(dbA, mgrCtx).ApproveDayEndCloseAsync(dayEndId, new ApproveDayEndCloseRequest(true, "Scenario 2 Day-End Wins"));
+                Assert.True(closeRes.Success, closeRes.Message);
+
+                var postTask = Task.Run(async () =>
+                {
+                    await using var dbB = new AppDbContext(opts, mgrCtx);
+                    return await new AccountingService(dbB, mgrCtx).PostVoucherAsync(new CreateVoucherRequest(
+                        fx.B1.Id, VoucherType.JV, today, "Scenario 2 Should Fail", null,
+                        new List<VoucherLineInput> { new(fx.Acc1010.Id, 200m, 0m, "Dr"), new(fx.Acc1020.Id, 0m, 200m, "Cr") }));
+                });
+
+                // Posting MUST block while txA holds the exclusive business-date lock
+                var postFinishedEarly = await Task.WhenAny(postTask, Task.Delay(350)) == postTask;
+                Assert.False(postFinishedEarly, "Posting should wait while Day-End Close holds the business-date lock.");
+
+                await txA.CommitAsync();
+                var postRes = await postTask;
+                Assert.False(postRes.Success);
+                Assert.Equal(400, postRes.StatusCode);
+            }
+        }
+        finally
+        {
+            await CleanupAsync(fx.ConnStr);
+        }
+    }
 }
