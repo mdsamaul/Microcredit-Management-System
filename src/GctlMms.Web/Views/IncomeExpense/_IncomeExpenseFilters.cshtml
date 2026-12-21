@@ -1,0 +1,118 @@
+@model GctlMms.Web.Models.AccountsFinance.IncomeExpenseStandaloneViewModel
+@{
+    var mod = Model.IncomeExpense;
+    var ie = mod.Core;
+    var fromParam = ie.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = ie.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var months = new (int Val, string Label)[]
+    {
+        (7, "Jul"), (8, "Aug"), (9, "Sep"), (10, "Oct"), (11, "Nov"), (12, "Dec"),
+        (1, "Jan"), (2, "Feb"), (3, "Mar"), (4, "Apr"), (5, "May"), (6, "Jun")
+    };
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="ieFilterForm" method="get" asp-controller="IncomeExpense" asp-action="Index" class="row g-2 align-items-end">
+            <div class="col-12 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieBranchId">Branch</label>
+                @if (ie.IsBranchLocked)
+                {
+                    var lockedBranch = ie.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? ie.SelectedBranchId)" />
+                    <select id="ieBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="ieBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in ie.Branches)
+                        {
+                            if (ie.SelectedBranchId == b.Id)
+                            {
+                                <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                            }
+                            else
+                            {
+                                <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                            }
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieFiscalYear">Fiscal Year</label>
+                <select id="ieFiscalYear" name="fiscalYear" class="form-select form-select-sm">
+                    <option value="ALL" selected="@(string.Equals(mod.SelectedFiscalYear, "ALL", StringComparison.OrdinalIgnoreCase))">All Years</option>
+                    @foreach (var fy in mod.FiscalYearOptions)
+                    {
+                        <option value="@fy" selected="@(string.Equals(mod.SelectedFiscalYear, fy, StringComparison.OrdinalIgnoreCase))">@fy</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-1">
+                <label class="form-label xsmall fw-bold mb-1" for="ieAccountingMonth">Period</label>
+                <select id="ieAccountingMonth" name="accountingMonth" class="form-select form-select-sm">
+                    <option value="">All</option>
+                    @foreach (var m in months)
+                    {
+                        <option value="@m.Val" selected="@(mod.SelectedAccountingMonth == m.Val)">@m.Label</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieFromDate">From Date</label>
+                <input id="ieFromDate" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieToDate">To Date</label>
+                <input id="ieToDate" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-1">
+                <label class="form-label xsmall fw-bold mb-1" for="ieEntryType">Type</label>
+                <select id="ieEntryType" name="entryType" class="form-select form-select-sm">
+                    <option value="">All</option>
+                    <option value="Income" selected="@(string.Equals(ie.SelectedEntryType, "Income", StringComparison.OrdinalIgnoreCase))">Income</option>
+                    <option value="Expense" selected="@(string.Equals(ie.SelectedEntryType, "Expense", StringComparison.OrdinalIgnoreCase))">Expense</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieCategoryId">COA Account</label>
+                <select id="ieCategoryId" name="categoryAccountId" class="form-select form-select-sm">
+                    <option value="">All Accounts</option>
+                    @foreach (var a in ie.IncomeAccounts)
+                    {
+                        <option value="@a.Id" selected="@(ie.SelectedCategoryAccountId == a.Id)">@a.AccountCode — @a.NameEn</option>
+                    }
+                    @foreach (var a in ie.ExpenseAccounts)
+                    {
+                        <option value="@a.Id" selected="@(ie.SelectedCategoryAccountId == a.Id)">@a.AccountCode — @a.NameEn</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-12 col-md-4">
+                <label class="form-label xsmall fw-bold mb-1" for="ieSearch">Search</label>
+                <input id="ieSearch" type="text" name="search" value="@(ie.Search ?? string.Empty)" class="form-control form-control-sm" placeholder="Voucher, ref, narration, account..." />
+            </div>
+            <div class="col-12 col-md-8 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex flex-wrap gap-3">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="ieComparePrev" name="comparePrev" value="true" checked="@mod.ComparePreviousYear" />
+                        <label class="form-check-label xsmall" for="ieComparePrev">Compare Prior Year</label>
+                    </div>
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="ieIncludeZero" name="includeZero" value="true" checked="@mod.IncludeZeroBalances" />
+                        <label class="form-check-label xsmall" for="ieIncludeZero">Zero Balances</label>
+                    </div>
+                </div>
+                <div class="d-flex gap-1">
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                    <a asp-controller="IncomeExpense" asp-action="Index" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>

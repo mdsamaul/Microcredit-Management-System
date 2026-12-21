@@ -493,11 +493,13 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.TotalDebit).HasPrecision(18, 2);
             e.Property(x => x.TotalCredit).HasPrecision(18, 2);
             e.Property(x => x.PostedBy).HasMaxLength(120).IsRequired();
+            e.Property(x => x.IsYearEndClosing).HasDefaultValue(false);
             e.Property(x => x.ReversalReason).HasMaxLength(500);
             e.Property(x => x.RowVersion).IsRowVersion();
 
             e.HasIndex(x => new { x.TenantId, x.VoucherNo }).IsUnique();
             e.HasIndex(x => new { x.TenantId, x.BranchId, x.PostingDate });
+            e.HasIndex(x => new { x.TenantId, x.IsYearEndClosing, x.Status, x.PostingDate });
             e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
         });
 

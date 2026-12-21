@@ -403,6 +403,8 @@ public class AccountingBrowserQaTests
         var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
         var page = await context.NewPageAsync();
 
+        await LoginAsync(page);
+
         var consoleErrors = new List<string>();
         var pageErrors = new List<string>();
         var failedRequests = new List<string>();
@@ -410,14 +412,18 @@ public class AccountingBrowserQaTests
         page.PageError += (_, err) => pageErrors.Add(err);
         page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
 
-        await LoginAsync(page);
-
         await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=income-expense", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#ieTotalIncome", new PageWaitForSelectorOptions { Timeout = 10000 });
         await page.WaitForSelectorAsync("#ieRegisterHeader", new PageWaitForSelectorOptions { Timeout = 10000 });
 
         var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
-        Assert.False(overflow, $"Horizontal overflow detected on Income & Expense at {width}x{height}");
+        Assert.False(overflow, $"Horizontal overflow detected on Income & Expense (legacy) at {width}x{height}");
+
+        await page.GotoAsync($"{BaseUrl}/IncomeExpense", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#ieTotalIncome", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForSelectorAsync("#ieNetSurplus", new PageWaitForSelectorOptions { Timeout = 10000 });
+        var dedicatedOverflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(dedicatedOverflow, $"Horizontal overflow detected on /IncomeExpense at {width}x{height}");
 
         await page.ScreenshotAsync(new PageScreenshotOptions
         {
@@ -505,14 +511,14 @@ public class AccountingBrowserQaTests
         var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
         var page = await context.NewPageAsync();
 
+        await LoginAsync(page);
+
         var consoleErrors = new List<string>();
         var pageErrors = new List<string>();
         var failedRequests = new List<string>();
         page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
         page.PageError += (_, err) => pageErrors.Add(err);
         page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
-
-        await LoginAsync(page);
 
         await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=bank", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#bkReconciliationCard", new PageWaitForSelectorOptions { Timeout = 10000 });
@@ -844,14 +850,14 @@ public class AccountingBrowserQaTests
         var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
         var page = await context.NewPageAsync();
 
+        await LoginAsync(page);
+
         var consoleErrors = new List<string>();
         var pageErrors = new List<string>();
         var failedRequests = new List<string>();
         page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
         page.PageError += (_, err) => pageErrors.Add(err);
         page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
-
-        await LoginAsync(page);
 
         await page.GotoAsync($"{BaseUrl}/AccountingMvc/Index?tab=cash-flow", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#cfBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
@@ -941,14 +947,14 @@ public class AccountingBrowserQaTests
         var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = width, Height = height } });
         var page = await context.NewPageAsync();
 
+        await LoginAsync(page);
+
         var consoleErrors = new List<string>();
         var pageErrors = new List<string>();
         var failedRequests = new List<string>();
         page.Console += (_, msg) => { if (msg.Type == "error") consoleErrors.Add(msg.Text); };
         page.PageError += (_, err) => pageErrors.Add(err);
         page.Response += (_, res) => { if (res.Status >= 500 || (res.Status >= 400 && !res.Url.Contains("favicon", StringComparison.OrdinalIgnoreCase))) failedRequests.Add($"{res.Status} {res.Url}"); };
-
-        await LoginAsync(page);
 
         await page.GotoAsync($"{BaseUrl}/AuditMvc/Index", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#auditKpiRow", new PageWaitForSelectorOptions { Timeout = 10000 });

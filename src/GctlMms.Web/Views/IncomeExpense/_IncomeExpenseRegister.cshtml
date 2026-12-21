@@ -1,0 +1,105 @@
+@model GctlMms.Web.Models.AccountsFinance.IncomeExpenseStandaloneViewModel
+@{
+    var mod = Model.IncomeExpense;
+    var ie = mod.Core;
+    var branchParam = ie.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = mod.SelectedFiscalYear;
+    var monthParam = mod.SelectedAccountingMonth?.ToString() ?? string.Empty;
+    var fromParam = ie.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = ie.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var typeParam = ie.SelectedEntryType ?? string.Empty;
+    var catParam = ie.SelectedCategoryAccountId?.ToString() ?? string.Empty;
+    var searchParam = ie.Search ?? string.Empty;
+    string FmtMoney(decimal v) => v < 0m ? $"-৳ {Math.Abs(v):N2}" : $"৳ {v:N2}";
+}
+
+<div class="mms-card">
+    <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+        <h6 class="mb-0">Posted Income &amp; Expense Register (@ie.TotalCount)</h6>
+        <span class="xsmall text-muted">Draft &amp; Year-End Closing JVs excluded</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>Voucher</th>
+                    <th>Date</th>
+                    <th>Branch</th>
+                    <th>Type</th>
+                    <th>COA &amp; Counterparty</th>
+                    <th>Description</th>
+                    <th class="num-col">Net Amount</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (mod.Register.Any())
+                {
+                    foreach (var tx in mod.Register)
+                    {
+                        <tr>
+                            <td>
+                                <a asp-controller="Voucher" asp-action="Index" asp-route-search="@tx.VoucherNo" class="text-decoration-none">
+                                    <code>@tx.VoucherNo</code>
+                                </a>
+                                <div class="xsmall text-muted">@tx.VoucherType</div>
+                            </td>
+                            <td>@tx.PostingDate.ToString("yyyy-MM-dd")</td>
+                            <td>@tx.BranchName</td>
+                            <td>
+                                <span class="badge @(tx.EntryType == "Income" ? "bg-success-subtle text-success" : (tx.EntryType == "Expense" ? "bg-danger-subtle text-danger" : "bg-secondary-subtle text-secondary"))">
+                                    @tx.EntryType
+                                </span>
+                            </td>
+                            <td>
+                                <div class="fw-semibold small">@tx.CategorySummary</div>
+                                <div class="xsmall text-muted">Contra: @tx.SourceSummary</div>
+                            </td>
+                            <td>
+                                <div>@tx.Description</div>
+                                @if (!string.IsNullOrWhiteSpace(tx.ReferenceNo))
+                                {
+                                    <div class="xsmall text-muted">Ref: @tx.ReferenceNo</div>
+                                }
+                            </td>
+                            <td class="num-col fw-semibold">@FmtMoney(tx.NetAmount)</td>
+                            <td>
+                                <span class="badge @(tx.Status == "Posted" ? "bg-success" : "bg-warning text-dark")">@tx.Status</span>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="8" class="text-center text-muted py-4">No posted Income &amp; Expense vouchers found in selected scope.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (ie.TotalPages > 1)
+    {
+        <div class="mms-card-footer d-flex justify-content-between align-items-center d-print-none">
+            <span class="xsmall text-muted">Page @ie.Page of @ie.TotalPages</span>
+            <div class="d-flex gap-1">
+                @if (ie.Page > 1)
+                {
+                    <a asp-controller="IncomeExpense" asp-action="Index"
+                       asp-route-branchId="@branchParam" asp-route-fiscalYear="@fyParam" asp-route-accountingMonth="@monthParam"
+                       asp-route-fromDate="@fromParam" asp-route-toDate="@toParam" asp-route-entryType="@typeParam"
+                       asp-route-categoryAccountId="@catParam" asp-route-search="@searchParam"
+                       asp-route-includeZero="@mod.IncludeZeroBalances" asp-route-comparePrev="@mod.ComparePreviousYear"
+                       asp-route-page="@(ie.Page - 1)" class="btn btn-outline-secondary btn-sm">Prev</a>
+                }
+                @if (ie.Page < ie.TotalPages)
+                {
+                    <a asp-controller="IncomeExpense" asp-action="Index"
+                       asp-route-branchId="@branchParam" asp-route-fiscalYear="@fyParam" asp-route-accountingMonth="@monthParam"
+                       asp-route-fromDate="@fromParam" asp-route-toDate="@toParam" asp-route-entryType="@typeParam"
+                       asp-route-categoryAccountId="@catParam" asp-route-search="@searchParam"
+                       asp-route-includeZero="@mod.IncludeZeroBalances" asp-route-comparePrev="@mod.ComparePreviousYear"
+                       asp-route-page="@(ie.Page + 1)" class="btn btn-outline-secondary btn-sm">Next</a>
+                }
+            </div>
+        </div>
+    }
+</div>

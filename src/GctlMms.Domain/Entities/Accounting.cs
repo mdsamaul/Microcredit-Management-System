@@ -27,6 +27,7 @@ public class Voucher : TenantBaseEntity
     public decimal TotalCredit { get; set; }
     public VoucherStatus Status { get; set; } = VoucherStatus.Posted;
     public string PostedBy { get; set; } = string.Empty;
+    public bool IsYearEndClosing { get; set; } = false;
 
     public Guid? ReversedVoucherId { get; set; }
     public string? ReversalReason { get; set; }

@@ -39,6 +39,7 @@ public class AccountingPhase4Tests
             NameEn = "GCTL Microcredit",
             NameBn = "জিসিটিএল",
             ShortName = "GCTL",
+            CashGlAccountCode = "1010",
             IsActive = true
         });
 
@@ -70,6 +71,9 @@ public class AccountingPhase4Tests
         var expInact = new ChartOfAccount { TenantId = DbSeeder.DefaultTenantId, AccountCode = "5099", NameEn = "Inactive Expense", NameBn = "নিষ্ক্রিয়", Category = AccountCategory.Expense, IsSystemAccount = false, IsActive = false };
 
         db.ChartOfAccounts.AddRange(cash, bank, inc1, inc2, exp1, expInact);
+        db.BankAccounts.AddRange(
+            new BankAccount { TenantId = DbSeeder.DefaultTenantId, BranchId = b1.Id, ChartOfAccountId = bank.Id, Code = "BNK-01", BankName = "Main Bank", AccountNo = "0001", BranchSub = "Dhaka", IsVerified = true, IsActive = true },
+            new BankAccount { TenantId = DbSeeder.DefaultTenantId, BranchId = b2.Id, ChartOfAccountId = bank.Id, Code = "BNK-02", BankName = "CTG Bank", AccountNo = "0002", BranchSub = "Chattogram", IsVerified = true, IsActive = true });
         await db.SaveChangesAsync();
 
         return (isoConn, b1, b2, cash, bank, inc1, inc2, exp1, expInact);
