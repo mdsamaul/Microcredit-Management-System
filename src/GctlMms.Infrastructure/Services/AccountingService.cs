@@ -19,6 +19,7 @@ public class AccountingService : IAccountingService
     private readonly IGeneralLedgerService _generalLedgerService;
     private readonly ICashBookService _cashBookService;
     private readonly ITrialBalanceService _trialBalanceService;
+    private readonly IBalanceSheetService _balanceSheetService;
 
     public AccountingService(AppDbContext db, ITenantContext tenant)
         : this(db, tenant, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
@@ -26,17 +27,17 @@ public class AccountingService : IAccountingService
     }
 
     public AccountingService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService)
-        : this(db, tenant, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant))
+        : this(db, tenant, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant), new BalanceSheetService(db, tenant))
     {
     }
 
     public AccountingService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService, IGeneralLedgerService generalLedgerService)
-        : this(db, tenant, voucherService, generalLedgerService, new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant))
+        : this(db, tenant, voucherService, generalLedgerService, new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant), new BalanceSheetService(db, tenant))
     {
     }
 
     public AccountingService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService, IGeneralLedgerService generalLedgerService, ICashBookService cashBookService)
-        : this(db, tenant, voucherService, generalLedgerService, cashBookService, new TrialBalanceService(db, tenant))
+        : this(db, tenant, voucherService, generalLedgerService, cashBookService, new TrialBalanceService(db, tenant), new BalanceSheetService(db, tenant))
     {
     }
 
@@ -47,6 +48,18 @@ public class AccountingService : IAccountingService
         IGeneralLedgerService generalLedgerService,
         ICashBookService cashBookService,
         ITrialBalanceService trialBalanceService)
+        : this(db, tenant, voucherService, generalLedgerService, cashBookService, trialBalanceService, new BalanceSheetService(db, tenant))
+    {
+    }
+
+    public AccountingService(
+        AppDbContext db,
+        ITenantContext tenant,
+        IVoucherService voucherService,
+        IGeneralLedgerService generalLedgerService,
+        ICashBookService cashBookService,
+        ITrialBalanceService trialBalanceService,
+        IBalanceSheetService balanceSheetService)
     {
         _db = db;
         _tenant = tenant;
@@ -54,6 +67,7 @@ public class AccountingService : IAccountingService
         _generalLedgerService = generalLedgerService;
         _cashBookService = cashBookService;
         _trialBalanceService = trialBalanceService;
+        _balanceSheetService = balanceSheetService;
     }
 
     private bool IsHeadOfficeRole =>
@@ -1078,217 +1092,8 @@ public class AccountingService : IAccountingService
         return true;
     }
 
-    public async Task<BalanceSheetResultDto> GetBalanceSheetAsync(BalanceSheetFilterRequest filter, CancellationToken ct = default)
-    {
-        var (orgName, branches) = await LoadTenantAndBranchesAsync(ct);
-        var tenantFiscalYear = await _db.Tenants.AsNoTracking()
-            .Where(t => t.Id == _tenant.TenantId)
-            .Select(t => t.FiscalYear)
-            .FirstOrDefaultAsync(ct) ?? "FY 2026-27";
-
-        var distinctDates = await _db.Vouchers.AsNoTracking()
-            .Where(v => v.TenantId == _tenant.TenantId && (v.Status == VoucherStatus.Posted || v.Status == VoucherStatus.Reversed))
-            .Select(v => v.PostingDate)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var fySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (TryParseFiscalYear(tenantFiscalYear, out _, out _))
-            fySet.Add(tenantFiscalYear.Trim());
-        foreach (var d in distinctDates)
-        {
-            var startYr = d.Month >= 7 ? d.Year : d.Year - 1;
-            fySet.Add($"FY {startYr}-{(startYr + 1) % 100:D2}");
-        }
-        var fyOptions = fySet.OrderByDescending(x => x).ToList();
-
-        var rawFy = string.IsNullOrWhiteSpace(filter.FiscalYear) ? null : filter.FiscalYear.Trim();
-        var selectedFy = rawFy ?? (filter.AsOfDate.HasValue ? "ALL" : tenantFiscalYear);
-
-        DateOnly? fyEnd = null;
-        if (!string.Equals(selectedFy, "ALL", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!TryParseFiscalYear(selectedFy, out _, out var e))
-            {
-                return new BalanceSheetResultDto(
-                    false,
-                    "Fiscal year must be in 'FY YYYY-YY' format (e.g., FY 2026-27) or 'ALL'.",
-                    400,
-                    orgName,
-                    tenantFiscalYear,
-                    selectedFy,
-                    fyOptions,
-                    null,
-                    filter.AsOfDate,
-                    filter.IncludeZeroBalances,
-                    IsBranchLocked,
-                    new List<BalanceSheetAccountRowDto>(),
-                    new List<BalanceSheetAccountRowDto>(),
-                    new List<BalanceSheetAccountRowDto>(),
-                    0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m,
-                    false, 0m,
-                    branches);
-            }
-            fyEnd = e;
-        }
-
-        var effectiveAsOfDate = filter.AsOfDate ?? fyEnd;
-
-        BalanceSheetResultDto Fail(int statusCode, string error, Guid? selectedBranchId = null) => new(
-            Success: false,
-            Error: error,
-            StatusCode: statusCode,
-            OrgName: orgName,
-            TenantFiscalYear: tenantFiscalYear,
-            SelectedFiscalYear: selectedFy,
-            FiscalYearOptions: fyOptions,
-            SelectedBranchId: selectedBranchId,
-            AsOfDate: effectiveAsOfDate,
-            IncludeZeroBalances: filter.IncludeZeroBalances,
-            IsBranchLocked: IsBranchLocked,
-            Assets: new List<BalanceSheetAccountRowDto>(),
-            Liabilities: new List<BalanceSheetAccountRowDto>(),
-            Equity: new List<BalanceSheetAccountRowDto>(),
-            TotalAssets: 0m,
-            TotalLiabilities: 0m,
-            TotalEquityBase: 0m,
-            TotalIncome: 0m,
-            TotalExpense: 0m,
-            NetSurplus: 0m,
-            TotalEquity: 0m,
-            TotalLiabilitiesAndEquity: 0m,
-            IsBalanced: false,
-            ImbalanceAmount: 0m,
-            Branches: branches);
-
-        var validation = await ValidateBranchAndDatesAsync(filter.BranchId, null, effectiveAsOfDate, ct);
-        if (!validation.Ok)
-            return Fail(validation.StatusCode, validation.Error!, validation.EffectiveBranchId);
-
-        var effectiveBranchId = validation.EffectiveBranchId;
-        var authorizedBranchIds = branches.Select(b => b.Id).ToList();
-
-        var accounts = await _db.ChartOfAccounts.AsNoTracking()
-            .Where(c => c.TenantId == _tenant.TenantId)
-            .OrderBy(c => c.AccountCode)
-            .ToListAsync(ct);
-
-        if (!accounts.Any(a => a.IsActive))
-            return Fail(400, "Accounting configuration incomplete: no active Chart of Accounts found.", effectiveBranchId);
-
-        var linesQuery = _db.VoucherLines.AsNoTracking()
-            .Where(l => l.TenantId == _tenant.TenantId
-                && l.Voucher != null
-                && l.Voucher.TenantId == _tenant.TenantId
-                && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed));
-
-        if (effectiveBranchId.HasValue)
-            linesQuery = linesQuery.Where(l => l.Voucher!.BranchId == effectiveBranchId.Value);
-        else
-            linesQuery = linesQuery.Where(l => authorizedBranchIds.Contains(l.Voucher!.BranchId));
-
-        if (effectiveAsOfDate.HasValue)
-            linesQuery = linesQuery.Where(l => l.Voucher!.PostingDate <= effectiveAsOfDate.Value);
-
-        var sums = await linesQuery
-            .GroupBy(l => l.AccountId)
-            .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
-            .ToDictionaryAsync(x => x.AccountId, x => (x.Dr, x.Cr), ct);
-
-        var assets = new List<BalanceSheetAccountRowDto>();
-        var liabilities = new List<BalanceSheetAccountRowDto>();
-        var equity = new List<BalanceSheetAccountRowDto>();
-        decimal totalAssets = 0m, totalLiabilities = 0m, totalEquityBase = 0m, totalIncome = 0m, totalExpense = 0m;
-
-        foreach (var a in accounts)
-        {
-            var hasSum = sums.TryGetValue(a.Id, out var s);
-            var dr = hasSum ? R2(s.Dr) : 0m;
-            var cr = hasSum ? R2(s.Cr) : 0m;
-            var hasActivity = dr != 0m || cr != 0m;
-
-            if (!Enum.IsDefined(typeof(AccountCategory), a.Category))
-            {
-                if (a.IsActive || hasActivity)
-                    return Fail(400, $"Accounting configuration incomplete: account '{a.AccountCode}' has an invalid classification.", effectiveBranchId);
-                continue;
-            }
-
-            if (!a.IsActive && !hasActivity)
-                continue;
-
-            switch (a.Category)
-            {
-                case AccountCategory.Asset:
-                {
-                    var bal = R2(dr - cr);
-                    totalAssets = R2(totalAssets + bal);
-                    if (filter.IncludeZeroBalances || bal != 0m || hasActivity)
-                        assets.Add(new BalanceSheetAccountRowDto(a.Id, a.AccountCode, a.NameEn, a.NameBn, a.Category.ToString(), bal));
-                    break;
-                }
-                case AccountCategory.Liability:
-                {
-                    var bal = R2(cr - dr);
-                    totalLiabilities = R2(totalLiabilities + bal);
-                    if (filter.IncludeZeroBalances || bal != 0m || hasActivity)
-                        liabilities.Add(new BalanceSheetAccountRowDto(a.Id, a.AccountCode, a.NameEn, a.NameBn, a.Category.ToString(), bal));
-                    break;
-                }
-                case AccountCategory.Equity:
-                {
-                    var bal = R2(cr - dr);
-                    totalEquityBase = R2(totalEquityBase + bal);
-                    if (filter.IncludeZeroBalances || bal != 0m || hasActivity)
-                        equity.Add(new BalanceSheetAccountRowDto(a.Id, a.AccountCode, a.NameEn, a.NameBn, a.Category.ToString(), bal));
-                    break;
-                }
-                case AccountCategory.Income:
-                {
-                    totalIncome = R2(totalIncome + (cr - dr));
-                    break;
-                }
-                case AccountCategory.Expense:
-                {
-                    totalExpense = R2(totalExpense + (dr - cr));
-                    break;
-                }
-            }
-        }
-
-        var netSurplus = R2(totalIncome - totalExpense);
-        var totalEquity = R2(totalEquityBase + netSurplus);
-        var totalLiabAndEq = R2(totalLiabilities + totalEquity);
-        var imbalance = R2(Math.Abs(totalAssets - totalLiabAndEq));
-        var isBalanced = totalAssets == totalLiabAndEq;
-
-        return new BalanceSheetResultDto(
-            Success: true,
-            Error: null,
-            StatusCode: 200,
-            OrgName: orgName,
-            TenantFiscalYear: tenantFiscalYear,
-            SelectedFiscalYear: selectedFy,
-            FiscalYearOptions: fyOptions,
-            SelectedBranchId: effectiveBranchId,
-            AsOfDate: effectiveAsOfDate,
-            IncludeZeroBalances: filter.IncludeZeroBalances,
-            IsBranchLocked: IsBranchLocked,
-            Assets: assets,
-            Liabilities: liabilities,
-            Equity: equity,
-            TotalAssets: totalAssets,
-            TotalLiabilities: totalLiabilities,
-            TotalEquityBase: totalEquityBase,
-            TotalIncome: totalIncome,
-            TotalExpense: totalExpense,
-            NetSurplus: netSurplus,
-            TotalEquity: totalEquity,
-            TotalLiabilitiesAndEquity: totalLiabAndEq,
-            IsBalanced: isBalanced,
-            ImbalanceAmount: imbalance,
-            Branches: branches);
-    }
+    public Task<BalanceSheetResultDto> GetBalanceSheetAsync(BalanceSheetFilterRequest filter, CancellationToken ct = default) =>
+        _balanceSheetService.GetBalanceSheetAsync(filter, ct);
 
     public async Task<CashFlowResultDto> GetCashFlowAsync(CashFlowFilterRequest filter, CancellationToken ct = default)
     {

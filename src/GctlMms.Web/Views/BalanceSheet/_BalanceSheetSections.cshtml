@@ -1,0 +1,236 @@
+@model GctlMms.Web.Models.AccountsFinance.BalanceSheetStandaloneViewModel
+@{
+    var mod = Model.BalanceSheet;
+    var bs = mod.Core;
+    var showComp = mod.ComparePreviousYear && mod.ComparativeTotals is not null;
+    var ctots = mod.ComparativeTotals;
+    var branchParam = bs.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = bs.SelectedFiscalYear;
+    var toParam = bs.AsOfDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    string FmtMoney(decimal v) => v < 0m ? $"-৳ {Math.Abs(v):N2}" : $"৳ {v:N2}";
+}
+
+<div class="row g-3" id="bs-printable">
+    <div class="col-lg-6">
+        <div class="mms-card h-100">
+            <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+                <h6 class="mb-0" id="bsAssetsHeader">ASSETS</h6>
+                <span class="xsmall text-muted">@(bs.AsOfDate.HasValue ? $"As of {bs.AsOfDate.Value:yyyy-MM-dd}" : "Cumulative")</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>Code</th>
+                            <th>Asset Account</th>
+                            <th class="num-col">Balance (&#2547;)</th>
+                            @if (showComp)
+                            {
+                                <th class="num-col">Prior (@ctots!.CompareAsOfDate.ToString("yyyy-MM-dd"))</th>
+                                <th class="num-col">Change</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (mod.ComparativeAssets.Any())
+                        {
+                            foreach (var a in mod.ComparativeAssets)
+                            {
+                                <tr>
+                                    <td>
+                                        @if (Model.CanDrilldownLedger)
+                                        {
+                                            <a asp-controller="GeneralLedger" asp-action="Index"
+                                               asp-route-code="@a.AccountCode"
+                                               asp-route-branchId="@branchParam"
+                                               asp-route-fiscalYear="@fyParam"
+                                               asp-route-toDate="@toParam"
+                                               class="text-decoration-none"><code>@a.AccountCode</code></a>
+                                        }
+                                        else
+                                        {
+                                            <code>@a.AccountCode</code>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold">@a.NameEn</div>
+                                        @if (!string.IsNullOrWhiteSpace(a.NameBn))
+                                        {
+                                            <div class="xsmall text-muted">@a.NameBn</div>
+                                        }
+                                    </td>
+                                    <td class="num-col fw-semibold">@FmtMoney(a.CurrentBalance)</td>
+                                    @if (showComp)
+                                    {
+                                        <td class="num-col">@FmtMoney(a.PreviousBalance ?? 0m)</td>
+                                        <td class="num-col">@FmtMoney(a.AbsoluteChange ?? 0m)</td>
+                                    }
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="@(showComp ? 5 : 3)" class="text-center text-muted py-4">No asset balances in selected scope.</td></tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="2">TOTAL ASSETS</td>
+                            <td class="num-col text-navy">@FmtMoney(bs.TotalAssets)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(ctots!.PrevTotalAssets)</td>
+                                <td class="num-col">@FmtMoney(bs.TotalAssets - ctots.PrevTotalAssets)</td>
+                            }
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="mms-card h-100">
+            <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+                <h6 class="mb-0" id="bsLiabEqHeader">LIABILITIES &amp; EQUITY</h6>
+                <span class="xsmall text-muted">@(bs.AsOfDate.HasValue ? $"As of {bs.AsOfDate.Value:yyyy-MM-dd}" : "Cumulative")</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>Code</th>
+                            <th>Account</th>
+                            <th class="num-col">Balance (&#2547;)</th>
+                            @if (showComp)
+                            {
+                                <th class="num-col">Prior (@ctots!.CompareAsOfDate.ToString("yyyy-MM-dd"))</th>
+                                <th class="num-col">Change</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="table-secondary"><td colspan="@(showComp ? 5 : 3)" class="xsmall fw-bold text-uppercase">Liabilities</td></tr>
+                        @if (mod.ComparativeLiabilities.Any())
+                        {
+                            foreach (var l in mod.ComparativeLiabilities)
+                            {
+                                <tr>
+                                    <td>
+                                        @if (Model.CanDrilldownLedger)
+                                        {
+                                            <a asp-controller="GeneralLedger" asp-action="Index"
+                                               asp-route-code="@l.AccountCode"
+                                               asp-route-branchId="@branchParam"
+                                               asp-route-fiscalYear="@fyParam"
+                                               asp-route-toDate="@toParam"
+                                               class="text-decoration-none"><code>@l.AccountCode</code></a>
+                                        }
+                                        else
+                                        {
+                                            <code>@l.AccountCode</code>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold">@l.NameEn</div>
+                                        @if (!string.IsNullOrWhiteSpace(l.NameBn))
+                                        {
+                                            <div class="xsmall text-muted">@l.NameBn</div>
+                                        }
+                                    </td>
+                                    <td class="num-col fw-semibold">@FmtMoney(l.CurrentBalance)</td>
+                                    @if (showComp)
+                                    {
+                                        <td class="num-col">@FmtMoney(l.PreviousBalance ?? 0m)</td>
+                                        <td class="num-col">@FmtMoney(l.AbsoluteChange ?? 0m)</td>
+                                    }
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="@(showComp ? 5 : 3)" class="text-center text-muted py-2 small">No liability balances.</td></tr>
+                        }
+                        <tr class="table-light fw-semibold">
+                            <td colspan="2">Total Liabilities</td>
+                            <td class="num-col">@FmtMoney(bs.TotalLiabilities)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(ctots!.PrevTotalLiabilities)</td>
+                                <td class="num-col">@FmtMoney(bs.TotalLiabilities - ctots.PrevTotalLiabilities)</td>
+                            }
+                        </tr>
+
+                        <tr class="table-secondary"><td colspan="@(showComp ? 5 : 3)" class="xsmall fw-bold text-uppercase">Equity &amp; Surplus</td></tr>
+                        @foreach (var eq in mod.ComparativeEquity)
+                        {
+                            <tr>
+                                <td>
+                                    @if (Model.CanDrilldownLedger)
+                                    {
+                                        <a asp-controller="GeneralLedger" asp-action="Index"
+                                           asp-route-code="@eq.AccountCode"
+                                           asp-route-branchId="@branchParam"
+                                           asp-route-fiscalYear="@fyParam"
+                                           asp-route-toDate="@toParam"
+                                           class="text-decoration-none"><code>@eq.AccountCode</code></a>
+                                    }
+                                    else
+                                    {
+                                        <code>@eq.AccountCode</code>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">@eq.NameEn</div>
+                                    @if (!string.IsNullOrWhiteSpace(eq.NameBn))
+                                    {
+                                        <div class="xsmall text-muted">@eq.NameBn</div>
+                                    }
+                                </td>
+                                <td class="num-col fw-semibold">@FmtMoney(eq.CurrentBalance)</td>
+                                @if (showComp)
+                                {
+                                    <td class="num-col">@FmtMoney(eq.PreviousBalance ?? 0m)</td>
+                                    <td class="num-col">@FmtMoney(eq.AbsoluteChange ?? 0m)</td>
+                                }
+                            </tr>
+                        }
+                        <tr>
+                            <td><code>SURP</code></td>
+                            <td>
+                                <div class="fw-semibold">Current Year Net Surplus (Income &minus; Expense)</div>
+                                <div class="xsmall text-muted">Income @FmtMoney(bs.TotalIncome) &minus; Expense @FmtMoney(bs.TotalExpense)</div>
+                            </td>
+                            <td class="num-col fw-semibold @(bs.NetSurplus >= 0m ? "text-success" : "text-danger")">@FmtMoney(bs.NetSurplus)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(ctots!.PrevNetSurplus)</td>
+                                <td class="num-col">@FmtMoney(bs.NetSurplus - ctots.PrevNetSurplus)</td>
+                            }
+                        </tr>
+                        <tr class="table-light fw-semibold">
+                            <td colspan="2">Total Equity</td>
+                            <td class="num-col">@FmtMoney(bs.TotalEquity)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(ctots!.PrevTotalEquity)</td>
+                                <td class="num-col">@FmtMoney(bs.TotalEquity - ctots.PrevTotalEquity)</td>
+                            }
+                        </tr>
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="2">TOTAL LIABILITIES &amp; EQUITY</td>
+                            <td class="num-col text-navy">@FmtMoney(bs.TotalLiabilitiesAndEquity)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(ctots!.PrevTotalLiabilitiesAndEquity)</td>
+                                <td class="num-col">@FmtMoney(bs.TotalLiabilitiesAndEquity - ctots.PrevTotalLiabilitiesAndEquity)</td>
+                            }
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>

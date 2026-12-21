@@ -24,6 +24,7 @@ public class AccountingController : ControllerBase
     private readonly IGeneralLedgerService _generalLedgerService;
     private readonly ICashBookService _cashBookService;
     private readonly ITrialBalanceService _trialBalanceService;
+    private readonly IBalanceSheetService _balanceSheetService;
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
         : this(db, tenant, accounting, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
@@ -31,7 +32,7 @@ public class AccountingController : ControllerBase
     }
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting, IVoucherService voucherService)
-        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant))
+        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant), new BalanceSheetService(db, tenant))
     {
     }
 
@@ -43,7 +44,8 @@ public class AccountingController : ControllerBase
         IVoucherService voucherService,
         IGeneralLedgerService generalLedgerService,
         ICashBookService cashBookService,
-        ITrialBalanceService trialBalanceService)
+        ITrialBalanceService trialBalanceService,
+        IBalanceSheetService balanceSheetService)
     {
         _db = db;
         _tenant = tenant;
@@ -52,6 +54,7 @@ public class AccountingController : ControllerBase
         _generalLedgerService = generalLedgerService;
         _cashBookService = cashBookService;
         _trialBalanceService = trialBalanceService;
+        _balanceSheetService = balanceSheetService;
     }
 
     [HttpGet("cashbook")]
@@ -456,6 +459,7 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("balance-sheet")]
+    [RequirePermission("accounting.balance-sheet", PermissionOperation.View)]
     public async Task<IActionResult> GetBalanceSheet(
         [FromQuery] Guid? branchId,
         [FromQuery] string? fiscalYear,
@@ -463,7 +467,7 @@ public class AccountingController : ControllerBase
         [FromQuery] bool includeZero = false,
         CancellationToken ct = default)
     {
-        var result = await _accounting.GetBalanceSheetAsync(
+        var result = await _balanceSheetService.GetBalanceSheetAsync(
             new BalanceSheetFilterRequest(branchId, fiscalYear, asOfDate, includeZero), ct);
 
         if (!result.Success)

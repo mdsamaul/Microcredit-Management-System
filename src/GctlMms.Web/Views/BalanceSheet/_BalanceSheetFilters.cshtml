@@ -1,0 +1,111 @@
+@model GctlMms.Web.Models.AccountsFinance.BalanceSheetStandaloneViewModel
+@using GctlMms.Domain.Enums
+@{
+    var mod = Model.BalanceSheet;
+    var bs = mod.Core;
+    var asOfParam = bs.AsOfDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var months = new (int Val, string Label)[]
+    {
+        (7, "Jul"), (8, "Aug"), (9, "Sep"), (10, "Oct"), (11, "Nov"), (12, "Dec"),
+        (1, "Jan"), (2, "Feb"), (3, "Mar"), (4, "Apr"), (5, "May"), (6, "Jun")
+    };
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="bsFilterForm" method="get" asp-controller="BalanceSheet" asp-action="Index" class="row g-2 align-items-end">
+            <div class="col-12 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="bsBranchId">Branch</label>
+                @if (bs.IsBranchLocked)
+                {
+                    var lockedBranch = bs.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? bs.SelectedBranchId)" />
+                    <select id="bsBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="bsBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in bs.Branches)
+                        {
+                            if (bs.SelectedBranchId == b.Id)
+                            {
+                                <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                            }
+                            else
+                            {
+                                <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                            }
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="bsFiscalYear">Fiscal Year</label>
+                <select id="bsFiscalYear" name="fiscalYear" class="form-select form-select-sm">
+                    <option value="ALL" selected="@(string.Equals(bs.SelectedFiscalYear, "ALL", StringComparison.OrdinalIgnoreCase))">All Years</option>
+                    @foreach (var fy in bs.FiscalYearOptions)
+                    {
+                        <option value="@fy" selected="@(string.Equals(bs.SelectedFiscalYear, fy, StringComparison.OrdinalIgnoreCase))">@fy</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="bsAccountingMonth">Period</label>
+                <select id="bsAccountingMonth" name="accountingMonth" class="form-select form-select-sm">
+                    <option value="">FY End</option>
+                    @foreach (var m in months)
+                    {
+                        <option value="@m.Val" selected="@(mod.SelectedAccountingMonth == m.Val)">@m.Label</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="bsAsOfDate">As-of Date</label>
+                <input id="bsAsOfDate" type="date" name="asOfDate" value="@asOfParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="bsCategory">Category</label>
+                <select id="bsCategory" name="category" class="form-select form-select-sm">
+                    <option value="">All Categories</option>
+                    <option value="@((int)AccountCategory.Asset)" selected="@(mod.SelectedCategory == AccountCategory.Asset)">Asset</option>
+                    <option value="@((int)AccountCategory.Liability)" selected="@(mod.SelectedCategory == AccountCategory.Liability)">Liability</option>
+                    <option value="@((int)AccountCategory.Equity)" selected="@(mod.SelectedCategory == AccountCategory.Equity)">Equity</option>
+                    <option value="@((int)AccountCategory.Income)" selected="@(mod.SelectedCategory == AccountCategory.Income)">Income</option>
+                    <option value="@((int)AccountCategory.Expense)" selected="@(mod.SelectedCategory == AccountCategory.Expense)">Expense</option>
+                </select>
+            </div>
+
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="bsAccountCode">Account Code</label>
+                <input id="bsAccountCode" type="text" name="accountCode" value="@(mod.AccountCode ?? string.Empty)" class="form-control form-control-sm" placeholder="e.g. 1010" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="bsAccountName">Account Name</label>
+                <input id="bsAccountName" type="text" name="accountName" value="@(mod.AccountName ?? string.Empty)" class="form-control form-control-sm" placeholder="Name..." />
+            </div>
+            <div class="col-12 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="bsSearch">Search</label>
+                <input id="bsSearch" type="text" name="search" value="@(mod.Search ?? string.Empty)" class="form-control form-control-sm" placeholder="Code, name, category..." />
+            </div>
+            <div class="col-12 col-md-5 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex flex-wrap gap-3">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="bsComparePrev" name="comparePrev" value="true" checked="@mod.ComparePreviousYear" />
+                        <label class="form-check-label xsmall" for="bsComparePrev">Compare Prior Year</label>
+                    </div>
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="bsIncludeZero" name="includeZero" value="true" checked="@bs.IncludeZeroBalances" />
+                        <label class="form-check-label xsmall" for="bsIncludeZero">Zero Balances</label>
+                    </div>
+                </div>
+                <div class="d-flex gap-1">
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                    <a asp-controller="BalanceSheet" asp-action="Index" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
