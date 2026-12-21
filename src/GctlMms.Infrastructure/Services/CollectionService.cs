@@ -358,10 +358,6 @@ public sealed class CollectionService : ICollectionService
             return new CollectionOperationResult(false, "Loan branch is inactive.", 400);
 
         var payDate = request.CollectionDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
-            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == loan.BranchId && d.BusinessDate == payDate && d.Status == DayEndCloseStatus.Closed, ct);
-        if (isClosed)
-            return new CollectionOperationResult(false, $"Business date {payDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before collecting.", 400);
         var eligibleQuery = loan.ScheduleItems
             .Where(s => s.Status != ScheduleItemStatus.Paid && s.Status != ScheduleItemStatus.Advance)
             .Where(s => !request.OnlyFuture || s.DueDate > payDate);
@@ -518,6 +514,13 @@ public sealed class CollectionService : ICollectionService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, loan.BranchId, payDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new CollectionOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var isCashier = _tenant.UserRole is AppRoles.Cashier or AppRoles.Admin or AppRoles.Manager;
             var receiptNo = await NextReceiptNoAsync(ct, 0);
             var voucherNo = await NextVoucherNoAsync(VoucherType.RV, ct, 0);
@@ -710,20 +713,6 @@ public sealed class CollectionService : ICollectionService
                 400);
         }
 
-        var todayDate = DateOnly.FromDateTime(DateTime.UtcNow);
-        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
-            .AnyAsync(d => d.TenantId == _tenant.TenantId &&
-                           d.BranchId == c.BranchId &&
-                           (d.BusinessDate == c.CollectionDate || d.BusinessDate == todayDate) &&
-                           d.Status == DayEndCloseStatus.Closed, ct);
-        if (isClosed)
-        {
-            return new CollectionReversalResult(
-                false,
-                "Cannot reverse a collection receipt when the collection date or current business date is closed for this branch.",
-                400);
-        }
-
         var hasLaterPosted = await _db.LoanCollections.AsNoTracking()
             .AnyAsync(x => x.LoanId == c.LoanId && x.Status == CollectionStatus.Posted && x.CreatedAtUtc > c.CreatedAtUtc, ct);
         if (hasLaterPosted)
@@ -747,6 +736,15 @@ public sealed class CollectionService : ICollectionService
 
         try
         {
+            var todayDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(
+                _db, _tenant.TenantId, c.BranchId, new[] { c.CollectionDate, todayDate }, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new CollectionReversalResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             if (loan is not null)
             {
                 decimal pBack = c.PrincipalPaid;
@@ -820,6 +818,32 @@ public sealed class CollectionService : ICollectionService
                 origVoucher.ReversalReason = reason;
                 origVoucher.ReversedAtUtc = DateTime.UtcNow;
                 _db.Vouchers.Add(reversingVoucher);
+            }
+
+            if (string.Equals(c.PaymentMethod, "Cash", StringComparison.OrdinalIgnoreCase))
+            {
+                var affectedHandover = await _db.CashHandovers
+                    .FirstOrDefaultAsync(h => h.TenantId == _tenant.TenantId &&
+                                              h.BranchId == c.BranchId &&
+                                              h.HandoverDate == c.CollectionDate &&
+                                              h.OfficerUserName == c.CollectorName &&
+                                              h.Stage != CashHandoverStage.Rejected, ct);
+                if (affectedHandover is not null)
+                {
+                    affectedHandover.DiscrepancyStatus = DiscrepancyResolutionStatus.PendingReview;
+                    _db.CashHandoverHistories.Add(new CashHandoverHistory
+                    {
+                        TenantId = _tenant.TenantId,
+                        CashHandoverId = affectedHandover.Id,
+                        BranchId = affectedHandover.BranchId,
+                        Stage = affectedHandover.Stage,
+                        Action = "Post-Handover Reversal Flagged",
+                        ActorUserName = _tenant.UserName ?? "system",
+                        ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+                        Remarks = $"Collection {c.ReceiptNo} ({c.TotalPaid:N2}) was reversed after handover submission: {reason}",
+                        ActionAtUtc = DateTime.UtcNow
+                    });
+                }
             }
 
             var audit = new AuditLog

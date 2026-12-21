@@ -297,9 +297,9 @@
                             <td>v@row.CloseVersion</td>
                             <td><span class="badge @rowBadge">@row.Status</span></td>
                             <td class="text-end fw-semibold">&#2547;@row.CashClosingBalance.ToString("N2")</td>
-                            <td>@(row.RequestedBy ?? "&mdash;")</td>
-                            <td>@(row.ApprovedBy ?? "&mdash;")</td>
-                            <td>@(row.ReopenReason ?? "&mdash;")</td>
+                            <td>@(row.RequestedBy ?? "—")</td>
+                            <td>@(row.ApprovedBy ?? "—")</td>
+                            <td>@(row.ReopenReason ?? "—")</td>
                         </tr>
                     }
                 }

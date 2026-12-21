@@ -72,6 +72,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.CurrencyCode).HasMaxLength(10);
             e.Property(x => x.CurrencySymbol).HasMaxLength(10);
             e.Property(x => x.FiscalYear).HasMaxLength(20);
+            e.Property(x => x.CashGlAccountCode).HasMaxLength(20);
+            e.Property(x => x.CashShortageGlAccountCode).HasMaxLength(20);
+            e.Property(x => x.CashExcessGlAccountCode).HasMaxLength(20);
             e.Property(x => x.RowVersion).IsRowVersion();
         });
 

@@ -818,6 +818,14 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(
+                _db, _tenant.TenantId, loan.BranchId, req.WriteOffDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new WriteOffOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var voucherNo = await NextVoucherNoAsync(VoucherType.JV, ct, 0);
             var lines = new List<VoucherLine>
             {
@@ -1279,6 +1287,14 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(
+                _db, _tenant.TenantId, loan.BranchId, setDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SettlementOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var actor = _tenant.UserName ?? "system";
             var role = _tenant.UserRole ?? AppRoles.Cashier;
             var settlementCode = await NextCodeAsync("ST", _db.LoanSettlements.Select(x => x.SettlementCode), ct, 0);

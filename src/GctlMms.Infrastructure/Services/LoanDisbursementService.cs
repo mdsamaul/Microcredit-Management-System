@@ -256,10 +256,6 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
             return new LoanDisbursementResult(false, "Generated schedule failed financial integrity verification.", 500);
 
         var disbursedDate = request.DisbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
-            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == loan.BranchId && d.BusinessDate == disbursedDate && d.Status == DayEndCloseStatus.Closed, ct);
-        if (isClosed)
-            return new LoanDisbursementResult(false, $"Business date {disbursedDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before disbursing.", 400);
         var normalizedMethod = method.Equals("Bank", StringComparison.OrdinalIgnoreCase)
             ? "Bank"
             : (method.Equals("Cheque", StringComparison.OrdinalIgnoreCase) ? "Cheque" : "Cash");
@@ -306,6 +302,13 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, loan.BranchId, disbursedDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new LoanDisbursementResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var refNote = string.IsNullOrWhiteSpace(request.ReferenceNo) ? string.Empty : $" Ref: {request.ReferenceNo.Trim()}.";
             var remNote = string.IsNullOrWhiteSpace(request.Remarks) ? string.Empty : $" {request.Remarks.Trim()}";
 

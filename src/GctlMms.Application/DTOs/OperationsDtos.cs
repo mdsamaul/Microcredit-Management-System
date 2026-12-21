@@ -14,11 +14,14 @@ public record CashHandoverExpectedBreakdownDto(
     string OfficerDisplayName,
     decimal CashCollectionsTotal,
     decimal CashSavingsDepositsTotal,
+    decimal CashSavingsWithdrawalsTotal,
     decimal ExpectedCashAmount,
     int CashCollectionCount,
     int CashSavingsDepositCount,
+    int CashSavingsWithdrawalCount,
     bool HasExistingActiveHandover,
-    string? ExistingHandoverNo);
+    string? ExistingHandoverNo,
+    string ScopeNote);
 
 public record SubmitCashHandoverRequest(
     Guid BranchId,

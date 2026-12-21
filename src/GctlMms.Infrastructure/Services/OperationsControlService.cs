@@ -95,9 +95,20 @@ public class OperationsControlService : IOperationsControlService
             .Select(s => s.Amount)
             .ToListAsync(ct);
 
+        var wdrRows = await _db.SavingsTransactions.AsNoTracking()
+            .Where(s => s.TenantId == _tenant.TenantId &&
+                        s.BranchId == branchId &&
+                        s.TransactionDate == date &&
+                        s.Type == SavingsTransactionType.Withdrawal &&
+                        s.PaymentMethod == "Cash" &&
+                        s.PerformedBy == targetOfficer)
+            .Select(s => s.Amount)
+            .ToListAsync(ct);
+
         var colTotal = R2(colRows.Sum());
         var savTotal = R2(savRows.Sum());
-        var expected = R2(colTotal + savTotal);
+        var wdrTotal = R2(wdrRows.Sum());
+        var expected = R2(colTotal + savTotal - wdrTotal);
 
         var userDisplay = await _db.Users.AsNoTracking()
             .Where(u => u.TenantId == _tenant.TenantId && u.UserName == targetOfficer)
@@ -121,11 +132,14 @@ public class OperationsControlService : IOperationsControlService
             userDisplay,
             colTotal,
             savTotal,
+            wdrTotal,
             expected,
             colRows.Count,
             savRows.Count,
+            wdrRows.Count,
             existingActive is not null,
-            existingActive);
+            existingActive,
+            "Custodian expected cash = Cash Loan Collections + Cash Savings Deposits - Custodian Cash Savings Withdrawals. Branch disbursements and expenses are reconciled at Day-End.");
     }
 
     public async Task<CashHandoverListResultDto> GetHandoversAsync(
@@ -275,6 +289,14 @@ public class OperationsControlService : IOperationsControlService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(
+                _db, _tenant.TenantId, request.BranchId, request.HandoverDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new CashHandoverOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var dup = await _db.CashHandovers.AsNoTracking()
                 .AnyAsync(h => h.TenantId == _tenant.TenantId &&
                                h.BranchId == request.BranchId &&
@@ -389,11 +411,11 @@ public class OperationsControlService : IOperationsControlService
                 return new CashHandoverOperationResult(false, "You are not authorized to receive handovers for another branch.", 403);
             }
 
-            var dateGuard = await EnsureBranchBusinessDateOpenAsync(h.BranchId, h.HandoverDate, ct);
+            var dateGuard = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, h.BranchId, h.HandoverDate, ct);
             if (!dateGuard.IsOpen)
             {
                 if (tx is not null) await tx.RollbackAsync(ct);
-                return new CashHandoverOperationResult(false, dateGuard.Message!, 400);
+                return new CashHandoverOperationResult(false, dateGuard.ErrorMessage!, dateGuard.StatusCode);
             }
 
             if (h.Stage != CashHandoverStage.Submitted)
@@ -509,11 +531,11 @@ public class OperationsControlService : IOperationsControlService
                 return new CashHandoverOperationResult(false, "You are not authorized to approve handovers for another branch.", 403);
             }
 
-            var dateGuard = await EnsureBranchBusinessDateOpenAsync(h.BranchId, h.HandoverDate, ct);
+            var dateGuard = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, h.BranchId, h.HandoverDate, ct);
             if (!dateGuard.IsOpen)
             {
                 if (tx is not null) await tx.RollbackAsync(ct);
-                return new CashHandoverOperationResult(false, dateGuard.Message!, 400);
+                return new CashHandoverOperationResult(false, dateGuard.ErrorMessage!, dateGuard.StatusCode);
             }
 
             if (string.Equals(h.SubmittedBy, actor, StringComparison.OrdinalIgnoreCase) ||
@@ -675,11 +697,11 @@ public class OperationsControlService : IOperationsControlService
                 return new CashHandoverOperationResult(false, "You are not authorized to resolve discrepancies for another branch.", 403);
             }
 
-            var dateGuard = await EnsureBranchBusinessDateOpenAsync(h.BranchId, h.HandoverDate, ct);
+            var dateGuard = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, h.BranchId, h.HandoverDate, ct);
             if (!dateGuard.IsOpen)
             {
                 if (tx is not null) await tx.RollbackAsync(ct);
-                return new CashHandoverOperationResult(false, dateGuard.Message!, 400);
+                return new CashHandoverOperationResult(false, dateGuard.ErrorMessage!, dateGuard.StatusCode);
             }
 
             if (h.Stage is not (CashHandoverStage.CashierReceived or CashHandoverStage.ManagerApproved))
@@ -705,32 +727,70 @@ public class OperationsControlService : IOperationsControlService
 
             if (request.PostAdjustmentVoucher)
             {
-                var offsetCode = (request.OffsetAccountCode ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(offsetCode))
+                if (h.Stage != CashHandoverStage.ManagerApproved)
                 {
                     if (tx is not null) await tx.RollbackAsync(ct);
                     return new CashHandoverOperationResult(
                         false,
-                        "Accounting configuration incomplete: an active offset GL account code must be specified to post a discrepancy adjustment voucher.",
+                        "Maker-checker policy: Manager approval of the cash handover is required before posting a discrepancy adjustment voucher.",
+                        400);
+                }
+
+                var tenantCfg = await _db.Tenants.AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
+
+                var cashCode = (tenantCfg?.CashGlAccountCode ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(cashCode))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new CashHandoverOperationResult(
+                        false,
+                        "Accounting configuration incomplete: Admin must configure the Cash GL Account in Organization Settings before posting adjustments.",
+                        400);
+                }
+
+                var isExcess = h.VarianceAmount > 0m;
+                var configuredOffsetCode = isExcess
+                    ? (tenantCfg?.CashExcessGlAccountCode ?? string.Empty).Trim()
+                    : (tenantCfg?.CashShortageGlAccountCode ?? string.Empty).Trim();
+
+                if (string.IsNullOrWhiteSpace(configuredOffsetCode))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new CashHandoverOperationResult(
+                        false,
+                        $"Accounting configuration incomplete: Admin must configure the {(isExcess ? "Cash Excess Income" : "Cash Shortage Expense")} GL Account in Organization Settings.",
+                        400);
+                }
+
+                if (!string.IsNullOrWhiteSpace(request.OffsetAccountCode) &&
+                    !string.Equals(request.OffsetAccountCode.Trim(), configuredOffsetCode, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new CashHandoverOperationResult(
+                        false,
+                        $"Strict COA policy: arbitrary offset GL code '{request.OffsetAccountCode.Trim()}' is not permitted; configured {(isExcess ? "Cash Excess" : "Cash Shortage")} account is '{configuredOffsetCode}'.",
                         400);
                 }
 
                 var cashAcc = await _db.ChartOfAccounts.AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == "1010" && c.IsActive, ct);
+                    .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == cashCode && c.IsActive, ct);
                 var offsetAcc = await _db.ChartOfAccounts.AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == offsetCode && c.IsActive, ct);
+                    .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == configuredOffsetCode && c.IsActive, ct);
 
-                if (cashAcc is null || offsetAcc is null || cashAcc.Id == offsetAcc.Id)
+                var expectedOffsetCat = isExcess ? AccountCategory.Income : AccountCategory.Expense;
+                if (cashAcc is null || cashAcc.Category != AccountCategory.Asset ||
+                    offsetAcc is null || offsetAcc.Category != expectedOffsetCat ||
+                    cashAcc.Id == offsetAcc.Id)
                 {
                     if (tx is not null) await tx.RollbackAsync(ct);
                     return new CashHandoverOperationResult(
                         false,
-                        $"Accounting configuration incomplete: active GL account 1010 and distinct active offset GL account '{offsetCode}' are required.",
+                        $"Accounting configuration incomplete: active Asset GL '{cashCode}' and distinct active {expectedOffsetCat} GL '{configuredOffsetCode}' are required.",
                         400);
                 }
 
                 var absVar = R2(Math.Abs(h.VarianceAmount));
-                var isExcess = h.VarianceAmount > 0m;
                 var voucherNo = await NextVoucherNoAsync(VoucherType.JV, ct);
                 var narration = $"Cash Handover Discrepancy Adjustment ({h.HandoverNo}) - {(isExcess ? "Excess" : "Shortage")}";
 
@@ -924,14 +984,6 @@ public class OperationsControlService : IOperationsControlService
         if (remarks is not null && remarks.Length > 500)
             return new DayEndOperationResult(false, "Remarks cannot exceed 500 characters.", 400);
 
-        var snap = await ComputeDayEndSnapshotAsync(branch, request.BusinessDate, ct);
-        var failedBlocking = snap.Checklist.Where(c => c.IsBlocking && !c.Passed).ToList();
-        if (failedBlocking.Count > 0)
-        {
-            var reasons = string.Join("; ", failedBlocking.Select(f => $"{f.Title}: {f.Details}"));
-            return new DayEndOperationResult(false, $"Pre-close checklist failed: {reasons}", 400);
-        }
-
         var actor = _tenant.UserName ?? "system";
         var now = DateTime.UtcNow;
 
@@ -940,11 +992,19 @@ public class OperationsControlService : IOperationsControlService
 
         try
         {
-            if (_db.Database.IsSqlServer())
+            if (!await BusinessDateLockHelper.AcquireLockOnlyAsync(_db, _tenant.TenantId, request.BranchId, request.BusinessDate, ct))
             {
-                await _db.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT TOP 1 Id FROM BranchDayEndCloses WITH (UPDLOCK, HOLDLOCK) WHERE TenantId = {_tenant.TenantId} AND BranchId = {request.BranchId} AND BusinessDate = {request.BusinessDate}",
-                    ct);
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new DayEndOperationResult(false, "Could not acquire business-date lock; please retry.", 409);
+            }
+
+            var snap = await ComputeDayEndSnapshotAsync(branch, request.BusinessDate, ct);
+            var failedBlocking = snap.Checklist.Where(c => c.IsBlocking && !c.Passed).ToList();
+            if (failedBlocking.Count > 0)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                var reasons = string.Join("; ", failedBlocking.Select(f => $"{f.Title}: {f.Details}"));
+                return new DayEndOperationResult(false, $"Pre-close checklist failed: {reasons}", 400);
             }
 
             var entity = await _db.BranchDayEndCloses
@@ -1037,6 +1097,18 @@ public class OperationsControlService : IOperationsControlService
 
         try
         {
+            var preMeta = await _db.BranchDayEndCloses.AsNoTracking()
+                .Where(d => d.TenantId == _tenant.TenantId && d.Id == id)
+                .Select(d => new { d.BranchId, d.BusinessDate })
+                .FirstOrDefaultAsync(ct);
+
+            if (preMeta is not null &&
+                !await BusinessDateLockHelper.AcquireLockOnlyAsync(_db, _tenant.TenantId, preMeta.BranchId, preMeta.BusinessDate, ct))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new DayEndOperationResult(false, "Could not acquire business-date lock; please retry.", 409);
+            }
+
             if (_db.Database.IsSqlServer())
             {
                 await _db.Database.ExecuteSqlInterpolatedAsync(
@@ -1197,6 +1269,18 @@ public class OperationsControlService : IOperationsControlService
 
         try
         {
+            var preMeta = await _db.BranchDayEndCloses.AsNoTracking()
+                .Where(d => d.TenantId == _tenant.TenantId && d.Id == id)
+                .Select(d => new { d.BranchId, d.BusinessDate })
+                .FirstOrDefaultAsync(ct);
+
+            if (preMeta is not null &&
+                !await BusinessDateLockHelper.AcquireLockOnlyAsync(_db, _tenant.TenantId, preMeta.BranchId, preMeta.BusinessDate, ct))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new DayEndOperationResult(false, "Could not acquire business-date lock; please retry.", 409);
+            }
+
             if (_db.Database.IsSqlServer())
             {
                 await _db.Database.ExecuteSqlInterpolatedAsync(
@@ -1296,8 +1380,19 @@ public class OperationsControlService : IOperationsControlService
         var branchId = branch.Id;
         var todayUtc = DateOnly.FromDateTime(DateTime.UtcNow);
 
-        var cashAcc = await _db.ChartOfAccounts.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == "1010" && c.IsActive, ct);
+        var tenantCfg = await _db.Tenants.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
+        var cashGlCode = (tenantCfg?.CashGlAccountCode ?? string.Empty).Trim();
+
+        ChartOfAccount? cashAcc = null;
+        if (!string.IsNullOrWhiteSpace(cashGlCode))
+        {
+            cashAcc = await _db.ChartOfAccounts.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId &&
+                                          c.AccountCode == cashGlCode &&
+                                          c.IsActive &&
+                                          c.Category == AccountCategory.Asset, ct);
+        }
 
         decimal cashOpening = 0m;
         decimal cashDayNet = 0m;
@@ -1329,6 +1424,43 @@ public class OperationsControlService : IOperationsControlService
         }
 
         var cashClosing = R2(cashOpening + cashDayNet);
+
+        // Full Trial Balance equality across all Posted vouchers in branch up to BusinessDate
+        var tbTotals = await _db.VoucherLines.AsNoTracking()
+            .Where(l => l.TenantId == _tenant.TenantId &&
+                        l.Voucher != null &&
+                        l.Voucher.BranchId == branchId &&
+                        l.Voucher.Status == VoucherStatus.Posted &&
+                        l.Voucher.PostingDate <= date)
+            .GroupBy(_ => 1)
+            .Select(g => new { Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
+            .FirstOrDefaultAsync(ct);
+        var tbDebit = R2(tbTotals?.Dr ?? 0m);
+        var tbCredit = R2(tbTotals?.Cr ?? 0m);
+        var trialBalanceOk = tbDebit == tbCredit;
+
+        // Cash Book & Subledger-to-GL reconciliation: verify every posted Cash LoanCollection on date has a Posted RV in Vouchers
+        var dayPostedCashReceipts = await _db.LoanCollections.AsNoTracking()
+            .Where(c => c.TenantId == _tenant.TenantId &&
+                        c.BranchId == branchId &&
+                        c.CollectionDate == date &&
+                        c.Status == CollectionStatus.Posted &&
+                        c.PaymentMethod == "Cash")
+            .Select(c => c.ReceiptNo)
+            .ToListAsync(ct);
+
+        var dayPostedRvRefs = await _db.Vouchers.AsNoTracking()
+            .Where(v => v.TenantId == _tenant.TenantId &&
+                        v.BranchId == branchId &&
+                        v.PostingDate == date &&
+                        v.VoucherType == VoucherType.RV &&
+                        v.Status == VoucherStatus.Posted &&
+                        v.ReferenceNo != null)
+            .Select(v => v.ReferenceNo!)
+            .ToListAsync(ct);
+        var rvRefSet = dayPostedRvRefs.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unvoucheredCashCollections = dayPostedCashReceipts.Count(r => !rvRefSet.Contains(r));
+        var cashGlReconciled = cashAcc is not null && unvoucheredCashCollections == 0 && (cashOpening + cashDayNet == cashClosing);
 
         var cashCollections = R2(await _db.LoanCollections.AsNoTracking()
             .Where(c => c.TenantId == _tenant.TenantId &&
@@ -1377,6 +1509,39 @@ public class OperationsControlService : IOperationsControlService
                              d.BusinessDate < date &&
                              d.Status != DayEndCloseStatus.Closed, ct);
 
+        var closedPriorDates = await _db.BranchDayEndCloses.AsNoTracking()
+            .Where(d => d.TenantId == _tenant.TenantId &&
+                        d.BranchId == branchId &&
+                        d.BusinessDate < date &&
+                        d.Status == DayEndCloseStatus.Closed)
+            .Select(d => d.BusinessDate)
+            .ToListAsync(ct);
+        var closedPriorSet = closedPriorDates.ToHashSet();
+
+        var priorVoucherDates = await _db.Vouchers.AsNoTracking()
+            .Where(v => v.TenantId == _tenant.TenantId && v.BranchId == branchId && v.PostingDate < date && v.Status == VoucherStatus.Posted)
+            .Select(v => v.PostingDate)
+            .Distinct()
+            .ToListAsync(ct);
+        var priorColDates = await _db.LoanCollections.AsNoTracking()
+            .Where(c => c.TenantId == _tenant.TenantId && c.BranchId == branchId && c.CollectionDate < date && c.Status == CollectionStatus.Posted)
+            .Select(c => c.CollectionDate)
+            .Distinct()
+            .ToListAsync(ct);
+        var priorSavDates = await _db.SavingsTransactions.AsNoTracking()
+            .Where(s => s.TenantId == _tenant.TenantId && s.BranchId == branchId && s.TransactionDate < date)
+            .Select(s => s.TransactionDate)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var missingPriorActiveDays = priorVoucherDates
+            .Concat(priorColDates)
+            .Concat(priorSavDates)
+            .Distinct()
+            .Count(d => !closedPriorSet.Contains(d));
+
+        var priorDayOk = priorOpenCount == 0 && missingPriorActiveDays == 0;
+
         var pendingHandovers = await _db.CashHandovers.AsNoTracking()
             .CountAsync(h => h.TenantId == _tenant.TenantId &&
                              h.BranchId == branchId &&
@@ -1417,8 +1582,8 @@ public class OperationsControlService : IOperationsControlService
                 branch.IsActive ? $"Branch {branch.NameEn} is active." : "Branch is inactive."),
             new(2, "DATE_NOT_FUTURE", "Business Date Not In Future", date <= todayUtc, true,
                 date <= todayUtc ? $"Business date {date:yyyy-MM-dd} is valid." : $"Business date {date:yyyy-MM-dd} cannot be in the future."),
-            new(3, "NO_PRIOR_OPEN_DAY", "No Prior Unclosed Day-End Records", priorOpenCount == 0, true,
-                priorOpenCount == 0 ? "No earlier unclosed Day-End records." : $"{priorOpenCount} earlier Day-End record(s) still open/pending."),
+            new(3, "NO_PRIOR_OPEN_DAY", "Prior Active Business Dates Closed", priorDayOk, true,
+                priorDayOk ? "All prior active business dates are closed." : $"{priorOpenCount} open Day-End record(s) and {missingPriorActiveDays} unclosed prior active date(s)."),
             new(4, "NO_DRAFT_VOUCHERS", "Zero Draft Vouchers For Date", draftCount == 0, true,
                 draftCount == 0 ? "No unposted Draft vouchers." : $"{draftCount} Draft voucher(s) must be posted or deleted."),
             new(5, "ALL_VOUCHERS_BALANCED", "All Posted Vouchers Balanced", unbalancedCount == 0, true,
@@ -1437,10 +1602,16 @@ public class OperationsControlService : IOperationsControlService
                 $"{pendingReschedules} loan reschedule request(s) pending review (advisory)."),
             new(12, "PENDING_WRITEOFF_REQUESTS", "Pending Loan Write-Off Requests", true, false,
                 $"{pendingWriteOffs} loan write-off request(s) pending review (advisory)."),
-            new(13, "CASH_COA_ACTIVE", "Active Cash GL Account (1010)", cashAcc is not null, true,
-                cashAcc is not null ? "GL 1010 (Cash in Hand) is active." : "Active GL 1010 (Cash in Hand) is required."),
+            new(13, "CASH_COA_ACTIVE", "Configured Cash GL Account Active", cashAcc is not null, true,
+                cashAcc is not null ? $"Configured Cash GL '{cashGlCode}' ({cashAcc.NameEn}) is active." : "Admin must configure an active Asset Cash GL Account in Organization Settings."),
             new(14, "CASH_BALANCE_NON_NEGATIVE", "Non-Negative Closing Cash Balance", cashClosing >= 0m, true,
-                cashClosing >= 0m ? $"Closing GL cash balance: {cashClosing:N2}." : $"Negative closing cash balance ({cashClosing:N2}) must be reconciled.")
+                cashClosing >= 0m ? $"Closing GL cash balance: {cashClosing:N2}." : $"Negative closing cash balance ({cashClosing:N2}) must be reconciled."),
+            new(15, "TRIAL_BALANCE_BALANCED", "Full Branch Trial Balance Equality", trialBalanceOk, true,
+                trialBalanceOk ? $"Cumulative Trial Balance balanced (Dr {tbDebit:N2} = Cr {tbCredit:N2})." : $"Trial Balance out of balance (Dr {tbDebit:N2} vs Cr {tbCredit:N2})."),
+            new(16, "CASH_GL_RECONCILED", "Cash Subledger & GL Reconciliation", cashGlReconciled, true,
+                cashGlReconciled ? $"All {dayPostedCashReceipts.Count} cash collection(s) reconcile to GL '{cashGlCode}'." : $"{unvoucheredCashCollections} cash collection(s) missing posted RV or Cash GL '{cashGlCode}' unconfigured."),
+            new(17, "BANK_RECON_STATUS", "Bank Statement Reconciliation Status", true, false,
+                "Automated bank statement import is not enabled in Phase 1; verify bank balances manually if bank transactions occurred.")
         };
 
         return new SnapshotData(
