@@ -1,0 +1,110 @@
+@model GctlMms.Web.Models.AccountsFinance.TrialBalanceStandaloneViewModel
+@using GctlMms.Domain.Enums
+@{
+    var mod = Model.TrialBalance;
+    var tb = mod.Core;
+    var fromParam = tb.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = tb.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var months = new (int Val, string Label)[]
+    {
+        (7, "Jul"), (8, "Aug"), (9, "Sep"), (10, "Oct"), (11, "Nov"), (12, "Dec"),
+        (1, "Jan"), (2, "Feb"), (3, "Mar"), (4, "Apr"), (5, "May"), (6, "Jun")
+    };
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="tbFilterForm" method="get" asp-controller="TrialBalance" asp-action="Index" class="row g-2 align-items-end">
+            <div class="col-12 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="tbBranchId">Branch</label>
+                @if (tb.IsBranchLocked)
+                {
+                    var lockedBranch = tb.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? tb.SelectedBranchId)" />
+                    <select id="tbBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="tbBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in tb.Branches)
+                        {
+                            if (tb.SelectedBranchId == b.Id)
+                            {
+                                <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                            }
+                            else
+                            {
+                                <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                            }
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbFiscalYear">Fiscal Year</label>
+                <select id="tbFiscalYear" name="fiscalYear" class="form-select form-select-sm">
+                    <option value="ALL" selected="@(string.Equals(tb.SelectedFiscalYear, "ALL", StringComparison.OrdinalIgnoreCase))">All Years</option>
+                    @foreach (var fy in tb.FiscalYearOptions)
+                    {
+                        <option value="@fy" selected="@(string.Equals(tb.SelectedFiscalYear, fy, StringComparison.OrdinalIgnoreCase))">@fy</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbAccountingMonth">Period</label>
+                <select id="tbAccountingMonth" name="accountingMonth" class="form-select form-select-sm">
+                    <option value="">Full Range</option>
+                    @foreach (var m in months)
+                    {
+                        <option value="@m.Val" selected="@(mod.SelectedAccountingMonth == m.Val)">@m.Label</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbFromDate">From Date</label>
+                <input id="tbFromDate" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="tbToDate">To Date</label>
+                <input id="tbToDate" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+            </div>
+
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbCategory">Category</label>
+                <select id="tbCategory" name="category" class="form-select form-select-sm">
+                    <option value="">All Categories</option>
+                    <option value="@((int)AccountCategory.Asset)" selected="@(mod.SelectedCategory == AccountCategory.Asset)">Asset</option>
+                    <option value="@((int)AccountCategory.Liability)" selected="@(mod.SelectedCategory == AccountCategory.Liability)">Liability</option>
+                    <option value="@((int)AccountCategory.Equity)" selected="@(mod.SelectedCategory == AccountCategory.Equity)">Equity</option>
+                    <option value="@((int)AccountCategory.Income)" selected="@(mod.SelectedCategory == AccountCategory.Income)">Income</option>
+                    <option value="@((int)AccountCategory.Expense)" selected="@(mod.SelectedCategory == AccountCategory.Expense)">Expense</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbAccountCode">Account Code</label>
+                <input id="tbAccountCode" type="text" name="accountCode" value="@(mod.AccountCode ?? string.Empty)" class="form-control form-control-sm" placeholder="e.g. 1010" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbAccountName">Account Name</label>
+                <input id="tbAccountName" type="text" name="accountName" value="@(mod.AccountName ?? string.Empty)" class="form-control form-control-sm" placeholder="Name..." />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="tbSearch">Search</label>
+                <input id="tbSearch" type="text" name="search" value="@(mod.Search ?? string.Empty)" class="form-control form-control-sm" placeholder="Code, name, category..." />
+            </div>
+            <div class="col-12 col-md-4 d-flex align-items-center justify-content-between gap-2">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="tbIncludeZero" name="includeZero" value="true" checked="@tb.IncludeZeroBalances" />
+                    <label class="form-check-label xsmall" for="tbIncludeZero">Zero Balances</label>
+                </div>
+                <div class="d-flex gap-1">
+                    <button type="submit" class="btn btn-navy btn-sm"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                    <a asp-controller="TrialBalance" asp-action="Index" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>

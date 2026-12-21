@@ -23,6 +23,7 @@ public class AccountingController : ControllerBase
     private readonly IVoucherService _voucherService;
     private readonly IGeneralLedgerService _generalLedgerService;
     private readonly ICashBookService _cashBookService;
+    private readonly ITrialBalanceService _trialBalanceService;
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
         : this(db, tenant, accounting, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
@@ -30,7 +31,7 @@ public class AccountingController : ControllerBase
     }
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting, IVoucherService voucherService)
-        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService))
+        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant))
     {
     }
 
@@ -41,7 +42,8 @@ public class AccountingController : ControllerBase
         IAccountingService accounting,
         IVoucherService voucherService,
         IGeneralLedgerService generalLedgerService,
-        ICashBookService cashBookService)
+        ICashBookService cashBookService,
+        ITrialBalanceService trialBalanceService)
     {
         _db = db;
         _tenant = tenant;
@@ -49,6 +51,7 @@ public class AccountingController : ControllerBase
         _voucherService = voucherService;
         _generalLedgerService = generalLedgerService;
         _cashBookService = cashBookService;
+        _trialBalanceService = trialBalanceService;
     }
 
     [HttpGet("cashbook")]
@@ -430,6 +433,7 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("trial-balance")]
+    [RequirePermission("accounting.trial-balance", PermissionOperation.View)]
     public async Task<IActionResult> GetTrialBalance(
         [FromQuery] Guid? branchId,
         [FromQuery] string? fiscalYear,
@@ -438,7 +442,7 @@ public class AccountingController : ControllerBase
         [FromQuery] bool includeZero = false,
         CancellationToken ct = default)
     {
-        var result = await _accounting.GetTrialBalanceAsync(
+        var result = await _trialBalanceService.GetTrialBalanceAsync(
             new TrialBalanceFilterRequest(branchId, fiscalYear, fromDate, toDate, includeZero), ct);
 
         if (!result.Success)

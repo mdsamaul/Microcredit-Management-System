@@ -18,6 +18,7 @@ public class AccountingService : IAccountingService
     private readonly IVoucherService _voucherService;
     private readonly IGeneralLedgerService _generalLedgerService;
     private readonly ICashBookService _cashBookService;
+    private readonly ITrialBalanceService _trialBalanceService;
 
     public AccountingService(AppDbContext db, ITenantContext tenant)
         : this(db, tenant, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
@@ -25,12 +26,17 @@ public class AccountingService : IAccountingService
     }
 
     public AccountingService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService)
-        : this(db, tenant, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService))
+        : this(db, tenant, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant))
     {
     }
 
     public AccountingService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService, IGeneralLedgerService generalLedgerService)
-        : this(db, tenant, voucherService, generalLedgerService, new CashBookService(db, tenant, voucherService))
+        : this(db, tenant, voucherService, generalLedgerService, new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant))
+    {
+    }
+
+    public AccountingService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService, IGeneralLedgerService generalLedgerService, ICashBookService cashBookService)
+        : this(db, tenant, voucherService, generalLedgerService, cashBookService, new TrialBalanceService(db, tenant))
     {
     }
 
@@ -39,13 +45,15 @@ public class AccountingService : IAccountingService
         ITenantContext tenant,
         IVoucherService voucherService,
         IGeneralLedgerService generalLedgerService,
-        ICashBookService cashBookService)
+        ICashBookService cashBookService,
+        ITrialBalanceService trialBalanceService)
     {
         _db = db;
         _tenant = tenant;
         _voucherService = voucherService;
         _generalLedgerService = generalLedgerService;
         _cashBookService = cashBookService;
+        _trialBalanceService = trialBalanceService;
     }
 
     private bool IsHeadOfficeRole =>
@@ -1043,205 +1051,8 @@ public class AccountingService : IAccountingService
         return (summaries, bankTxs, R2(glNet ?? 0m));
     }
 
-    public async Task<TrialBalanceResultDto> GetTrialBalanceAsync(TrialBalanceFilterRequest filter, CancellationToken ct = default)
-    {
-        var (orgName, branches) = await LoadTenantAndBranchesAsync(ct);
-        var tenantFiscalYear = await _db.Tenants.AsNoTracking()
-            .Where(t => t.Id == _tenant.TenantId)
-            .Select(t => t.FiscalYear)
-            .FirstOrDefaultAsync(ct) ?? "FY 2026-27";
-
-        var distinctDates = await _db.Vouchers.AsNoTracking()
-            .Where(v => v.TenantId == _tenant.TenantId && (v.Status == VoucherStatus.Posted || v.Status == VoucherStatus.Reversed))
-            .Select(v => v.PostingDate)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var fySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (TryParseFiscalYear(tenantFiscalYear, out _, out _))
-            fySet.Add(tenantFiscalYear.Trim());
-        foreach (var d in distinctDates)
-        {
-            var startYr = d.Month >= 7 ? d.Year : d.Year - 1;
-            fySet.Add($"FY {startYr}-{(startYr + 1) % 100:D2}");
-        }
-        var fyOptions = fySet.OrderByDescending(x => x).ToList();
-
-        var rawFy = string.IsNullOrWhiteSpace(filter.FiscalYear) ? null : filter.FiscalYear.Trim();
-        var selectedFy = rawFy ?? (filter.FromDate.HasValue || filter.ToDate.HasValue ? "ALL" : tenantFiscalYear);
-
-        DateOnly? fyStart = null, fyEnd = null;
-        if (!string.Equals(selectedFy, "ALL", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!TryParseFiscalYear(selectedFy, out var s, out var e))
-            {
-                return new TrialBalanceResultDto(
-                    false,
-                    "Fiscal year must be in 'FY YYYY-YY' format (e.g., FY 2026-27) or 'ALL'.",
-                    400,
-                    orgName,
-                    tenantFiscalYear,
-                    selectedFy,
-                    fyOptions,
-                    null,
-                    filter.FromDate,
-                    filter.ToDate,
-                    filter.IncludeZeroBalances,
-                    IsBranchLocked,
-                    0m, 0m, 0m, 0m, 0m, 0m,
-                    false, 0m,
-                    new List<TrialBalanceRowDto>(),
-                    branches);
-            }
-            fyStart = s;
-            fyEnd = e;
-        }
-
-        var effectiveFrom = filter.FromDate ?? fyStart;
-        var effectiveTo = filter.ToDate ?? fyEnd;
-
-        TrialBalanceResultDto Fail(int statusCode, string error, Guid? selectedBranchId = null) => new(
-            Success: false,
-            Error: error,
-            StatusCode: statusCode,
-            OrgName: orgName,
-            TenantFiscalYear: tenantFiscalYear,
-            SelectedFiscalYear: selectedFy,
-            FiscalYearOptions: fyOptions,
-            SelectedBranchId: selectedBranchId,
-            FromDate: effectiveFrom,
-            ToDate: effectiveTo,
-            IncludeZeroBalances: filter.IncludeZeroBalances,
-            IsBranchLocked: IsBranchLocked,
-            TotalOpeningDebit: 0m,
-            TotalOpeningCredit: 0m,
-            TotalPeriodDebit: 0m,
-            TotalPeriodCredit: 0m,
-            TotalClosingDebit: 0m,
-            TotalClosingCredit: 0m,
-            IsBalanced: false,
-            ImbalanceAmount: 0m,
-            Rows: new List<TrialBalanceRowDto>(),
-            Branches: branches);
-
-        var validation = await ValidateBranchAndDatesAsync(filter.BranchId, effectiveFrom, effectiveTo, ct);
-        if (!validation.Ok)
-            return Fail(validation.StatusCode, validation.Error!, validation.EffectiveBranchId);
-
-        var effectiveBranchId = validation.EffectiveBranchId;
-        var authorizedBranchIds = branches.Select(b => b.Id).ToList();
-
-        var accounts = await _db.ChartOfAccounts.AsNoTracking()
-            .Where(c => c.TenantId == _tenant.TenantId)
-            .OrderBy(c => c.AccountCode)
-            .ToListAsync(ct);
-
-        if (!accounts.Any(a => a.IsActive))
-            return Fail(400, "Accounting configuration incomplete: no active Chart of Accounts found.", effectiveBranchId);
-
-        var baseLines = _db.VoucherLines.AsNoTracking()
-            .Where(l => l.TenantId == _tenant.TenantId
-                && l.Voucher != null
-                && l.Voucher.TenantId == _tenant.TenantId
-                && (l.Voucher.Status == VoucherStatus.Posted || l.Voucher.Status == VoucherStatus.Reversed));
-
-        if (effectiveBranchId.HasValue)
-            baseLines = baseLines.Where(l => l.Voucher!.BranchId == effectiveBranchId.Value);
-        else
-            baseLines = baseLines.Where(l => authorizedBranchIds.Contains(l.Voucher!.BranchId));
-
-        var openingSums = effectiveFrom.HasValue
-            ? await baseLines
-                .Where(l => l.Voucher!.PostingDate < effectiveFrom.Value)
-                .GroupBy(l => l.AccountId)
-                .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
-                .ToDictionaryAsync(x => x.AccountId, x => (x.Dr, x.Cr), ct)
-            : new Dictionary<Guid, (decimal Dr, decimal Cr)>();
-
-        var periodQuery = baseLines;
-        if (effectiveFrom.HasValue)
-            periodQuery = periodQuery.Where(l => l.Voucher!.PostingDate >= effectiveFrom.Value);
-        if (effectiveTo.HasValue)
-            periodQuery = periodQuery.Where(l => l.Voucher!.PostingDate <= effectiveTo.Value);
-
-        var periodSums = await periodQuery
-            .GroupBy(l => l.AccountId)
-            .Select(g => new { AccountId = g.Key, Dr = g.Sum(x => x.Debit), Cr = g.Sum(x => x.Credit) })
-            .ToDictionaryAsync(x => x.AccountId, ct);
-
-        var rows = new List<TrialBalanceRowDto>();
-        decimal totOpDr = 0m, totOpCr = 0m, totPerDr = 0m, totPerCr = 0m, totClDr = 0m, totClCr = 0m;
-
-        foreach (var a in accounts)
-        {
-            openingSums.TryGetValue(a.Id, out var op);
-            periodSums.TryGetValue(a.Id, out var per);
-
-            var opNet = R2(op.Dr - op.Cr);
-            var opDr = opNet > 0m ? opNet : 0m;
-            var opCr = opNet < 0m ? Math.Abs(opNet) : 0m;
-
-            var perDr = R2(per?.Dr ?? 0m);
-            var perCr = R2(per?.Cr ?? 0m);
-
-            var clNet = R2(opNet + perDr - perCr);
-            var clDr = clNet > 0m ? clNet : 0m;
-            var clCr = clNet < 0m ? Math.Abs(clNet) : 0m;
-
-            var hasActivity = opDr > 0m || opCr > 0m || perDr > 0m || perCr > 0m || clDr > 0m || clCr > 0m;
-            if (!a.IsActive && !hasActivity)
-                continue;
-            if (!filter.IncludeZeroBalances && !hasActivity)
-                continue;
-
-            totOpDr = R2(totOpDr + opDr);
-            totOpCr = R2(totOpCr + opCr);
-            totPerDr = R2(totPerDr + perDr);
-            totPerCr = R2(totPerCr + perCr);
-            totClDr = R2(totClDr + clDr);
-            totClCr = R2(totClCr + clCr);
-
-            rows.Add(new TrialBalanceRowDto(
-                a.Id,
-                a.AccountCode,
-                a.NameEn,
-                a.NameBn,
-                a.Category.ToString(),
-                opDr,
-                opCr,
-                perDr,
-                perCr,
-                clDr,
-                clCr));
-        }
-
-        var imbalance = R2(Math.Abs(totClDr - totClCr));
-        var isBalanced = totClDr == totClCr && totPerDr == totPerCr && totOpDr == totOpCr;
-
-        return new TrialBalanceResultDto(
-            Success: true,
-            Error: null,
-            StatusCode: 200,
-            OrgName: orgName,
-            TenantFiscalYear: tenantFiscalYear,
-            SelectedFiscalYear: selectedFy,
-            FiscalYearOptions: fyOptions,
-            SelectedBranchId: effectiveBranchId,
-            FromDate: effectiveFrom,
-            ToDate: effectiveTo,
-            IncludeZeroBalances: filter.IncludeZeroBalances,
-            IsBranchLocked: IsBranchLocked,
-            TotalOpeningDebit: totOpDr,
-            TotalOpeningCredit: totOpCr,
-            TotalPeriodDebit: totPerDr,
-            TotalPeriodCredit: totPerCr,
-            TotalClosingDebit: totClDr,
-            TotalClosingCredit: totClCr,
-            IsBalanced: isBalanced,
-            ImbalanceAmount: imbalance,
-            Rows: rows,
-            Branches: branches);
-    }
+    public Task<TrialBalanceResultDto> GetTrialBalanceAsync(TrialBalanceFilterRequest filter, CancellationToken ct = default) =>
+        _trialBalanceService.GetTrialBalanceAsync(filter, ct);
 
     private static bool TryParseFiscalYear(string fy, out DateOnly start, out DateOnly end)
     {

@@ -1,0 +1,72 @@
+@model GctlMms.Web.Models.AccountsFinance.TrialBalanceStandaloneViewModel
+@{
+    var mod = Model.TrialBalance;
+    var tb = mod.Core;
+    var isSubFiltered = !string.IsNullOrWhiteSpace(mod.AccountCode)
+        || !string.IsNullOrWhiteSpace(mod.AccountName)
+        || mod.SelectedCategory.HasValue
+        || !string.IsNullOrWhiteSpace(mod.Search);
+    var bannerBalanced = isSubFiltered ? mod.FullLedgerIsBalanced : tb.IsBalanced;
+    var bannerDiff = isSubFiltered ? mod.FullLedgerImbalanceAmount : tb.ImbalanceAmount;
+}
+
+<div class="row g-2 mb-3 d-print-none">
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100">
+            <div>
+                <div class="kpi-label">Opening Dr</div>
+                <div class="kpi-value fs-6" id="tbTotOpDr">&#2547; @tb.TotalOpeningDebit.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card h-100">
+            <div>
+                <div class="kpi-label">Opening Cr</div>
+                <div class="kpi-value fs-6" id="tbTotOpCr">&#2547; @tb.TotalOpeningCredit.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card kpi-green h-100">
+            <div>
+                <div class="kpi-label">Period Dr</div>
+                <div class="kpi-value fs-6 text-success" id="tbTotPerDr">&#2547; @tb.TotalPeriodDebit.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card kpi-red h-100">
+            <div>
+                <div class="kpi-label">Period Cr</div>
+                <div class="kpi-value fs-6 text-danger" id="tbTotPerCr">&#2547; @tb.TotalPeriodCredit.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Closing Dr</div>
+                <div class="kpi-value fs-6" id="tbTotClDr">&#2547; @tb.TotalClosingDebit.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-2">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Closing Cr</div>
+                <div class="kpi-value fs-6" id="tbTotClCr">&#2547; @tb.TotalClosingCredit.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="balance-check-banner @(bannerBalanced ? "balance-ok" : "balance-err") mb-3" id="tbBalanceBanner">
+    <div>
+        <i class="fa-solid @(bannerBalanced ? "fa-circle-check" : "fa-triangle-exclamation") me-2"></i>
+        @(bannerBalanced
+            ? "TRIAL BALANCE VERIFIED: Total Debits strictly equal Total Credits."
+            : $"IMBALANCE DETECTED (Diff: ৳ {bannerDiff:N2}): Please inspect journal postings.")
+    </div>
+    <div>Dr &#2547; @tb.TotalClosingDebit.ToString("N2") @(tb.IsBalanced ? "=" : "!=") Cr &#2547; @tb.TotalClosingCredit.ToString("N2")</div>
+</div>

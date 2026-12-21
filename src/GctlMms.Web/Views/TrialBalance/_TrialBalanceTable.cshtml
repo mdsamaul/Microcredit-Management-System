@@ -1,0 +1,141 @@
+@model GctlMms.Web.Models.AccountsFinance.TrialBalanceStandaloneViewModel
+@{
+    var mod = Model.TrialBalance;
+    var tb = mod.Core;
+    var branchParam = tb.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = tb.SelectedFiscalYear;
+    var monthParam = mod.SelectedAccountingMonth?.ToString() ?? string.Empty;
+    var fromParam = tb.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = tb.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var codeParam = mod.AccountCode ?? string.Empty;
+    var nameParam = mod.AccountName ?? string.Empty;
+    var catParam = mod.SelectedCategory.HasValue ? ((int)mod.SelectedCategory.Value).ToString() : string.Empty;
+    var searchParam = mod.Search ?? string.Empty;
+}
+
+<div class="mms-card">
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0" id="tbCardHeader">Trial Balance (@mod.TotalCount accounts)</h6>
+        <span class="xsmall text-muted">
+            @if (tb.FromDate.HasValue || tb.ToDate.HasValue)
+            {
+                <span>Period: @(tb.FromDate?.ToString("yyyy-MM-dd") ?? "Start") &rarr; @(tb.ToDate?.ToString("yyyy-MM-dd") ?? "End")</span>
+            }
+            else
+            {
+                <span>As of @DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd")</span>
+            }
+        </span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>Account Code</th>
+                    <th>Account Name</th>
+                    <th>Category</th>
+                    <th class="num-col">Opening Dr</th>
+                    <th class="num-col">Opening Cr</th>
+                    <th class="num-col">Period Dr</th>
+                    <th class="num-col">Period Cr</th>
+                    <th class="num-col">Closing Dr</th>
+                    <th class="num-col">Closing Cr</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (tb.Rows.Any())
+                {
+                    foreach (var r in tb.Rows)
+                    {
+                        <tr>
+                            <td>
+                                @if (Model.CanDrilldownLedger)
+                                {
+                                    <a asp-controller="GeneralLedger" asp-action="Index"
+                                       asp-route-code="@r.AccountCode"
+                                       asp-route-branchId="@branchParam"
+                                       asp-route-fiscalYear="@fyParam"
+                                       asp-route-accountingMonth="@monthParam"
+                                       asp-route-fromDate="@fromParam"
+                                       asp-route-toDate="@toParam"
+                                       class="text-decoration-none fw-semibold" title="View in General Ledger">
+                                        <code>@r.AccountCode</code>
+                                    </a>
+                                }
+                                else
+                                {
+                                    <code>@r.AccountCode</code>
+                                }
+                            </td>
+                            <td>
+                                <div class="fw-semibold">@r.NameEn</div>
+                                @if (!string.IsNullOrWhiteSpace(r.NameBn))
+                                {
+                                    <div class="xsmall text-muted">@r.NameBn</div>
+                                }
+                            </td>
+                            <td><span class="badge bg-light text-dark border">@r.Category</span></td>
+                            <td class="num-col">@(r.OpeningDebit > 0m ? $"৳ {r.OpeningDebit:N2}" : "-")</td>
+                            <td class="num-col">@(r.OpeningCredit > 0m ? $"৳ {r.OpeningCredit:N2}" : "-")</td>
+                            <td class="num-col">@(r.PeriodDebit > 0m ? $"৳ {r.PeriodDebit:N2}" : "-")</td>
+                            <td class="num-col">@(r.PeriodCredit > 0m ? $"৳ {r.PeriodCredit:N2}" : "-")</td>
+                            <td class="num-col fw-semibold">@(r.ClosingDebit > 0m ? $"৳ {r.ClosingDebit:N2}" : "-")</td>
+                            <td class="num-col fw-semibold">@(r.ClosingCredit > 0m ? $"৳ {r.ClosingCredit:N2}" : "-")</td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="9" class="text-center text-muted py-4">No ledger balances found for the selected filters.</td></tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr class="table-light fw-bold">
+                    <td colspan="3">TOTAL (All @mod.TotalCount Matching Accounts)</td>
+                    <td class="num-col">&#2547; @tb.TotalOpeningDebit.ToString("N2")</td>
+                    <td class="num-col">&#2547; @tb.TotalOpeningCredit.ToString("N2")</td>
+                    <td class="num-col">&#2547; @tb.TotalPeriodDebit.ToString("N2")</td>
+                    <td class="num-col">&#2547; @tb.TotalPeriodCredit.ToString("N2")</td>
+                    <td class="num-col text-navy">&#2547; @tb.TotalClosingDebit.ToString("N2")</td>
+                    <td class="num-col text-navy">&#2547; @tb.TotalClosingCredit.ToString("N2")</td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+    @if (mod.TotalPages > 1)
+    {
+        <div class="mms-card-footer d-print-none d-flex justify-content-between align-items-center p-2 px-3 border-top">
+            <span class="xsmall text-muted">Page @mod.Page of @mod.TotalPages</span>
+            <div class="btn-group btn-group-sm">
+                <a class="btn btn-outline-secondary @(mod.Page <= 1 ? "disabled" : "")"
+                   asp-controller="TrialBalance" asp-action="Index"
+                   asp-route-branchId="@branchParam"
+                   asp-route-fiscalYear="@fyParam"
+                   asp-route-accountingMonth="@monthParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-accountCode="@codeParam"
+                   asp-route-accountName="@nameParam"
+                   asp-route-category="@catParam"
+                   asp-route-includeZero="@tb.IncludeZeroBalances"
+                   asp-route-search="@searchParam"
+                   asp-route-page="@(mod.Page - 1)"
+                   asp-route-pageSize="@mod.PageSize">Prev</a>
+                <a class="btn btn-outline-secondary @(mod.Page >= mod.TotalPages ? "disabled" : "")"
+                   asp-controller="TrialBalance" asp-action="Index"
+                   asp-route-branchId="@branchParam"
+                   asp-route-fiscalYear="@fyParam"
+                   asp-route-accountingMonth="@monthParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-accountCode="@codeParam"
+                   asp-route-accountName="@nameParam"
+                   asp-route-category="@catParam"
+                   asp-route-includeZero="@tb.IncludeZeroBalances"
+                   asp-route-search="@searchParam"
+                   asp-route-page="@(mod.Page + 1)"
+                   asp-route-pageSize="@mod.PageSize">Next</a>
+            </div>
+        </div>
+    }
+</div>
