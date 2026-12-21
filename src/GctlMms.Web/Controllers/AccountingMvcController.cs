@@ -200,6 +200,9 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "trial-balance")
         {
+            if (!await _permissions.HasPermissionAsync("accounting.trial-balance", PermissionOperation.View, ct))
+                return Forbid();
+
             var tbResult = await _accounting.GetTrialBalanceAsync(
                 new TrialBalanceFilterRequest(branchId, fiscalYear, fromDate, toDate, includeZero), ct);
             if (!tbResult.Success && tbResult.StatusCode == 403)

@@ -173,7 +173,7 @@
                     @if (CanViewMod("accounting"))
                     {
                     <!-- Accounts & Finance -->
-                    <div class="nav-group @(ctrl == "AccountingMvc" || ctrl == "Voucher" || ctrl == "GeneralLedger" || ctrl == "CashBook" ? "open" : "")">
+                    <div class="nav-group @(ctrl == "AccountingMvc" || ctrl == "Voucher" || ctrl == "GeneralLedger" || ctrl == "CashBook" || ctrl == "TrialBalance" ? "open" : "")">
                         <button type="button" class="nav-group-toggle">
                             <i class="fa-solid fa-scale-balanced nav-icon"></i><span>Accounts &amp; Finance</span>
                             <i class="fa-solid fa-chevron-right chevron"></i>
@@ -184,7 +184,7 @@
                             @if (CanViewMod("accounting.vouchers")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "Voucher" || (ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "vouchers") ? "active" : "")" asp-controller="Voucher" asp-action="Index">Voucher Management</a> }
                             @if (CanViewMod("accounting.income-expense")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "income-expense" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="income-expense">Income &amp; Expense</a> }
                             @if (CanViewMod("accounting.bank")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "bank" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="bank">Bank Transactions</a> }
-                            @if (CanViewMod("accounting.trial-balance")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "trial-balance" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="trial-balance">Trial Balance</a> }
+                            @if (CanViewMod("accounting.trial-balance")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "TrialBalance" || (ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "trial-balance") ? "active" : "")" asp-controller="TrialBalance" asp-action="Index">Trial Balance</a> }
                             @if (CanViewMod("accounting.balance-sheet")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "balance-sheet" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="balance-sheet">Balance Sheet</a> }
                             @if (CanViewMod("accounting.cash-flow")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AccountingMvc" && Context.Request.Query["tab"].ToString() == "cash-flow" ? "active" : "")" asp-controller="AccountingMvc" asp-action="Index" asp-route-tab="cash-flow">Cash Flow Statement</a> }
                         </div>
