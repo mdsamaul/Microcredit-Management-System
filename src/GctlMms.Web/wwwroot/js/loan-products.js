@@ -71,7 +71,9 @@
                         id: p.id, code: p.code, name: p.nameEn, nameBn: p.nameBn,
                         min: p.minAmount, max: p.maxAmount, rate: p.defaultInterestRate,
                         im: p.defaultInterestMethod, rm: p.defaultRepaymentMethod, freq: p.defaultFrequency,
-                        inst: p.defaultInstallments, fee: p.processingFeePercent, ins: p.insurancePercent, active: p.isActive
+                        inst: p.defaultInstallments, fee: p.processingFeePercent, ins: p.insurancePercent, active: p.isActive,
+                        grpEligible: p.isGroupLoanEligible, minGrp: p.minGroupSize, grpMax: p.groupMaxAmount,
+                        grpGuar: p.requireGroupGuarantee, minSav: p.minSavingsPercent
                     }));
                     const bnSub = p.nameBn && p.nameBn !== p.nameEn ? `<div class="xsmall text-muted">${escapeHtml(p.nameBn)}</div>` : '';
                     const editBtn = cfg.canManage ? `<button type="button" class="btn btn-outline-navy btn-xs prd-edit-btn" data-prod="${pJson}">Edit</button>` : '';
@@ -169,6 +171,11 @@
         document.getElementById('pf-fee').value = p ? p.fee : 1;
         document.getElementById('pf-ins').value = p ? p.ins : 0.5;
         document.getElementById('pf-active').value = p ? (p.active ? 'true' : 'false') : 'true';
+        document.getElementById('pf-grp-elig').value = p ? (p.grpEligible !== false ? 'true' : 'false') : 'true';
+        document.getElementById('pf-min-grp').value = p ? (p.minGrp ?? 2) : 2;
+        document.getElementById('pf-grp-max').value = p && p.grpMax != null ? p.grpMax : '';
+        document.getElementById('pf-grp-guar').value = p ? (p.grpGuar !== false ? 'true' : 'false') : 'true';
+        document.getElementById('pf-min-sav').value = p ? (p.minSav ?? 0) : 0;
         updateServerPreview();
         bootstrap.Modal.getOrCreateInstance(document.getElementById('prdModal')).show();
     }

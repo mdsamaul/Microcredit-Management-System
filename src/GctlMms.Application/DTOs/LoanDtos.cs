@@ -135,7 +135,12 @@ public record LoanProductDetailDto(
     decimal InsurancePercent,
     bool IsActive,
     int ReferencedLoanCount,
-    decimal SampleFirstInstallment
+    decimal SampleFirstInstallment,
+    bool IsGroupLoanEligible = true,
+    int MinGroupSize = 2,
+    decimal? GroupMaxAmount = null,
+    bool RequireGroupGuarantee = true,
+    decimal MinSavingsPercent = 0m
 );
 
 public record LoanProductListResultDto(
@@ -164,7 +169,12 @@ public record SaveLoanProductRequest(
     int DefaultInstallments,
     decimal ProcessingFeePercent,
     decimal InsurancePercent,
-    bool IsActive = true
+    bool IsActive = true,
+    bool IsGroupLoanEligible = true,
+    int MinGroupSize = 2,
+    decimal? GroupMaxAmount = null,
+    bool RequireGroupGuarantee = true,
+    decimal MinSavingsPercent = 0m
 );
 
 public record LoanProductOperationResult(

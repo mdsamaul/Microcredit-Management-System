@@ -17,18 +17,21 @@ public class GroupsMvcController : Controller
     private readonly ITenantContext _tenant;
     private readonly ILoanProductService _loanProductService;
     private readonly IGroupLendingService _groupLendingService;
+    private readonly ICollectionService _collectionService;
     private const string DefaultSmsTemplate = "Dear {name}, your installment of {amount} for {samity} is due on {date}. Please pay at the meeting. - GCTL MMS";
 
     public GroupsMvcController(
         AppDbContext db,
         ITenantContext tenant,
         ILoanProductService loanProductService,
-        IGroupLendingService groupLendingService)
+        IGroupLendingService groupLendingService,
+        ICollectionService collectionService)
     {
         _db = db;
         _tenant = tenant;
         _loanProductService = loanProductService;
         _groupLendingService = groupLendingService;
+        _collectionService = collectionService;
     }
 
     private async Task EnsureInitialSamitiesAsync()
@@ -268,6 +271,41 @@ public class GroupsMvcController : Controller
             : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
     }
 
+    [HttpGet]
+    public IActionResult SimulateGroupScheduleJson(
+        decimal principal,
+        decimal annualInterestRate,
+        int installmentCount,
+        InterestMethod interestMethod,
+        RepaymentMethod repaymentMethod,
+        InstallmentFrequency frequency,
+        DateOnly firstInstallmentDate)
+    {
+        if (principal <= 0m || installmentCount < 1 || annualInterestRate < 0m ||
+            frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
+        {
+            return BadRequest(new { message = "Invalid schedule parameters." });
+        }
+
+        var sched = GctlMms.Domain.Services.LoanScheduleCalculator.Generate(
+            principal,
+            annualInterestRate,
+            installmentCount,
+            interestMethod,
+            repaymentMethod,
+            frequency,
+            firstInstallmentDate);
+
+        return Json(new
+        {
+            firstInstallment = sched.FirstInstallment,
+            totalPrincipal = sched.Principal,
+            totalInterest = sched.TotalInterest,
+            totalPayable = sched.TotalPayable,
+            maturityDate = sched.Rows.LastOrDefault()?.DueDate
+        });
+    }
+
     // 1C. Group Meeting Collection
     [HttpGet]
     public async Task<IActionResult> GroupCollection(Guid? samityId = null, DateOnly? asOfDate = null, CancellationToken ct = default)
@@ -299,14 +337,29 @@ public class GroupsMvcController : Controller
             : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
     }
 
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    public async Task<IActionResult> ReverseGroupCollection(Guid collectionId, [FromBody] ReverseCollectionRequest request, CancellationToken ct = default)
+    {
+        var res = await _collectionService.ReverseAsync(collectionId, request, ct);
+        return res.Succeeded
+            ? Json(new { succeeded = true, reversalReceiptNo = res.ReversingVoucherNo ?? res.ReceiptNo })
+            : StatusCode(res.StatusCode, new { succeeded = false, message = res.ErrorMessage });
+    }
+
     // 1D. Group Performance & Monitoring
     [HttpGet]
-    public async Task<IActionResult> Performance(Guid? branchId = null, CancellationToken ct = default)
+    public async Task<IActionResult> Performance(Guid? branchId = null, Guid? samityId = null, DateOnly? fromDate = null, DateOnly? toDate = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Group Performance";
-        var summary = await _groupLendingService.GetPerformanceSummaryAsync(branchId, ct);
+        var summary = await _groupLendingService.GetPerformanceSummaryAsync(branchId, samityId, fromDate, toDate, ct);
         ViewBag.Branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync(ct);
+        ViewBag.Samities = await _groupLendingService.GetSamitiesAsync(branchId, null, null, ct);
         ViewBag.BranchId = branchId;
+        ViewBag.SamityId = samityId;
+        ViewBag.FromDate = fromDate;
+        ViewBag.ToDate = toDate;
         return View("~/Views/Groups/Performance.cshtml", summary);
     }
 
@@ -352,13 +405,19 @@ public class GroupsMvcController : Controller
         decimal processingFeePercent,
         decimal insurancePercent,
         bool isActive = true,
+        bool isGroupLoanEligible = true,
+        int minGroupSize = 2,
+        decimal? groupMaxAmount = null,
+        bool requireGroupGuarantee = true,
+        decimal minSavingsPercent = 0m,
         CancellationToken ct = default)
     {
         var req = new SaveLoanProductRequest(
             id, code, nameEn ?? string.Empty, nameBn,
             minAmount, maxAmount, defaultInterestRate,
             defaultInterestMethod, defaultRepaymentMethod, defaultFrequency,
-            defaultInstallments, processingFeePercent, insurancePercent, isActive);
+            defaultInstallments, processingFeePercent, insurancePercent, isActive,
+            isGroupLoanEligible, minGroupSize, groupMaxAmount, requireGroupGuarantee, minSavingsPercent);
 
         var result = await _loanProductService.SaveAsync(req, ct);
         if (!result.Succeeded)

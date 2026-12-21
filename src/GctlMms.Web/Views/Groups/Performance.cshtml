@@ -1,15 +1,19 @@
 @model GctlMms.Application.DTOs.GroupPerformanceSummaryDto
 @{
     var branches = ViewBag.Branches as List<Branch> ?? new();
+    var samities = ViewBag.Samities as List<GctlMms.Application.DTOs.SamityListItemDto> ?? new();
     var selectedBranch = ViewBag.BranchId as Guid?;
+    var selectedSamity = ViewBag.SamityId as Guid?;
+    var fromDate = ViewBag.FromDate as DateOnly?;
+    var toDate = ViewBag.ToDate as DateOnly?;
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
         <h1 class="page-title"><i class="fa-solid fa-chart-line text-primary me-2"></i>Group Performance <span class="text-muted fs-6 fw-normal">(দলগত কর্মক্ষমতা ও ঝুঁকি পর্যবেক্ষণ)</span></h1>
-        <div class="page-subtitle">Group portfolio, PAR30, collection efficiency, and at-risk member monitoring</div>
+        <div class="page-subtitle">Group portfolio, collections, PAR30, collection efficiency, GL reconciliation and at-risk members</div>
     </div>
-    <form method="get" class="d-flex gap-2">
+    <form method="get" class="d-flex gap-2 flex-wrap align-items-center">
         <select class="form-select form-select-sm" name="branchId" style="width:auto">
             <option value="">All Branches</option>
             @foreach (var b in branches)
@@ -17,16 +21,52 @@
                 <option value="@b.Id" selected="@(selectedBranch == b.Id)">@b.NameEn (@b.BranchCode)</option>
             }
         </select>
+        <select class="form-select form-select-sm" name="samityId" style="width:auto">
+            <option value="">All Samities</option>
+            @foreach (var s in samities)
+            {
+                <option value="@s.Id" selected="@(selectedSamity == s.Id)">@s.Name (@s.SamityCode)</option>
+            }
+        </select>
+        <input type="date" class="form-control form-control-sm" name="fromDate" value="@(fromDate?.ToString("yyyy-MM-dd"))" style="width:auto" />
+        <input type="date" class="form-control form-control-sm" name="toDate" value="@(toDate?.ToString("yyyy-MM-dd"))" style="width:auto" />
         <button type="submit" class="btn btn-outline-navy btn-sm">Filter</button>
     </form>
 </div>
 
 <div class="row g-3 mb-3">
     <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div><div class="kpi-label">Groups (Active / Inactive)</div><div class="kpi-value">@Model.ActiveGroups / @Model.InactiveGroups</div></div></div></div>
-    <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div><div class="kpi-label">Total Disbursed</div><div class="kpi-value">&#2547; @Model.TotalDisbursed.ToString("N2")</div></div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div><div class="kpi-label">Disbursed / Collected</div><div class="kpi-value">&#2547; @Model.TotalDisbursed.ToString("N0") / &#2547; @Model.TotalCollected.ToString("N0")</div></div></div></div>
     <div class="col-6 col-md-3"><div class="kpi-card"><div><div class="kpi-label">Outstanding Principal</div><div class="kpi-value">&#2547; @Model.TotalOutstandingPrincipal.ToString("N2")</div></div></div></div>
     <div class="col-6 col-md-3"><div class="kpi-card kpi-red"><div><div class="kpi-label">PAR30 / Efficiency</div><div class="kpi-value">@Model.Par30Percent.ToString("N2")% / @Model.CollectionEfficiencyPercent.ToString("N1")%</div></div></div></div>
 </div>
+
+@if (Model.GlReconciliation is not null)
+{
+    var recon = Model.GlReconciliation;
+    <div class="mms-card mb-3">
+        <div class="mms-card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0">General Ledger Reconciliation</h6>
+            <span class="status-badge @(recon.Status == "Reconciled" ? "badge-active" : recon.IsAvailable ? "badge-pending" : "badge-rejected")">@recon.Status</span>
+        </div>
+        <div class="p-3 small">
+            @if (recon.IsAvailable)
+            {
+                <div class="row g-2">
+                    <div class="col-md-3"><span class="text-muted d-block">Loan Subledger Out. Principal</span><strong>&#2547; @recon.BusinessOutstandingPrincipal.ToString("N2")</strong></div>
+                    <div class="col-md-3"><span class="text-muted d-block">GL 1030 Loan Portfolio</span><strong>&#2547; @recon.GlLoanPortfolioBalance.ToString("N2")</strong> (Diff: &#2547; @recon.PortfolioDiscrepancy.ToString("N2"))</div>
+                    <div class="col-md-3"><span class="text-muted d-block">Collected Interest (Receipts)</span><strong>&#2547; @recon.BusinessInterestCollected.ToString("N2")</strong></div>
+                    <div class="col-md-3"><span class="text-muted d-block">GL 4010 Interest Income</span><strong>&#2547; @recon.GlInterestIncomePeriod.ToString("N2")</strong> (Diff: &#2547; @recon.InterestDiscrepancy.ToString("N2"))</div>
+                </div>
+                <div class="xsmall text-muted mt-2">@recon.Notes</div>
+            }
+            else
+            {
+                <div class="text-danger">@recon.Notes</div>
+            }
+        </div>
+    </div>
+}
 
 <div class="mms-card mb-3">
     <div class="mms-card-header"><h6>Group Portfolio Performance (@Model.Groups.Count)</h6></div>
