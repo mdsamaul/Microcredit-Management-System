@@ -22,6 +22,7 @@ public class AccountingController : ControllerBase
     private readonly IAccountingService _accounting;
     private readonly IVoucherService _voucherService;
     private readonly IGeneralLedgerService _generalLedgerService;
+    private readonly ICashBookService _cashBookService;
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
         : this(db, tenant, accounting, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
@@ -29,7 +30,7 @@ public class AccountingController : ControllerBase
     }
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting, IVoucherService voucherService)
-        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService))
+        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService))
     {
     }
 
@@ -39,16 +40,19 @@ public class AccountingController : ControllerBase
         ITenantContext tenant,
         IAccountingService accounting,
         IVoucherService voucherService,
-        IGeneralLedgerService generalLedgerService)
+        IGeneralLedgerService generalLedgerService,
+        ICashBookService cashBookService)
     {
         _db = db;
         _tenant = tenant;
         _accounting = accounting;
         _voucherService = voucherService;
         _generalLedgerService = generalLedgerService;
+        _cashBookService = cashBookService;
     }
 
     [HttpGet("cashbook")]
+    [RequirePermission("accounting.cashbook", PermissionOperation.View)]
     public async Task<IActionResult> GetCashBook(
         [FromQuery] Guid? branchId,
         [FromQuery] DateOnly? fromDate,
@@ -58,7 +62,7 @@ public class AccountingController : ControllerBase
         [FromQuery] int pageSize = 100,
         CancellationToken ct = default)
     {
-        var result = await _accounting.GetCashBookAsync(
+        var result = await _cashBookService.GetCashBookAsync(
             new CashBookFilterRequest(branchId, fromDate, toDate, search, page, pageSize), ct);
 
         if (!result.Success)

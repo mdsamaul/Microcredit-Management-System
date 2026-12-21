@@ -1,0 +1,115 @@
+@model GctlMms.Web.Models.AccountsFinance.CashBookStandaloneViewModel
+@using GctlMms.Application.DTOs.AccountsFinance
+@using GctlMms.Domain.Enums
+@{
+    var cb = Model.CashBook;
+    var codeParam = cb.SelectedAccount?.AccountCode ?? string.Empty;
+    var fromParam = cb.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = cb.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var searchParam = cb.Search ?? string.Empty;
+    var months = new (int Val, string Label)[]
+    {
+        (7, "Jul"), (8, "Aug"), (9, "Sep"), (10, "Oct"), (11, "Nov"), (12, "Dec"),
+        (1, "Jan"), (2, "Feb"), (3, "Mar"), (4, "Apr"), (5, "May"), (6, "Jun")
+    };
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body">
+        <form id="cbFilterForm" method="get" asp-controller="CashBook" asp-action="Index" class="row g-2 align-items-end">
+            <input type="hidden" name="code" value="@codeParam" />
+            <input type="hidden" name="scope" value="@cb.SelectedScope" />
+            <div class="col-12 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="cbBranchId">Branch</label>
+                @if (cb.IsBranchLocked)
+                {
+                    var lockedBranch = cb.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(lockedBranch?.Id ?? cb.SelectedBranchId)" />
+                    <select id="cbBranchId" class="form-select form-select-sm" disabled>
+                        <option selected>@(lockedBranch is not null ? $"{lockedBranch.BranchCode} — {lockedBranch.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="cbBranchId" name="branchId" class="form-select form-select-sm">
+                        <option value="">All Branches</option>
+                        @foreach (var b in cb.Branches)
+                        {
+                            if (cb.SelectedBranchId == b.Id)
+                            {
+                                <option value="@b.Id" selected>@b.BranchCode — @b.NameEn</option>
+                            }
+                            else
+                            {
+                                <option value="@b.Id">@b.BranchCode — @b.NameEn</option>
+                            }
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbFiscalYear">Fiscal Year</label>
+                <select id="cbFiscalYear" name="fiscalYear" class="form-select form-select-sm">
+                    <option value="ALL" selected="@(string.Equals(cb.SelectedFiscalYear, "ALL", StringComparison.OrdinalIgnoreCase))">All Years</option>
+                    @foreach (var fy in cb.FiscalYearOptions)
+                    {
+                        <option value="@fy" selected="@(string.Equals(cb.SelectedFiscalYear, fy, StringComparison.OrdinalIgnoreCase))">@fy</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbAccountingMonth">Period</label>
+                <select id="cbAccountingMonth" name="accountingMonth" class="form-select form-select-sm">
+                    <option value="">Full Range</option>
+                    @foreach (var m in months)
+                    {
+                        <option value="@m.Val" selected="@(cb.SelectedAccountingMonth == m.Val)">@m.Label</option>
+                    }
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbFromDate">From Date</label>
+                <input id="cbFromDate" type="date" name="fromDate" value="@fromParam" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="cbToDate">To Date</label>
+                <input id="cbToDate" type="date" name="toDate" value="@toParam" class="form-control form-control-sm" />
+            </div>
+
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbDirection">Direction</label>
+                <select id="cbDirection" name="direction" class="form-select form-select-sm">
+                    <option value="0" selected="@(cb.Direction == CashBookDirectionFilter.All)">All</option>
+                    <option value="1" selected="@(cb.Direction == CashBookDirectionFilter.Receipt)">Receipts Only</option>
+                    <option value="2" selected="@(cb.Direction == CashBookDirectionFilter.Payment)">Payments Only</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbVoucherType">Voucher Type</label>
+                <select id="cbVoucherType" name="voucherType" class="form-select form-select-sm">
+                    <option value="">All Types</option>
+                    <option value="1" selected="@(cb.SelectedVoucherType == VoucherType.RV)">RV</option>
+                    <option value="2" selected="@(cb.SelectedVoucherType == VoucherType.PV)">PV</option>
+                    <option value="3" selected="@(cb.SelectedVoucherType == VoucherType.JV)">JV</option>
+                    <option value="4" selected="@(cb.SelectedVoucherType == VoucherType.CV)">CV</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbVoucherNo">Voucher No</label>
+                <input id="cbVoucherNo" type="text" name="voucherNo" value="@(cb.VoucherNo ?? string.Empty)" class="form-control form-control-sm" placeholder="e.g. RV-2026-" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbReferenceNo">Reference No</label>
+                <input id="cbReferenceNo" type="text" name="referenceNo" value="@(cb.ReferenceNo ?? string.Empty)" class="form-control form-control-sm" placeholder="Ref no..." />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="cbSearch">Search</label>
+                <input id="cbSearch" type="text" name="search" value="@searchParam" class="form-control form-control-sm" placeholder="Narration, memo..." />
+            </div>
+            <div class="col-6 col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-navy btn-sm flex-fill"><i class="fa-solid fa-filter me-1"></i>Apply</button>
+                <a asp-controller="CashBook" asp-action="Index" class="btn btn-outline-secondary btn-sm">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>

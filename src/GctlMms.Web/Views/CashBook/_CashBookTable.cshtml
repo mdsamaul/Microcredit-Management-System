@@ -1,0 +1,144 @@
+@model GctlMms.Web.Models.AccountsFinance.CashBookStandaloneViewModel
+@{
+    var cb = Model.CashBook;
+    var sum = cb.SelectedSummary;
+    var codeParam = cb.SelectedAccount?.AccountCode ?? string.Empty;
+    var scopeParam = cb.SelectedScope;
+    var branchParam = cb.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = cb.SelectedFiscalYear;
+    var monthParam = cb.SelectedAccountingMonth?.ToString() ?? string.Empty;
+    var fromParam = cb.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = cb.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var dirParam = ((int)cb.Direction).ToString();
+    var typeParam = cb.SelectedVoucherType.HasValue ? ((int)cb.SelectedVoucherType.Value).ToString() : string.Empty;
+    var vnoParam = cb.VoucherNo ?? string.Empty;
+    var refParam = cb.ReferenceNo ?? string.Empty;
+    var searchParam = cb.Search ?? string.Empty;
+}
+
+<div class="mms-card">
+    <div class="mms-card-header d-print-none d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0" id="cbLedgerTitle">
+            @(cb.SelectedAccount is not null
+                ? $"{cb.SelectedAccount.AccountCode} — {cb.SelectedAccount.NameEn}"
+                : $"Cash Book ({cb.SelectedScope})")
+        </h6>
+        <span class="xsmall text-muted">Showing @cb.Entries.Count of @cb.TotalCount entries</span>
+    </div>
+    <div class="receipt-paper" style="border:0;box-shadow:none;max-width:100%;padding:0;">
+        <div class="receipt-header d-none d-print-flex p-3">
+            <div><h4 class="mb-0">@cb.OrgName</h4><small>Cash Book &mdash; @(cb.SelectedAccount?.AccountCode ?? cb.SelectedScope)</small></div>
+            <div><strong>Closing: &#2547; @sum.ClosingBalance.ToString("N2")</strong></div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-mms mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Voucher</th>
+                        <th>Type</th>
+                        <th>Account</th>
+                        <th>Branch</th>
+                        <th>Particulars / Ref</th>
+                        <th class="num-col">Receipt (Dr)</th>
+                        <th class="num-col">Payment (Cr)</th>
+                        <th class="num-col">Running Balance</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (cb.Entries.Any())
+                    {
+                        foreach (var e in cb.Entries)
+                        {
+                            <tr>
+                                <td class="small">@e.Date.ToString("yyyy-MM-dd")</td>
+                                <td>
+                                    @if (Model.CanDrilldownVoucher)
+                                    {
+                                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none cb-vch-drill"
+                                                data-voucher-id="@e.VoucherId" title="View source voucher">
+                                            <code class="small">@e.VoucherNo</code>
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <code class="small">@e.VoucherNo</code>
+                                    }
+                                    @if (e.Status == "Reversed")
+                                    {
+                                        <span class="badge bg-secondary ms-1">Reversed</span>
+                                    }
+                                </td>
+                                <td><span class="badge bg-light text-navy border">@e.VoucherType</span></td>
+                                <td class="xsmall"><code>@e.AccountCode</code> @e.AccountName</td>
+                                <td class="xsmall">@e.BranchName</td>
+                                <td class="small">
+                                    @e.Narration
+                                    @if (!string.IsNullOrWhiteSpace(e.ReferenceNo))
+                                    {
+                                        <div class="xsmall text-muted">Ref: @e.ReferenceNo</div>
+                                    }
+                                </td>
+                                <td class="num-col text-success fw-semibold">@(e.Receipt > 0 ? $"৳ {e.Receipt:N2}" : "-")</td>
+                                <td class="num-col text-danger fw-semibold">@(e.Payment > 0 ? $"৳ {e.Payment:N2}" : "-")</td>
+                                <td class="num-col fw-bold text-navy">&#2547; @e.RunningBalance.ToString("N2")</td>
+                            </tr>
+                        }
+                    }
+                    else
+                    {
+                        <tr><td colspan="9" class="text-center text-muted py-4">No cash or bank transactions found for the selected criteria.</td></tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr class="table-light fw-bold">
+                        <td colspan="6">TOTALS / CLOSING BALANCE</td>
+                        <td class="num-col text-success">&#2547; @sum.TotalReceipts.ToString("N2")</td>
+                        <td class="num-col text-danger">&#2547; @sum.TotalPayments.ToString("N2")</td>
+                        <td class="num-col text-navy">&#2547; @sum.ClosingBalance.ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+    @if (cb.TotalPages > 1)
+    {
+        <div class="mms-card-footer d-print-none d-flex justify-content-between align-items-center p-2 px-3 border-top">
+            <span class="xsmall text-muted">Page @cb.Page of @cb.TotalPages</span>
+            <div class="btn-group btn-group-sm">
+                <a class="btn btn-outline-secondary @(cb.Page <= 1 ? "disabled" : "")"
+                   asp-controller="CashBook" asp-action="Index"
+                   asp-route-code="@codeParam"
+                   asp-route-scope="@scopeParam"
+                   asp-route-branchId="@branchParam"
+                   asp-route-fiscalYear="@fyParam"
+                   asp-route-accountingMonth="@monthParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-direction="@dirParam"
+                   asp-route-voucherType="@typeParam"
+                   asp-route-voucherNo="@vnoParam"
+                   asp-route-referenceNo="@refParam"
+                   asp-route-search="@searchParam"
+                   asp-route-page="@(cb.Page - 1)"
+                   asp-route-pageSize="@cb.PageSize">Prev</a>
+                <a class="btn btn-outline-secondary @(cb.Page >= cb.TotalPages ? "disabled" : "")"
+                   asp-controller="CashBook" asp-action="Index"
+                   asp-route-code="@codeParam"
+                   asp-route-scope="@scopeParam"
+                   asp-route-branchId="@branchParam"
+                   asp-route-fiscalYear="@fyParam"
+                   asp-route-accountingMonth="@monthParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-direction="@dirParam"
+                   asp-route-voucherType="@typeParam"
+                   asp-route-voucherNo="@vnoParam"
+                   asp-route-referenceNo="@refParam"
+                   asp-route-search="@searchParam"
+                   asp-route-page="@(cb.Page + 1)"
+                   asp-route-pageSize="@cb.PageSize">Next</a>
+            </div>
+        </div>
+    }
+</div>

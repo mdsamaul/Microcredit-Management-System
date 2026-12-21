@@ -1,0 +1,131 @@
+@model GctlMms.Web.Models.AccountsFinance.CashBookStandaloneViewModel
+@using GctlMms.Application.DTOs.AccountsFinance
+@{
+    var cb = Model.CashBook;
+    var branchParam = cb.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = cb.SelectedFiscalYear;
+    var monthParam = cb.SelectedAccountingMonth?.ToString() ?? string.Empty;
+    var fromParam = cb.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = cb.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var dirParam = ((int)cb.Direction).ToString();
+    var typeParam = cb.SelectedVoucherType.HasValue ? ((int)cb.SelectedVoucherType.Value).ToString() : string.Empty;
+    var vnoParam = cb.VoucherNo ?? string.Empty;
+    var refParam = cb.ReferenceNo ?? string.Empty;
+    var searchParam = cb.Search ?? string.Empty;
+    var cashAccounts = cb.Accounts.Where(a => a.Kind == CashBookAccountKind.Cash).ToList();
+    var bankAccounts = cb.Accounts.Where(a => a.Kind == CashBookAccountKind.Bank).ToList();
+}
+
+<div class="mms-card">
+    <div class="mms-card-header">
+        <h6 class="mb-0">Cash &amp; Bank Accounts (@cb.Accounts.Count)</h6>
+    </div>
+    <div class="list-group list-group-flush">
+        <a asp-controller="CashBook" asp-action="Index"
+           asp-route-scope="CASH"
+           asp-route-branchId="@branchParam"
+           asp-route-fiscalYear="@fyParam"
+           asp-route-accountingMonth="@monthParam"
+           asp-route-fromDate="@fromParam"
+           asp-route-toDate="@toParam"
+           asp-route-direction="@dirParam"
+           asp-route-voucherType="@typeParam"
+           asp-route-voucherNo="@vnoParam"
+           asp-route-referenceNo="@refParam"
+           asp-route-search="@searchParam"
+           class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 @(cb.SelectedAccount is null && cb.SelectedScope == "CASH" ? "active" : "")">
+            <span class="small fw-semibold">All Cash Accounts</span>
+            <strong class="small">&#2547; @cb.CashSummary.ClosingBalance.ToString("N2")</strong>
+        </a>
+        <a asp-controller="CashBook" asp-action="Index"
+           asp-route-scope="BANK"
+           asp-route-branchId="@branchParam"
+           asp-route-fiscalYear="@fyParam"
+           asp-route-accountingMonth="@monthParam"
+           asp-route-fromDate="@fromParam"
+           asp-route-toDate="@toParam"
+           asp-route-direction="@dirParam"
+           asp-route-voucherType="@typeParam"
+           asp-route-voucherNo="@vnoParam"
+           asp-route-referenceNo="@refParam"
+           asp-route-search="@searchParam"
+           class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 @(cb.SelectedAccount is null && cb.SelectedScope == "BANK" ? "active" : "")">
+            <span class="small fw-semibold">All Bank Accounts</span>
+            <strong class="small">&#2547; @cb.BankSummary.ClosingBalance.ToString("N2")</strong>
+        </a>
+        <a asp-controller="CashBook" asp-action="Index"
+           asp-route-scope="ALL"
+           asp-route-branchId="@branchParam"
+           asp-route-fiscalYear="@fyParam"
+           asp-route-accountingMonth="@monthParam"
+           asp-route-fromDate="@fromParam"
+           asp-route-toDate="@toParam"
+           asp-route-direction="@dirParam"
+           asp-route-voucherType="@typeParam"
+           asp-route-voucherNo="@vnoParam"
+           asp-route-referenceNo="@refParam"
+           asp-route-search="@searchParam"
+           class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 @(cb.SelectedAccount is null && cb.SelectedScope == "ALL" ? "active" : "")">
+            <span class="small fw-semibold">Consolidated Cash &amp; Bank</span>
+            <strong class="small">&#2547; @((cb.CashSummary.ClosingBalance + cb.BankSummary.ClosingBalance).ToString("N2"))</strong>
+        </a>
+
+        @if (cashAccounts.Any())
+        {
+            <div class="list-group-item bg-light py-1 px-3 xsmall fw-bold text-uppercase text-muted">Cash Accounts</div>
+            foreach (var a in cashAccounts)
+            {
+                var isSel = cb.SelectedAccount is not null && cb.SelectedAccount.Id == a.Id;
+                <a asp-controller="CashBook" asp-action="Index"
+                   asp-route-code="@a.AccountCode"
+                   asp-route-scope="CASH"
+                   asp-route-branchId="@branchParam"
+                   asp-route-fiscalYear="@fyParam"
+                   asp-route-accountingMonth="@monthParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-direction="@dirParam"
+                   asp-route-voucherType="@typeParam"
+                   asp-route-voucherNo="@vnoParam"
+                   asp-route-referenceNo="@refParam"
+                   asp-route-search="@searchParam"
+                   class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 @(isSel ? "active" : "")">
+                    <div>
+                        <div class="small fw-semibold"><code>@a.AccountCode</code> @a.NameEn</div>
+                        <div class="xsmall @(isSel ? "text-white-50" : "text-muted")">Cash (Active)</div>
+                    </div>
+                    <strong class="small">&#2547; @a.ClosingBalance.ToString("N2")</strong>
+                </a>
+            }
+        }
+
+        @if (bankAccounts.Any())
+        {
+            <div class="list-group-item bg-light py-1 px-3 xsmall fw-bold text-uppercase text-muted">Bank Accounts</div>
+            foreach (var a in bankAccounts)
+            {
+                var isSel = cb.SelectedAccount is not null && cb.SelectedAccount.Id == a.Id;
+                <a asp-controller="CashBook" asp-action="Index"
+                   asp-route-code="@a.AccountCode"
+                   asp-route-scope="BANK"
+                   asp-route-branchId="@branchParam"
+                   asp-route-fiscalYear="@fyParam"
+                   asp-route-accountingMonth="@monthParam"
+                   asp-route-fromDate="@fromParam"
+                   asp-route-toDate="@toParam"
+                   asp-route-direction="@dirParam"
+                   asp-route-voucherType="@typeParam"
+                   asp-route-voucherNo="@vnoParam"
+                   asp-route-referenceNo="@refParam"
+                   asp-route-search="@searchParam"
+                   class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2 @(isSel ? "active" : "")">
+                    <div>
+                        <div class="small fw-semibold"><code>@a.AccountCode</code> @a.NameEn</div>
+                        <div class="xsmall @(isSel ? "text-white-50" : "text-muted")">Bank (Active)</div>
+                    </div>
+                    <strong class="small">&#2547; @a.ClosingBalance.ToString("N2")</strong>
+                </a>
+            }
+        }
+    </div>
+</div>
