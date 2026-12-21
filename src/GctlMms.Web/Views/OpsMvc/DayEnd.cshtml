@@ -5,22 +5,22 @@
     var isManagerOrAdmin = Model.CurrentUserRole is AppRoles.Manager or AppRoles.Admin;
     var statusBadge = p?.Status switch
     {
-        DayEndCloseStatus.Closed => "bg-danger",
-        DayEndCloseStatus.PendingApproval => "bg-warning text-dark",
-        DayEndCloseStatus.Reopened => "bg-info text-dark",
-        _ => "bg-success"
+        DayEndCloseStatus.Closed => "badge-soft-danger",
+        DayEndCloseStatus.PendingApproval => "badge-soft-warning",
+        DayEndCloseStatus.Reopened => "badge-soft-info",
+        _ => "badge-soft-success"
     };
 }
 
 <div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Day-End Close &amp; Business Date Lock</h1>
-        <div class="page-subtitle">14-point pre-close validation, maker-checker branch closing &amp; controlled reopening with audit history</div>
+        <h1 class="page-title"><i class="fa-solid fa-lock text-primary me-2"></i>Day-End Close</h1>
+        <div class="page-subtitle">Branch-wise end-of-day checklist, GL cash reconciliation, maker-checker closing &amp; controlled reopening</div>
     </div>
     <div class="d-flex gap-2">
         <a class="btn btn-outline-secondary btn-sm" asp-controller="OpsMvc" asp-action="CashHandover"
            asp-route-branchId="@Model.SelectedBranchId" asp-route-date="@Model.SelectedBusinessDate.ToString("yyyy-MM-dd")">
-            <i class="fa-solid fa-hand-holding-dollar me-1"></i>Cash Handover
+            <i class="fa-solid fa-hand-holding-hand me-1"></i>Cash Handover
         </a>
         <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
             <i class="fa-solid fa-print me-1"></i>Print
@@ -43,9 +43,9 @@
     </div>
 }
 
-<!-- Filter Bar -->
-<div class="card border-0 shadow-sm mb-3 d-print-none">
-    <div class="card-body py-2">
+<!-- Prototype Date & Branch Filter -->
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-body py-2">
         <form method="get" asp-action="DayEnd" class="row g-2 align-items-end">
             <div class="col-12 col-md-5">
                 <label class="form-label small fw-semibold">Branch</label>
@@ -65,7 +65,7 @@
                 <input type="date" name="businessDate" class="form-control form-control-sm" value="@Model.SelectedBusinessDate.ToString("yyyy-MM-dd")" />
             </div>
             <div class="col-6 col-md-3">
-                <button type="submit" class="btn btn-primary btn-sm w-100">
+                <button type="submit" class="btn btn-navy btn-sm w-100">
                     <i class="fa-solid fa-magnifying-glass me-1"></i>Run Pre-Close Check
                 </button>
             </div>
@@ -75,231 +75,214 @@
 
 @if (p is not null)
 {
-    <!-- Snapshot KPIs -->
+    <!-- Prototype 4-KPI Row -->
     <div class="row g-3 mb-3">
-        <div class="col-6 col-md-2">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Date Status (v@p.CloseVersion)</div>
-                    <div class="mt-1"><span class="badge @statusBadge fs-6">@p.Status</span></div>
+        <div class="col-6 col-lg-3">
+            <div class="kpi-card @(p.Status == DayEndCloseStatus.Closed ? "kpi-red" : "kpi-green") h-100">
+                <div>
+                    <div class="kpi-label">Business Date Status</div>
+                    <div class="kpi-value">@p.Status</div>
+                    <div class="kpi-sub">@p.BusinessDate.ToString("yyyy-MM-dd") (v@p.CloseVersion)</div>
                 </div>
+                <div class="kpi-icon"><i class="fa-solid fa-calendar-check"></i></div>
             </div>
         </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Opening Cash</div>
-                    <div class="fw-bold fs-5">&#2547;@p.CashOpeningBalance.ToString("N2")</div>
+        <div class="col-6 col-lg-3">
+            <div class="kpi-card kpi-blue h-100">
+                <div>
+                    <div class="kpi-label">Opening Cash (GL)</div>
+                    <div class="kpi-value">&#2547;@p.CashOpeningBalance.ToString("N2")</div>
+                    <div class="kpi-sub">Collections: &#2547;@p.CashCollectionsTotal.ToString("N2")</div>
                 </div>
+                <div class="kpi-icon"><i class="fa-solid fa-vault"></i></div>
             </div>
         </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Cash Collections</div>
-                    <div class="fw-bold fs-5 text-success">&#2547;@p.CashCollectionsTotal.ToString("N2")</div>
+        <div class="col-6 col-lg-3">
+            <div class="kpi-card kpi-amber h-100">
+                <div>
+                    <div class="kpi-label">Closing Cash (GL)</div>
+                    <div class="kpi-value">&#2547;@p.CashClosingBalance.ToString("N2")</div>
+                    <div class="kpi-sub">Posted vouchers: @p.TotalPostedVouchers</div>
                 </div>
+                <div class="kpi-icon"><i class="fa-solid fa-coins"></i></div>
             </div>
         </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Cash Savings Dep.</div>
-                    <div class="fw-bold fs-5 text-success">&#2547;@p.CashSavingsDepositsTotal.ToString("N2")</div>
+        <div class="col-6 col-lg-3">
+            <div class="kpi-card @(p.AllBlockingPassed ? "kpi-green" : "kpi-red") h-100">
+                <div>
+                    <div class="kpi-label">Pre-Close Checklist</div>
+                    <div class="kpi-value">@p.Checklist.Count(c => c.Passed)/@p.Checklist.Count</div>
+                    <div class="kpi-sub">@(p.AllBlockingPassed ? "All blocking checks pass" : "Blocking checks failed")</div>
                 </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Cash Disb. &amp; W/D</div>
-                    <div class="fw-bold fs-5 text-danger">&#2547;@((p.CashDisbursementsTotal + p.CashWithdrawalsTotal).ToString("N2"))</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-2">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body py-2 px-3">
-                    <div class="text-muted small">Closing Cash (GL)</div>
-                    <div class="fw-bold fs-5 text-primary">&#2547;@p.CashClosingBalance.ToString("N2")</div>
-                </div>
+                <div class="kpi-icon"><i class="fa-solid fa-list-check"></i></div>
             </div>
         </div>
     </div>
 
-    <!-- Action Bar (Maker-Checker) -->
-    <div class="card border-0 shadow-sm mb-3 d-print-none">
-        <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div>
-                <strong>@p.BranchName</strong> &mdash; @p.BusinessDate.ToString("yyyy-MM-dd")
-                @if (p.ExistingClose?.RequestedBy is not null)
+    <!-- Prototype Branch Day-End Card -->
+    <div class="mms-card mb-3">
+        <div class="mms-card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0">@p.BranchName &mdash; @p.BusinessDate.ToString("dd MMM yyyy")</h6>
+            <span class="badge-soft @statusBadge">@p.Status</span>
+        </div>
+        <div class="mms-card-body small">
+            <div class="d-flex flex-wrap gap-3 mb-3 pb-2 border-bottom">
+                <span>Cash Collections: <strong>&#2547;@p.CashCollectionsTotal.ToString("N2")</strong></span>
+                <span>Savings Deposits: <strong>&#2547;@p.CashSavingsDepositsTotal.ToString("N2")</strong></span>
+                <span>Cash Disbursed: <strong>&#2547;@p.CashDisbursementsTotal.ToString("N2")</strong></span>
+                <span>Savings Withdrawals: <strong>&#2547;@p.CashWithdrawalsTotal.ToString("N2")</strong></span>
+                <span>Vouchers: <strong>@p.TotalPostedVouchers</strong> (Draft: @p.TotalDraftVouchers)</span>
+            </div>
+
+            <div class="row g-2 mb-3">
+                @foreach (var item in p.Checklist)
                 {
-                    <span class="text-muted small ms-2">(Requested by @p.ExistingClose.RequestedBy)</span>
+                    <div class="col-md-6">
+                        <div class="d-flex align-items-start gap-2">
+                            @if (!item.IsBlocking)
+                            {
+                                <i class="fa-solid fa-triangle-exclamation text-warning mt-1"></i>
+                            }
+                            else if (item.Passed)
+                            {
+                                <i class="fa-solid fa-circle-check text-success mt-1"></i>
+                            }
+                            else
+                            {
+                                <i class="fa-solid fa-circle-xmark text-danger mt-1"></i>
+                            }
+                            <div>
+                                <span class="fw-semibold">@item.ItemNo. @item.Title</span>
+                                <span class="xsmall text-muted">(@(item.IsBlocking ? "Blocking" : "Advisory"))</span>
+                                <div class="xsmall text-muted">@item.Details</div>
+                            </div>
+                        </div>
+                    </div>
                 }
             </div>
-            <div class="d-flex flex-wrap gap-2">
-                @if (p.Status is DayEndCloseStatus.Open or DayEndCloseStatus.Reopened)
-                {
-                    <form method="post" asp-action="RequestDayEndClose" class="d-flex gap-2">
-                        @Html.AntiForgeryToken()
-                        <input type="hidden" name="branchId" value="@p.BranchId" />
-                        <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
-                        <input type="text" name="remarks" class="form-control form-control-sm" placeholder="Closing remarks (optional)" style="width:200px;" />
-                        <button type="submit" class="btn btn-primary btn-sm" @(p.AllBlockingPassed ? "" : "disabled")>
-                            <i class="fa-solid fa-paper-plane me-1"></i>Request Day-End Close
-                        </button>
-                    </form>
-                }
 
-                @if (p.Status == DayEndCloseStatus.PendingApproval && p.ExistingClose is not null && isManagerOrAdmin &&
-                     !string.Equals(p.ExistingClose.RequestedBy, Model.CurrentUserName, StringComparison.OrdinalIgnoreCase))
-                {
-                    <form method="post" asp-action="ApproveDayEndClose" class="d-inline">
-                        @Html.AntiForgeryToken()
-                        <input type="hidden" name="id" value="@p.ExistingClose.Id" />
-                        <input type="hidden" name="branchId" value="@p.BranchId" />
-                        <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
-                        <input type="hidden" name="approve" value="true" />
-                        <input type="hidden" name="remarks" value="Approved Day-End Close" />
-                        <button type="submit" class="btn btn-danger btn-sm">
-                            <i class="fa-solid fa-lock me-1"></i>Approve &amp; Close Day
-                        </button>
-                    </form>
-                    <form method="post" asp-action="ApproveDayEndClose" class="d-inline">
-                        @Html.AntiForgeryToken()
-                        <input type="hidden" name="id" value="@p.ExistingClose.Id" />
-                        <input type="hidden" name="branchId" value="@p.BranchId" />
-                        <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
-                        <input type="hidden" name="approve" value="false" />
-                        <input type="hidden" name="remarks" value="Returned for corrections" />
-                        <button type="submit" class="btn btn-outline-secondary btn-sm">Reject</button>
-                    </form>
-                }
-
-                @if (p.Status == DayEndCloseStatus.Closed && p.ExistingClose is not null && isManagerOrAdmin)
-                {
-                    <form method="post" asp-action="ReopenDayEndClose" class="d-flex gap-2">
-                        @Html.AntiForgeryToken()
-                        <input type="hidden" name="id" value="@p.ExistingClose.Id" />
-                        <input type="hidden" name="branchId" value="@p.BranchId" />
-                        <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
-                        <input type="text" name="reason" class="form-control form-control-sm" placeholder="Mandatory reopen reason (min 5 chars)" required minlength="5" style="width:240px;" />
-                        <button type="submit" class="btn btn-warning btn-sm text-dark">
-                            <i class="fa-solid fa-lock-open me-1"></i>Controlled Reopen
-                        </button>
-                    </form>
-                }
-            </div>
-        </div>
-    </div>
-
-    <!-- 14-Point Pre-Close Checklist -->
-    <div class="card border-0 shadow-sm mb-3">
-        <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
-            <span><i class="fa-solid fa-list-check text-primary me-2"></i>14-Point Pre-Close Validation Checklist</span>
-            @if (p.AllBlockingPassed)
-            {
-                <span class="badge bg-success">All Blocking Checks Passed</span>
-            }
-            else
-            {
-                <span class="badge bg-danger">Blocking Checks Failed</span>
-            }
-        </div>
-        <div class="table-responsive">
-            <table class="table table-sm align-middle mb-0 small">
-                <thead class="table-light">
-                    <tr>
-                        <th>#</th>
-                        <th>Check</th>
-                        <th>Severity</th>
-                        <th>Result</th>
-                        <th>Details</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var item in p.Checklist)
+            <hr class="my-2" />
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+                <div>
+                    Book cash (GL): <strong>&#2547;@p.CashClosingBalance.ToString("N2")</strong>
+                    @if (p.ExistingClose?.RequestedBy is not null)
                     {
-                        <tr>
-                            <td>@item.ItemNo</td>
-                            <td class="fw-semibold">@item.Title</td>
-                            <td>
-                                @if (item.IsBlocking)
-                                {
-                                    <span class="badge bg-dark-subtle text-dark">Blocking</span>
-                                }
-                                else
-                                {
-                                    <span class="badge bg-light text-muted border">Advisory</span>
-                                }
-                            </td>
-                            <td>
-                                @if (item.Passed)
-                                {
-                                    <span class="badge bg-success"><i class="fa-solid fa-check me-1"></i>Pass</span>
-                                }
-                                else
-                                {
-                                    <span class="badge bg-danger"><i class="fa-solid fa-xmark me-1"></i>Fail</span>
-                                }
-                            </td>
-                            <td>@item.Details</td>
-                        </tr>
+                        <span class="xsmall text-muted ms-2">Requested by @p.ExistingClose.RequestedBy</span>
                     }
-                </tbody>
-            </table>
+                    @if (p.ExistingClose?.ApprovedBy is not null)
+                    {
+                        <span class="xsmall text-muted ms-2">&bull; Approved by @p.ExistingClose.ApprovedBy</span>
+                    }
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    @if (p.Status is DayEndCloseStatus.Open or DayEndCloseStatus.Reopened)
+                    {
+                        <form method="post" asp-action="RequestDayEndClose" class="d-flex gap-2">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="branchId" value="@p.BranchId" />
+                            <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
+                            <input type="text" name="remarks" class="form-control form-control-sm" placeholder="Closing remarks (optional)" style="width:200px;" />
+                            <button type="submit" class="btn btn-navy btn-sm" @(p.AllBlockingPassed ? "" : "disabled")>
+                                <i class="fa-solid fa-paper-plane me-1"></i>Request Day-End Close
+                            </button>
+                        </form>
+                    }
+
+                    @if (p.Status == DayEndCloseStatus.PendingApproval && p.ExistingClose is not null && isManagerOrAdmin &&
+                         !string.Equals(p.ExistingClose.RequestedBy, Model.CurrentUserName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        <form method="post" asp-action="ApproveDayEndClose" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@p.ExistingClose.Id" />
+                            <input type="hidden" name="branchId" value="@p.BranchId" />
+                            <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
+                            <input type="hidden" name="approve" value="true" />
+                            <input type="hidden" name="remarks" value="Approved Day-End Close" />
+                            <button type="submit" class="btn btn-danger btn-sm">
+                                <i class="fa-solid fa-lock me-1"></i>Close Day
+                            </button>
+                        </form>
+                        <form method="post" asp-action="ApproveDayEndClose" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@p.ExistingClose.Id" />
+                            <input type="hidden" name="branchId" value="@p.BranchId" />
+                            <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
+                            <input type="hidden" name="approve" value="false" />
+                            <input type="hidden" name="remarks" value="Returned for corrections" />
+                            <button type="submit" class="btn btn-outline-secondary btn-sm">Reject</button>
+                        </form>
+                    }
+
+                    @if (p.Status == DayEndCloseStatus.Closed && p.ExistingClose is not null && isManagerOrAdmin)
+                    {
+                        <form method="post" asp-action="ReopenDayEndClose" class="d-flex gap-2">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@p.ExistingClose.Id" />
+                            <input type="hidden" name="branchId" value="@p.BranchId" />
+                            <input type="hidden" name="businessDate" value="@p.BusinessDate.ToString("yyyy-MM-dd")" />
+                            <input type="text" name="reason" class="form-control form-control-sm" placeholder="Mandatory reopen reason (min 5 chars)" required minlength="5" style="width:240px;" />
+                            <button type="submit" class="btn btn-outline-danger btn-sm">
+                                <i class="fa-solid fa-lock-open me-1"></i>Re-open
+                            </button>
+                        </form>
+                    }
+                </div>
+            </div>
         </div>
     </div>
 }
 
-<!-- Recent Day-End Close History -->
-<div class="card border-0 shadow-sm">
-    <div class="card-header bg-white fw-semibold">
-        <i class="fa-solid fa-clock-rotate-left text-primary me-2"></i>Branch Day-End Close History
+<!-- Prototype Closing History Card -->
+<div class="mms-card">
+    <div class="mms-card-header d-flex justify-content-between align-items-center">
+        <h6 class="mb-0">Closing history (@Model.HistoryList.Count)</h6>
+        <a class="btn btn-outline-secondary btn-sm d-print-none" asp-action="ExportDayEndCsv" asp-route-branchId="@Model.SelectedBranchId">
+            <i class="fa-solid fa-file-csv me-1"></i>Export CSV
+        </a>
     </div>
     <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0 small">
-            <thead class="table-light">
+        <table class="table table-mms mb-0 align-middle">
+            <thead>
                 <tr>
-                    <th>Business Date</th>
-                    <th>Branch</th>
-                    <th>Version</th>
-                    <th>Status</th>
-                    <th class="text-end">Closing Cash</th>
-                    <th>Requested By</th>
-                    <th>Approved By</th>
-                    <th>Reopen Reason</th>
+                    <th>DATE</th>
+                    <th>BRANCH</th>
+                    <th>VERSION</th>
+                    <th class="num-col">CLOSING CASH</th>
+                    <th>REQUESTED BY</th>
+                    <th>APPROVED BY</th>
+                    <th>REOPEN REASON</th>
+                    <th>STATUS</th>
                 </tr>
             </thead>
             <tbody>
                 @if (Model.HistoryList.Count == 0)
                 {
-                    <tr><td colspan="8" class="text-center text-muted py-3">No Day-End Close records found yet.</td></tr>
+                    <tr><td colspan="8" class="text-center text-muted py-4">No day has been closed yet.</td></tr>
                 }
                 else
                 {
                     @foreach (var row in Model.HistoryList)
                     {
-                        var rowBadge = row.Status switch
+                        var rowCls = row.Status switch
                         {
-                            DayEndCloseStatus.Closed => "bg-danger",
-                            DayEndCloseStatus.PendingApproval => "bg-warning text-dark",
-                            DayEndCloseStatus.Reopened => "bg-info text-dark",
-                            _ => "bg-success"
+                            DayEndCloseStatus.Closed => "badge-soft-danger",
+                            DayEndCloseStatus.PendingApproval => "badge-soft-warning",
+                            DayEndCloseStatus.Reopened => "badge-soft-info",
+                            _ => "badge-soft-success"
                         };
                         <tr>
                             <td class="fw-semibold">
                                 <a asp-action="DayEnd" asp-route-branchId="@row.BranchId" asp-route-businessDate="@row.BusinessDate.ToString("yyyy-MM-dd")">
-                                    @row.BusinessDate.ToString("yyyy-MM-dd")
+                                    @row.BusinessDate.ToString("dd MMM yyyy")
                                 </a>
                             </td>
-                            <td>@row.BranchName</td>
-                            <td>v@row.CloseVersion</td>
-                            <td><span class="badge @rowBadge">@row.Status</span></td>
-                            <td class="text-end fw-semibold">&#2547;@row.CashClosingBalance.ToString("N2")</td>
-                            <td>@(row.RequestedBy ?? "—")</td>
-                            <td>@(row.ApprovedBy ?? "—")</td>
-                            <td>@(row.ReopenReason ?? "—")</td>
+                            <td class="small">@row.BranchName</td>
+                            <td class="small">v@row.CloseVersion</td>
+                            <td class="num-col fw-semibold">&#2547;@row.CashClosingBalance.ToString("N2")</td>
+                            <td class="small">@(row.RequestedBy ?? "—")</td>
+                            <td class="small">@(row.ApprovedBy ?? "—")</td>
+                            <td class="xsmall text-muted">@(row.ReopenReason ?? "—")</td>
+                            <td><span class="badge-soft @rowCls">@row.Status</span></td>
                         </tr>
                     }
                 }

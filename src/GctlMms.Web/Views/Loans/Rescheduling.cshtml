@@ -2,14 +2,57 @@
 @model LoanReschedulingViewModel
 @using GctlMms.Domain.Enums
 
-<div class="page-header mb-3">
+@{
+    var pendingCount = Model.Requests.Count(r => r.Status == "Pending");
+    var approvedCount = Model.Requests.Count(r => r.Status == "Approved");
+    var rejectedCount = Model.Requests.Count(r => r.Status == "Rejected");
+    var totalCount = Model.Requests.Count;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
     <div>
-        <h1 class="page-title"><i class="fa-solid fa-calendar-days text-primary me-2"></i>Loan Rescheduling</h1>
-        <div class="page-subtitle">Restructure active loan installments (Weekly / Monthly), compare schedules, and enforce maker-checker approval</div>
+        <h1 class="page-title"><i class="fa-solid fa-calendar-plus text-primary me-2"></i>Loan Rescheduling</h1>
+        <div class="page-subtitle">Approval-controlled restructuring of the unpaid balance of an active loan (maker-checker)</div>
+    </div>
+    <div>
+        <button type="button" class="btn btn-navy btn-sm" onclick="document.getElementById('rs-builder-panel').scrollIntoView({behavior:'smooth'}); document.getElementById('rs-search')?.focus();">
+            <i class="fa-solid fa-plus me-1"></i>New Request
+        </button>
     </div>
 </div>
 
-<div class="row g-3">
+<div class="row g-3 mb-3">
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-amber h-100">
+            <div><div class="kpi-label">Pending Approval</div><div class="kpi-value">@pendingCount</div><div class="kpi-sub">Awaiting checker review</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-hourglass-half"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-green h-100">
+            <div><div class="kpi-label">Approved</div><div class="kpi-value">@approvedCount</div><div class="kpi-sub">Restructured schedules</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-check"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-red h-100">
+            <div><div class="kpi-label">Rejected</div><div class="kpi-value">@rejectedCount</div><div class="kpi-sub">Declined requests</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-circle-xmark"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div><div class="kpi-label">Total Requests</div><div class="kpi-value">@totalCount</div><div class="kpi-sub">Branch-scoped history</div></div>
+            <div class="kpi-icon"><i class="fa-solid fa-calendar-check"></i></div>
+        </div>
+    </div>
+</div>
+
+<div class="alert alert-info small mb-3">
+    <i class="fa-solid fa-circle-info me-1"></i>Rule used: paid installments stay untouched; outstanding principal is re-spread over the new term with the loan's own interest and repayment method; unpaid interest already due is carried forward. Approval must be performed by someone other than the requester.
+</div>
+
+<div class="row g-3" id="rs-builder-panel">
     <!-- Left: Submit Rescheduling Request -->
     <div class="col-lg-5">
         <div class="mms-card">
@@ -149,7 +192,15 @@
 
 <!-- Rescheduling History & Maker-Checker Queue -->
 <div class="mms-card mt-3">
-    <div class="mms-card-header"><h6>Rescheduling Requests &amp; History (@Model.Requests.Count)</h6></div>
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0">Requests (@Model.Requests.Count)</h6>
+        <select class="form-select form-select-sm" id="rs-status-filter" style="width:auto;" onchange="const v=this.value; document.querySelectorAll('#rs-requests-tbody tr[data-status]').forEach(tr => tr.style.display = (v==='All' || tr.dataset.status===v) ? '' : 'none');">
+            <option value="All">All</option>
+            <option value="Pending">Pending</option>
+            <option value="Approved">Approved</option>
+            <option value="Rejected">Rejected</option>
+        </select>
+    </div>
     <div class="table-responsive">
         <table class="table table-mms mb-0 align-middle">
             <thead>
@@ -165,12 +216,12 @@
                     <th class="text-end">ACTIONS</th>
                 </tr>
             </thead>
-            <tbody>
+            <tbody id="rs-requests-tbody">
                 @if (Model.Requests.Any())
                 {
                     foreach (var r in Model.Requests)
                     {
-                        <tr>
+                        <tr data-status="@r.Status">
                             <td><code>@r.RequestCode</code></td>
                             <td>
                                 <div class="small fw-semibold">@r.LoanCode</div>

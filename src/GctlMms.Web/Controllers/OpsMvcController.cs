@@ -271,4 +271,68 @@ public class OpsMvcController : Controller
         TempData[res.Success ? "Success" : "Error"] = res.Message;
         return RedirectToAction(nameof(DayEnd), new { branchId, businessDate = businessDate.ToString("yyyy-MM-dd") });
     }
+
+    [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier},{AppRoles.LoanOfficer},{AppRoles.Accountant}")]
+    public async Task<IActionResult> ExportHandoversCsv(
+        Guid? branchId = null,
+        DateOnly? fromDate = null,
+        DateOnly? toDate = null,
+        CashHandoverStage? stage = null,
+        string? officer = null,
+        CancellationToken ct = default)
+    {
+        var list = await _ops.GetHandoversAsync(
+            IsBranchLocked ? _tenant.BranchId : branchId,
+            fromDate, toDate, stage, officer, 1, 100, ct);
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("HandoverNo,Date,Branch,Officer,ExpectedCash,PhysicalCash,Variance,Stage,DiscrepancyStatus");
+        foreach (var h in list.Items)
+        {
+            sb.AppendLine($"\"{h.HandoverNo}\",{h.HandoverDate:yyyy-MM-dd},\"{h.BranchName.Replace("\"", "\"\"")}\",\"{h.OfficerDisplayName.Replace("\"", "\"\"")}\",{h.ExpectedCashAmount:F2},{h.PhysicalCashAmount:F2},{h.VarianceAmount:F2},{h.Stage},{h.DiscrepancyStatus}");
+        }
+
+        return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"cash-handovers-{DateTime.UtcNow:yyyyMMdd}.csv");
+    }
+
+    [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier},{AppRoles.Accountant}")]
+    public async Task<IActionResult> ExportDayEndCsv(Guid? branchId = null, CancellationToken ct = default)
+    {
+        var rows = await _ops.GetDayEndHistoryListAsync(
+            IsBranchLocked ? _tenant.BranchId : branchId,
+            null, null, ct);
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("BusinessDate,Branch,Version,Status,OpeningCash,Collections,SavingsDeposits,Disbursements,Withdrawals,ClosingCash,RequestedBy,ApprovedBy,ReopenReason");
+        foreach (var r in rows)
+        {
+            sb.AppendLine($"{r.BusinessDate:yyyy-MM-dd},\"{r.BranchName.Replace("\"", "\"\"")}\",v{r.CloseVersion},{r.Status},{r.CashOpeningBalance:F2},{r.CashCollectionsTotal:F2},{r.CashSavingsDepositsTotal:F2},{r.CashDisbursementsTotal:F2},{r.CashWithdrawalsTotal:F2},{r.CashClosingBalance:F2},\"{r.RequestedBy}\",\"{r.ApprovedBy}\",\"{(r.ReopenReason ?? string.Empty).Replace("\"", "\"\"")}\"");
+        }
+
+        return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"day-end-closings-{DateTime.UtcNow:yyyyMMdd}.csv");
+    }
+
+    [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Accountant}")]
+    public IActionResult OfficerPerformance()
+    {
+        ViewData["Title"] = "Officer Performance";
+        ViewBag.ModuleTitle = "Officer Performance & Targets";
+        ViewBag.ModuleIcon = "fa-solid fa-ranking-star";
+        ViewBag.ModuleSubtitle = "Collection, portfolio activity and target achievement per officer — scheduled for Operations & Control Phase 2.";
+        return View("Phase2ComingSoon");
+    }
+
+    [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    public IActionResult BackupRestore()
+    {
+        ViewData["Title"] = "Backup & Restore";
+        ViewBag.ModuleTitle = "Backup, Restore & Integrity Check";
+        ViewBag.ModuleIcon = "fa-solid fa-database";
+        ViewBag.ModuleSubtitle = "Authorized database snapshot, verification & data integrity checks — scheduled for Operations & Control Phase 2.";
+        return View("Phase2ComingSoon");
+    }
 }

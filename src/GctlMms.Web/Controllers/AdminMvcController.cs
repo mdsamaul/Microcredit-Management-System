@@ -350,10 +350,13 @@ public class AdminMvcController : Controller
         ("groups.sms", "SMS Reminders", "Tab"),
 
         ("ops", "Operations & Control", "Page"),
+        ("ops.rescheduling", "Loan Rescheduling", "Tab"),
         ("ops.handover", "Cash Handover", "Tab"),
         ("ops.dayend", "Day-End Close", "Tab"),
-        ("ops.rescheduling", "Loan Rescheduling", "Tab"),
+        ("ops.provisioning", "Provisioning & Write-off", "Tab"),
+        ("ops.performance", "Officer Performance", "Tab"),
         ("ops.audit", "Audit Trail", "Tab"),
+        ("ops.backup", "Backup & Restore", "Tab"),
 
         ("reports", "Reports", "Page"),
         ("users", "User Management", "Page"),

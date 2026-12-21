@@ -83,10 +83,13 @@ public class OperationsBrowserQaTests
 
         var routes = new (string Name, string Url)[]
         {
+            ("Rescheduling", $"{BaseUrl}/LoansMvc/Rescheduling"),
             ("CashHandover", $"{BaseUrl}/OpsMvc/CashHandover"),
             ("DayEnd", $"{BaseUrl}/OpsMvc/DayEnd"),
-            ("Rescheduling", $"{BaseUrl}/LoansMvc/Rescheduling"),
-            ("AuditTrail", $"{BaseUrl}/AuditMvc/Index")
+            ("ProvisioningWriteOff", $"{BaseUrl}/LoansMvc/WriteOff"),
+            ("OfficerPerformance", $"{BaseUrl}/OpsMvc/OfficerPerformance"),
+            ("AuditTrail", $"{BaseUrl}/AuditMvc/Index"),
+            ("BackupRestore", $"{BaseUrl}/OpsMvc/BackupRestore")
         };
 
         foreach (var (name, url) in routes)
