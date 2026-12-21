@@ -1,0 +1,107 @@
+@model GctlMms.Web.Models.AccountsFinance.IncomeExpenseStandaloneViewModel
+@{
+    var mod = Model.IncomeExpense;
+    var ie = mod.Core;
+    var todayVal = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
+    var hasCash = mod.ConfiguredCashAccount is not null;
+    var hasBanks = mod.BankOptions.Any();
+}
+
+<div class="mms-card mb-3 d-print-none">
+    <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+        <h6 class="mb-0"><i class="fa-solid fa-plus-circle text-primary me-2"></i>Record Income or Expense Entry</h6>
+        @if (!hasCash && !hasBanks)
+        {
+            <span class="badge bg-warning text-dark">Cash GL / Verified Bank Account configuration required</span>
+        }
+    </div>
+    <div class="mms-card-body">
+        <form id="ieQuickEntryForm" asp-controller="IncomeExpense" asp-action="RecordEntry" method="post" class="row g-2 align-items-end">
+            @Html.AntiForgeryToken()
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickType">Entry Type</label>
+                <select id="ieQuickType" name="entryType" class="form-select form-select-sm" required>
+                    <option value="Income">Income (RV)</option>
+                    <option value="Expense">Expense (PV)</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickBranch">Branch</label>
+                @if (ie.IsBranchLocked)
+                {
+                    var b = ie.Branches.FirstOrDefault();
+                    <input type="hidden" name="branchId" value="@(b?.Id ?? ie.SelectedBranchId)" />
+                    <select id="ieQuickBranch" class="form-select form-select-sm" disabled>
+                        <option selected>@(b is not null ? $"{b.BranchCode} — {b.NameEn}" : "Assigned Branch")</option>
+                    </select>
+                }
+                else
+                {
+                    <select id="ieQuickBranch" name="branchId" class="form-select form-select-sm" required>
+                        @foreach (var b in ie.Branches)
+                        {
+                            <option value="@b.Id" selected="@(ie.SelectedBranchId == b.Id)">@b.BranchCode — @b.NameEn</option>
+                        }
+                    </select>
+                }
+            </div>
+            <div class="col-12 col-md-3">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickCategory">Income / Expense Account</label>
+                <select id="ieQuickCategory" name="categoryAccountId" class="form-select form-select-sm" required>
+                    <optgroup label="Income Accounts">
+                        @foreach (var a in ie.IncomeAccounts)
+                        {
+                            <option value="@a.Id" data-type="Income">@a.AccountCode — @a.NameEn</option>
+                        }
+                    </optgroup>
+                    <optgroup label="Expense Accounts">
+                        @foreach (var a in ie.ExpenseAccounts)
+                        {
+                            <option value="@a.Id" data-type="Expense">@a.AccountCode — @a.NameEn</option>
+                        }
+                    </optgroup>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="iePaymentSource">Payment Source</label>
+                <select id="iePaymentSource" name="paymentSource" class="form-select form-select-sm" required>
+                    <option value="Cash" disabled="@(!hasCash)">
+                        @(hasCash ? $"Cash ({mod.ConfiguredCashAccount!.AccountCode} — {mod.ConfiguredCashAccount.NameEn})" : "Cash (Not Configured)")
+                    </option>
+                    <option value="Bank" disabled="@(!hasBanks)">Bank Account</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-3" id="ieBankSelectWrap">
+                <label class="form-label xsmall fw-bold mb-1" for="ieBankAccountId">Verified Bank Account</label>
+                <select id="ieBankAccountId" name="bankAccountId" class="form-select form-select-sm" disabled>
+                    <option value="">-- Select Bank Account --</option>
+                    @foreach (var bk in mod.BankOptions)
+                    {
+                        <option value="@bk.BankAccountId">@bk.Code — @bk.BankName (@bk.AccountNo) [GL @bk.GlAccountCode]</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickAmount">Amount (&#2547;)</label>
+                <input id="ieQuickAmount" type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm" required placeholder="0.00" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickDate">Posting Date</label>
+                <input id="ieQuickDate" type="date" name="postingDate" value="@todayVal" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickRef">Reference No</label>
+                <input id="ieQuickRef" type="text" name="referenceNo" maxlength="64" class="form-control form-control-sm" placeholder="Optional..." />
+            </div>
+            <div class="col-6 col-md-4">
+                <label class="form-label xsmall fw-bold mb-1" for="ieQuickDesc">Description</label>
+                <input id="ieQuickDesc" type="text" name="description" maxlength="500" class="form-control form-control-sm" required placeholder="Narration..." />
+            </div>
+            <div class="col-12 col-md-2 d-flex gap-1 justify-content-end">
+                <button type="submit" class="btn btn-navy btn-sm flex-grow-1"><i class="fa-solid fa-check me-1"></i>Post</button>
+                <button type="submit" name="saveAsDraft" value="true" class="btn btn-outline-secondary btn-sm">Draft</button>
+            </div>
+        </form>
+    </div>
+</div>

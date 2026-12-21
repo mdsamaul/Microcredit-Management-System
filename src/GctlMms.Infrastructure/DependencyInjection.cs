@@ -52,6 +52,7 @@ public static class DependencyInjection
         services.AddScoped<ICashBookService, CashBookService>();
         services.AddScoped<ITrialBalanceService, TrialBalanceService>();
         services.AddScoped<IBalanceSheetService, BalanceSheetService>();
+        services.AddScoped<IIncomeExpenseService, IncomeExpenseService>();
         services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IAccountingService, AccountingService>();
         services.AddScoped<IAuditControlService, AuditControlService>();

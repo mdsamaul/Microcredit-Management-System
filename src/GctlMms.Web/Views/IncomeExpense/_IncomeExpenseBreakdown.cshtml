@@ -1,0 +1,187 @@
+@model GctlMms.Web.Models.AccountsFinance.IncomeExpenseStandaloneViewModel
+@{
+    var mod = Model.IncomeExpense;
+    var ie = mod.Core;
+    var showComp = mod.ComparePreviousYear && mod.ComparativeTotals is not null;
+    var branchParam = ie.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = mod.SelectedFiscalYear;
+    var fromParam = ie.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = ie.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    string FmtMoney(decimal v) => v < 0m ? $"-৳ {Math.Abs(v):N2}" : $"৳ {v:N2}";
+}
+
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">
+        <div class="mms-card h-100">
+            <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 text-success">INCOME ACCOUNTS</h6>
+                <span class="xsmall text-muted">@mod.IncomeBreakdown.Count account(s)</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>Code</th>
+                            <th>Account</th>
+                            <th class="num-col">Txns</th>
+                            <th class="num-col">Amount (&#2547;)</th>
+                            @if (showComp)
+                            {
+                                <th class="num-col">Prior</th>
+                                <th class="num-col">Change</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (mod.IncomeBreakdown.Any())
+                        {
+                            foreach (var row in mod.IncomeBreakdown)
+                            {
+                                <tr>
+                                    <td>
+                                        @if (Model.CanDrilldownLedger)
+                                        {
+                                            <a asp-controller="GeneralLedger" asp-action="Index"
+                                               asp-route-code="@row.AccountCode"
+                                               asp-route-branchId="@branchParam"
+                                               asp-route-fiscalYear="@fyParam"
+                                               asp-route-fromDate="@fromParam"
+                                               asp-route-toDate="@toParam"
+                                               class="text-decoration-none"><code>@row.AccountCode</code></a>
+                                        }
+                                        else
+                                        {
+                                            <code>@row.AccountCode</code>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold">
+                                            @row.NameEn
+                                            @if (!row.IsActive)
+                                            {
+                                                <span class="badge bg-secondary ms-1">Inactive</span>
+                                            }
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(row.NameBn))
+                                        {
+                                            <div class="xsmall text-muted">@row.NameBn</div>
+                                        }
+                                    </td>
+                                    <td class="num-col">@row.TransactionCount</td>
+                                    <td class="num-col fw-semibold text-success">@FmtMoney(row.Amount)</td>
+                                    @if (showComp)
+                                    {
+                                        <td class="num-col">@FmtMoney(row.PreviousAmount ?? 0m)</td>
+                                        <td class="num-col">@FmtMoney(row.AbsoluteChange ?? 0m)</td>
+                                    }
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="@(showComp ? 6 : 4)" class="text-center text-muted py-3">No income activity in selected scope.</td></tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="3">TOTAL INCOME</td>
+                            <td class="num-col text-success">@FmtMoney(ie.TotalIncome)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(mod.ComparativeTotals!.PrevTotalIncome)</td>
+                                <td class="num-col">@FmtMoney(ie.TotalIncome - mod.ComparativeTotals.PrevTotalIncome)</td>
+                            }
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="mms-card h-100">
+            <div class="mms-card-header bg-light d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 text-danger">EXPENSE ACCOUNTS</h6>
+                <span class="xsmall text-muted">@mod.ExpenseBreakdown.Count account(s)</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-mms mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>Code</th>
+                            <th>Account</th>
+                            <th class="num-col">Txns</th>
+                            <th class="num-col">Amount (&#2547;)</th>
+                            @if (showComp)
+                            {
+                                <th class="num-col">Prior</th>
+                                <th class="num-col">Change</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (mod.ExpenseBreakdown.Any())
+                        {
+                            foreach (var row in mod.ExpenseBreakdown)
+                            {
+                                <tr>
+                                    <td>
+                                        @if (Model.CanDrilldownLedger)
+                                        {
+                                            <a asp-controller="GeneralLedger" asp-action="Index"
+                                               asp-route-code="@row.AccountCode"
+                                               asp-route-branchId="@branchParam"
+                                               asp-route-fiscalYear="@fyParam"
+                                               asp-route-fromDate="@fromParam"
+                                               asp-route-toDate="@toParam"
+                                               class="text-decoration-none"><code>@row.AccountCode</code></a>
+                                        }
+                                        else
+                                        {
+                                            <code>@row.AccountCode</code>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold">
+                                            @row.NameEn
+                                            @if (!row.IsActive)
+                                            {
+                                                <span class="badge bg-secondary ms-1">Inactive</span>
+                                            }
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(row.NameBn))
+                                        {
+                                            <div class="xsmall text-muted">@row.NameBn</div>
+                                        }
+                                    </td>
+                                    <td class="num-col">@row.TransactionCount</td>
+                                    <td class="num-col fw-semibold text-danger">@FmtMoney(row.Amount)</td>
+                                    @if (showComp)
+                                    {
+                                        <td class="num-col">@FmtMoney(row.PreviousAmount ?? 0m)</td>
+                                        <td class="num-col">@FmtMoney(row.AbsoluteChange ?? 0m)</td>
+                                    }
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr><td colspan="@(showComp ? 6 : 4)" class="text-center text-muted py-3">No expense activity in selected scope.</td></tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light fw-bold">
+                            <td colspan="3">TOTAL EXPENSE</td>
+                            <td class="num-col text-danger">@FmtMoney(ie.TotalExpense)</td>
+                            @if (showComp)
+                            {
+                                <td class="num-col">@FmtMoney(mod.ComparativeTotals!.PrevTotalExpense)</td>
+                                <td class="num-col">@FmtMoney(ie.TotalExpense - mod.ComparativeTotals.PrevTotalExpense)</td>
+                            }
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>

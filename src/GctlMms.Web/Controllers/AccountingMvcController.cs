@@ -151,17 +151,23 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "income-expense")
         {
+            if (!await _permissions.HasPermissionAsync("accounting.income-expense", PermissionOperation.View, ct))
+                return Forbid();
+
             var iePageSize = pageSize == 100 ? 25 : pageSize;
             var ieResult = await _accounting.GetIncomeExpenseAsync(
                 new IncomeExpenseFilterRequest(branchId, entryType, categoryAccountId, fromDate, toDate, search, page, iePageSize), ct);
             if (!ieResult.Success && ieResult.StatusCode == 403)
                 return Forbid();
 
+            var canAddIe = await _permissions.HasPermissionAsync("accounting.income-expense", PermissionOperation.Add, ct);
+            var canRevVoucher = await _permissions.HasPermissionAsync("accounting.vouchers", PermissionOperation.Delete, ct);
+
             ViewBag.IncomeExpenseVm = new IncomeExpensePageViewModel
             {
                 Data = ieResult,
-                CanPost = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier),
-                CanReverse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant),
+                CanPost = canAddIe && (User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier)),
+                CanReverse = canRevVoucher && (User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant)),
                 CurrentActor = _tenant.UserName ?? "system"
             };
             ViewBag.AccountBalances = new Dictionary<Guid, AccountSumDto>();
@@ -483,6 +489,7 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
+    [RequirePermission("accounting.income-expense", PermissionOperation.Add)]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
     public async Task<IActionResult> PostIncomeOrExpense(
         string entryType,

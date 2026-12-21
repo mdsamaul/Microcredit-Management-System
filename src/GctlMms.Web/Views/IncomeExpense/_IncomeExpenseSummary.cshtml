@@ -1,0 +1,48 @@
+@model GctlMms.Web.Models.AccountsFinance.IncomeExpenseStandaloneViewModel
+@{
+    var mod = Model.IncomeExpense;
+    var ie = mod.Core;
+    string FmtMoney(decimal v) => v < 0m ? $"-৳ {Math.Abs(v):N2}" : $"৳ {v:N2}";
+}
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-md-4">
+        <div class="kpi-card kpi-green h-100">
+            <div>
+                <div class="kpi-label">Total Income</div>
+                <div class="kpi-value text-success" id="ieTotalIncome">@FmtMoney(ie.TotalIncome)</div>
+                @if (mod.ComparativeTotals is not null)
+                {
+                    <div class="kpi-sub">Prior: @FmtMoney(mod.ComparativeTotals.PrevTotalIncome)</div>
+                }
+            </div>
+            <div class="kpi-icon d-print-none"><i class="fa-solid fa-arrow-trend-up"></i></div>
+        </div>
+    </div>
+    <div class="col-12 col-md-4">
+        <div class="kpi-card kpi-red h-100">
+            <div>
+                <div class="kpi-label">Total Expenses</div>
+                <div class="kpi-value text-danger" id="ieTotalExpense">@FmtMoney(ie.TotalExpense)</div>
+                @if (mod.ComparativeTotals is not null)
+                {
+                    <div class="kpi-sub">Prior: @FmtMoney(mod.ComparativeTotals.PrevTotalExpense)</div>
+                }
+            </div>
+            <div class="kpi-icon d-print-none"><i class="fa-solid fa-arrow-trend-down"></i></div>
+        </div>
+    </div>
+    <div class="col-12 col-md-4">
+        <div class="kpi-card @(ie.NetSurplus >= 0m ? "kpi-blue" : "kpi-red") h-100">
+            <div>
+                <div class="kpi-label">Net Surplus / (Deficit)</div>
+                <div class="kpi-value @(ie.NetSurplus >= 0m ? "text-primary" : "text-danger")" id="ieNetSurplus">@FmtMoney(ie.NetSurplus)</div>
+                @if (mod.ComparativeTotals is not null)
+                {
+                    <div class="kpi-sub">Prior: @FmtMoney(mod.ComparativeTotals.PrevNetSurplus)</div>
+                }
+            </div>
+            <div class="kpi-icon d-print-none"><i class="fa-solid fa-scale-balanced"></i></div>
+        </div>
+    </div>
+</div>

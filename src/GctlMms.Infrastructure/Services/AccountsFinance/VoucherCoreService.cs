@@ -517,7 +517,24 @@ public class VoucherCoreService : IVoucherCoreService
         }
     }
 
-    public async Task<VoucherOperationResultDto> PostVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default)
+    public Task<VoucherOperationResultDto> PostVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default) =>
+        PostVoucherInternalAsync(request, isYearEndClosing: false, ct);
+
+    public Task<VoucherOperationResultDto> PostYearEndClosingVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default)
+    {
+        if (!IsHeadOfficeRole)
+            return Task.FromResult(new VoucherOperationResultDto(false, "Only Admin or Accountant roles can post Year-End Closing Journal Vouchers.", 403));
+
+        if (request.VoucherType != VoucherType.JV)
+            return Task.FromResult(new VoucherOperationResultDto(false, "Year-End Closing entries must use Journal Voucher (JV).", 400));
+
+        return PostVoucherInternalAsync(request, isYearEndClosing: true, ct);
+    }
+
+    private async Task<VoucherOperationResultDto> PostVoucherInternalAsync(
+        CreateVoucherRequest request,
+        bool isYearEndClosing,
+        CancellationToken ct)
     {
         var check = await ValidateVoucherRequestAsync(request, null, ct);
         if (!check.Ok)
@@ -554,6 +571,7 @@ public class VoucherCoreService : IVoucherCoreService
                 TotalCredit = check.TotalCredit,
                 Status = VoucherStatus.Posted,
                 PostedBy = actor,
+                IsYearEndClosing = isYearEndClosing,
                 Lines = check.Lines
             };
 
@@ -562,7 +580,7 @@ public class VoucherCoreService : IVoucherCoreService
                 TenantId = _tenant.TenantId,
                 BranchId = request.BranchId,
                 Module = "Accounts & Finance",
-                Action = $"Posted {request.VoucherType} Voucher",
+                Action = isYearEndClosing ? "Posted Year-End Closing JV" : $"Posted {request.VoucherType} Voucher",
                 RefId = voucherNo,
                 ActorName = actor,
                 ActorRole = _tenant.UserRole ?? AppRoles.Accountant,
@@ -701,6 +719,7 @@ public class VoucherCoreService : IVoucherCoreService
                 TotalCredit = orig.TotalDebit,
                 Status = VoucherStatus.Posted,
                 PostedBy = actor,
+                IsYearEndClosing = orig.IsYearEndClosing,
                 ReversedVoucherId = orig.Id,
                 Lines = orig.Lines.Select(l => new VoucherLine
                 {

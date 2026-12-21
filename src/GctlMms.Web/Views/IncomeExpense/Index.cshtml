@@ -1,0 +1,90 @@
+@model GctlMms.Web.Models.AccountsFinance.IncomeExpenseStandaloneViewModel
+@{
+    var mod = Model.IncomeExpense;
+    var ie = mod.Core;
+    var branchParam = ie.SelectedBranchId?.ToString() ?? string.Empty;
+    var fyParam = mod.SelectedFiscalYear;
+    var monthParam = mod.SelectedAccountingMonth?.ToString() ?? string.Empty;
+    var fromParam = ie.FromDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var toParam = ie.ToDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+    var typeParam = ie.SelectedEntryType ?? string.Empty;
+    var catParam = ie.SelectedCategoryAccountId?.ToString() ?? string.Empty;
+    var searchParam = ie.Search ?? string.Empty;
+    var selectedBranchLabel = ie.SelectedBranchId.HasValue
+        ? (ie.Branches.FirstOrDefault(b => b.Id == ie.SelectedBranchId.Value)?.NameEn ?? "Selected Branch")
+        : (ie.IsBranchLocked ? (ie.Branches.FirstOrDefault()?.NameEn ?? "Assigned Branch") : "All Branches");
+}
+
+<div class="d-none d-print-block mb-3 border-bottom pb-2">
+    <h4 class="mb-0">@ie.OrgName</h4>
+    <div class="small text-muted">
+        Income &amp; Expense Statement &bull; @selectedBranchLabel &bull; @mod.SelectedFiscalYear
+        @if (ie.FromDate.HasValue || ie.ToDate.HasValue)
+        {
+            <span>&bull; @(ie.FromDate?.ToString("yyyy-MM-dd") ?? "Start") to @(ie.ToDate?.ToString("yyyy-MM-dd") ?? "End")</span>
+        }
+        <span>&bull; Year-End Closing JVs Excluded</span>
+    </div>
+</div>
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-chart-line text-primary me-2"></i>Income &amp; Expense</h1>
+        <div class="page-subtitle">COA-wise Income &amp; Expense Statement, Net Surplus / Deficit &amp; Posted Voucher Register (@selectedBranchLabel)</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a asp-controller="IncomeExpense" asp-action="ExportCsv"
+           asp-route-branchId="@branchParam"
+           asp-route-fiscalYear="@fyParam"
+           asp-route-accountingMonth="@monthParam"
+           asp-route-fromDate="@fromParam"
+           asp-route-toDate="@toParam"
+           asp-route-entryType="@typeParam"
+           asp-route-categoryAccountId="@catParam"
+           asp-route-search="@searchParam"
+           asp-route-includeZero="@mod.IncludeZeroBalances"
+           asp-route-comparePrev="@mod.ComparePreviousYear"
+           class="btn btn-outline-secondary btn-sm">
+            <i class="fa-solid fa-file-csv me-1"></i>Export CSV
+        </a>
+        <button type="button" id="ie-print" class="btn btn-outline-navy btn-sm">
+            <i class="fa-solid fa-print me-1"></i>Print Statement
+        </button>
+    </div>
+</div>
+
+@if (!ie.Success && !string.IsNullOrWhiteSpace(ie.Error))
+{
+    <div class="alert alert-danger d-print-none" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>@ie.Error
+    </div>
+}
+
+@if (TempData["Success"] is string okMsg && !string.IsNullOrWhiteSpace(okMsg))
+{
+    <div class="alert alert-success alert-dismissible fade show d-print-none" role="alert">
+        <i class="fa-solid fa-circle-check me-1"></i>@okMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@if (TempData["Error"] is string errMsg && !string.IsNullOrWhiteSpace(errMsg))
+{
+    <div class="alert alert-danger alert-dismissible fade show d-print-none" role="alert">
+        <i class="fa-solid fa-triangle-exclamation me-1"></i>@errMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+@await Html.PartialAsync("~/Views/IncomeExpense/_IncomeExpenseFilters.cshtml", Model)
+@await Html.PartialAsync("~/Views/IncomeExpense/_IncomeExpenseSummary.cshtml", Model)
+@if (Model.CanAdd)
+{
+    @await Html.PartialAsync("~/Views/IncomeExpense/_IncomeExpenseQuickEntry.cshtml", Model)
+}
+@await Html.PartialAsync("~/Views/IncomeExpense/_IncomeExpenseBreakdown.cshtml", Model)
+@await Html.PartialAsync("~/Views/IncomeExpense/_IncomeExpenseRegister.cshtml", Model)
+
+@section Scripts {
+    <script src="~/js/accounts-finance/income-expense.js" asp-append-version="true"></script>
+}

@@ -25,6 +25,7 @@ public class AccountingController : ControllerBase
     private readonly ICashBookService _cashBookService;
     private readonly ITrialBalanceService _trialBalanceService;
     private readonly IBalanceSheetService _balanceSheetService;
+    private readonly IIncomeExpenseService _incomeExpenseService;
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
         : this(db, tenant, accounting, new VoucherService(db, tenant, new VoucherCoreService(db, tenant)))
@@ -32,7 +33,7 @@ public class AccountingController : ControllerBase
     }
 
     public AccountingController(AppDbContext db, ITenantContext tenant, IAccountingService accounting, IVoucherService voucherService)
-        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant), new BalanceSheetService(db, tenant))
+        : this(db, tenant, accounting, voucherService, new GeneralLedgerService(db, tenant, voucherService), new CashBookService(db, tenant, voucherService), new TrialBalanceService(db, tenant), new BalanceSheetService(db, tenant), new IncomeExpenseService(db, tenant, voucherService))
     {
     }
 
@@ -45,7 +46,8 @@ public class AccountingController : ControllerBase
         IGeneralLedgerService generalLedgerService,
         ICashBookService cashBookService,
         ITrialBalanceService trialBalanceService,
-        IBalanceSheetService balanceSheetService)
+        IBalanceSheetService balanceSheetService,
+        IIncomeExpenseService incomeExpenseService)
     {
         _db = db;
         _tenant = tenant;
@@ -55,6 +57,7 @@ public class AccountingController : ControllerBase
         _cashBookService = cashBookService;
         _trialBalanceService = trialBalanceService;
         _balanceSheetService = balanceSheetService;
+        _incomeExpenseService = incomeExpenseService;
     }
 
     [HttpGet("cashbook")]
@@ -301,6 +304,7 @@ public class AccountingController : ControllerBase
     }
 
     [HttpGet("income-expense")]
+    [RequirePermission("accounting.income-expense", PermissionOperation.View)]
     public async Task<IActionResult> GetIncomeExpense(
         [FromQuery] Guid? branchId,
         [FromQuery] string? entryType,
@@ -312,7 +316,7 @@ public class AccountingController : ControllerBase
         [FromQuery] int pageSize = 25,
         CancellationToken ct = default)
     {
-        var result = await _accounting.GetIncomeExpenseAsync(
+        var result = await _incomeExpenseService.GetIncomeExpenseAsync(
             new IncomeExpenseFilterRequest(branchId, entryType, categoryAccountId, fromDate, toDate, search, page, pageSize), ct);
 
         if (!result.Success)
@@ -326,10 +330,11 @@ public class AccountingController : ControllerBase
     }
 
     [HttpPost("income-expense")]
+    [RequirePermission("accounting.income-expense", PermissionOperation.Add)]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
     public async Task<IActionResult> PostIncomeExpense([FromBody] PostIncomeExpenseRequest req, CancellationToken ct = default)
     {
-        var result = await _accounting.PostIncomeExpenseAsync(req, ct);
+        var result = await _incomeExpenseService.PostIncomeExpenseAsync(req, ct);
         if (!result.Success)
         {
             return result.StatusCode switch

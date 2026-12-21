@@ -24,5 +24,6 @@ public interface IVoucherCoreService
     Task<VoucherOperationResultDto> UpdateDraftVoucherAsync(Guid voucherId, CreateVoucherRequest request, CancellationToken ct = default);
     Task<VoucherOperationResultDto> PostDraftVoucherAsync(Guid voucherId, CancellationToken ct = default);
     Task<VoucherOperationResultDto> PostVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default);
+    Task<VoucherOperationResultDto> PostYearEndClosingVoucherAsync(CreateVoucherRequest request, CancellationToken ct = default);
     Task<VoucherOperationResultDto> ReverseVoucherAsync(Guid voucherId, ReverseVoucherRequest request, CancellationToken ct = default);
 }

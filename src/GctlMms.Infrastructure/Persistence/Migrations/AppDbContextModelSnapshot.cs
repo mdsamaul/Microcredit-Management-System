@@ -3230,6 +3230,11 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsYearEndClosing")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Narration")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -3299,6 +3304,8 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.HasIndex("TenantId", "BranchId", "PostingDate");
+
+                    b.HasIndex("TenantId", "IsYearEndClosing", "Status", "PostingDate");
 
                     b.ToTable("Vouchers", (string)null);
                 });
