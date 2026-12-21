@@ -1,0 +1,334 @@
+@model GctlMms.Web.Models.CashHandoverPageViewModel
+@using GctlMms.Domain.Enums
+@{
+    var s = Model.Handovers.Summary;
+    var b = Model.ExpectedBreakdown;
+    var isManagerOrAdmin = Model.CurrentUserRole is AppRoles.Manager or AppRoles.Admin;
+    var isCashierOrAbove = Model.CurrentUserRole is AppRoles.Cashier or AppRoles.Manager or AppRoles.Admin;
+    var isAccountantOrManager = Model.CurrentUserRole is AppRoles.Manager or AppRoles.Accountant or AppRoles.Admin;
+}
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-hand-holding-dollar text-primary me-2"></i>Cash Handover (Officer &rarr; Cashier &rarr; Manager)</h1>
+        <div class="page-subtitle">Daily field cash custody transfer, physical count verification, variance control &amp; maker-checker approval</div>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary btn-sm" asp-controller="OpsMvc" asp-action="DayEnd"
+           asp-route-branchId="@Model.SelectedBranchId" asp-route-businessDate="@Model.SelectedDate.ToString("yyyy-MM-dd")">
+            <i class="fa-solid fa-lock me-1"></i>Day-End Close
+        </a>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+            <i class="fa-solid fa-print me-1"></i>Print
+        </button>
+    </div>
+</div>
+
+@if (TempData["Success"] is string okMsg)
+{
+    <div class="alert alert-success alert-dismissible fade show d-print-none" role="alert">
+        <i class="fa-solid fa-circle-check me-1"></i>@okMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+@if (TempData["Error"] is string errMsg)
+{
+    <div class="alert alert-danger alert-dismissible fade show d-print-none" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>@errMsg
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+
+<!-- Summary KPIs -->
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-body py-2 px-3">
+                <div class="text-muted small">Submitted / Pending Cashier</div>
+                <div class="fs-4 fw-bold text-warning">@s.SubmittedCount</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-body py-2 px-3">
+                <div class="text-muted small">Cashier Received (Pending Manager)</div>
+                <div class="fs-4 fw-bold text-info">@s.CashierReceivedCount</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-body py-2 px-3">
+                <div class="text-muted small">Manager Approved</div>
+                <div class="fs-4 fw-bold text-success">@s.ManagerApprovedCount</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-body py-2 px-3">
+                <div class="text-muted small">Net Variance (Physical &minus; Expected)</div>
+                <div class="fs-4 fw-bold @(s.NetVariance == 0m ? "text-success" : "text-danger")">&#2547;@s.NetVariance.ToString("N2")</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Submit Handover Card -->
+@if (Model.CurrentUserRole is AppRoles.LoanOfficer or AppRoles.Cashier or AppRoles.Manager or AppRoles.Admin)
+{
+    <div class="card border-0 shadow-sm mb-3 d-print-none">
+        <div class="card-header bg-white fw-semibold">
+            <i class="fa-solid fa-paper-plane text-primary me-2"></i>Submit Daily Cash Handover
+        </div>
+        <div class="card-body">
+            <form method="get" asp-action="CashHandover" class="row g-2 align-items-end mb-3 pb-3 border-bottom">
+                <div class="col-12 col-md-4">
+                    <label class="form-label small fw-semibold">Branch</label>
+                    <select name="branchId" class="form-select form-select-sm" @(Model.IsBranchLocked ? "disabled" : "")>
+                        @foreach (var br in Model.Branches)
+                        {
+                            <option value="@br.Id" selected="@(Model.SelectedBranchId == br.Id)">@br.NameEn (@br.BranchCode)</option>
+                        }
+                    </select>
+                    @if (Model.IsBranchLocked && Model.SelectedBranchId.HasValue)
+                    {
+                        <input type="hidden" name="branchId" value="@Model.SelectedBranchId" />
+                    }
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small fw-semibold">Handover Date</label>
+                    <input type="date" name="date" class="form-control form-control-sm" value="@Model.SelectedDate.ToString("yyyy-MM-dd")" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small fw-semibold">Officer Username</label>
+                    <input type="text" name="officer" class="form-control form-control-sm"
+                           value="@(b?.OfficerUserName ?? Model.CurrentUserName)"
+                           @(Model.CurrentUserRole == AppRoles.LoanOfficer ? "readonly" : "") />
+                </div>
+                <div class="col-12 col-md-2">
+                    <button type="submit" class="btn btn-outline-primary btn-sm w-100">
+                        <i class="fa-solid fa-calculator me-1"></i>Load Expected
+                    </button>
+                </div>
+            </form>
+
+            @if (b is not null)
+            {
+                <div class="alert alert-info py-2 px-3 small mb-3">
+                    <i class="fa-solid fa-circle-info me-1"></i>@b.ScopeNote
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6 col-md-3">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="text-muted small">Cash Collections (@b.CashCollectionCount)</div>
+                            <div class="fw-bold text-success">+&#2547;@b.CashCollectionsTotal.ToString("N2")</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="text-muted small">Cash Savings Dep. (@b.CashSavingsDepositCount)</div>
+                            <div class="fw-bold text-success">+&#2547;@b.CashSavingsDepositsTotal.ToString("N2")</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="text-muted small">Cash Savings W/D (@b.CashSavingsWithdrawalCount)</div>
+                            <div class="fw-bold text-danger">&minus;&#2547;@b.CashSavingsWithdrawalsTotal.ToString("N2")</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-primary-subtle border border-primary-subtle">
+                            <div class="text-primary small fw-semibold">Expected Custodian Cash</div>
+                            <div class="fw-bold text-primary">&#2547;@b.ExpectedCashAmount.ToString("N2")</div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-md-2">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="text-muted small">Status</div>
+                            <div class="fw-semibold">
+                                @if (b.HasExistingActiveHandover)
+                                {
+                                    <span class="badge bg-warning text-dark">Active: @b.ExistingHandoverNo</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-success">Ready to Submit</span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                @if (!b.HasExistingActiveHandover)
+                {
+                    <form method="post" asp-action="SubmitHandover" class="row g-2 align-items-end">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="branchId" value="@b.BranchId" />
+                        <input type="hidden" name="handoverDate" value="@b.HandoverDate.ToString("yyyy-MM-dd")" />
+                        <input type="hidden" name="officerUserName" value="@b.OfficerUserName" />
+                        <div class="col-12 col-md-3">
+                            <label class="form-label small fw-semibold">Physical Cash Count (&#2547;)</label>
+                            <input type="number" step="0.01" min="0" name="physicalCashAmount" class="form-control form-control-sm"
+                                   value="@b.ExpectedCashAmount.ToString("F2")" required />
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label small fw-semibold">Submission Remarks</label>
+                            <input type="text" name="remarks" maxlength="500" class="form-control form-control-sm" placeholder="Denomination or variance notes (optional)" />
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <button type="submit" class="btn btn-primary btn-sm w-100">
+                                <i class="fa-solid fa-check me-1"></i>Submit Handover
+                            </button>
+                        </div>
+                    </form>
+                }
+            }
+        </div>
+    </div>
+}
+
+<!-- Handovers List -->
+<div class="card border-0 shadow-sm">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="fw-semibold"><i class="fa-solid fa-list-check text-primary me-2"></i>Cash Handover Register (@Model.Handovers.TotalCount)</span>
+        <form method="get" asp-action="CashHandover" class="d-flex gap-2 flex-wrap d-print-none">
+            <select name="stage" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                <option value="">All Stages</option>
+                <option value="1" selected="@(Model.StageFilter == CashHandoverStage.Submitted)">Submitted</option>
+                <option value="2" selected="@(Model.StageFilter == CashHandoverStage.CashierReceived)">Cashier Received</option>
+                <option value="3" selected="@(Model.StageFilter == CashHandoverStage.ManagerApproved)">Manager Approved</option>
+                <option value="4" selected="@(Model.StageFilter == CashHandoverStage.Rejected)">Rejected</option>
+            </select>
+        </form>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+            <thead class="table-light">
+                <tr>
+                    <th>Handover #</th>
+                    <th>Date</th>
+                    <th>Branch</th>
+                    <th>Officer</th>
+                    <th class="text-end">Expected</th>
+                    <th class="text-end">Physical</th>
+                    <th class="text-end">Variance</th>
+                    <th>Stage</th>
+                    <th>Discrepancy</th>
+                    <th class="d-print-none">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Handovers.Items.Count == 0)
+                {
+                    <tr>
+                        <td colspan="10" class="text-center text-muted py-4">No cash handovers found for the selected filter.</td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var h in Model.Handovers.Items)
+                    {
+                        var stageBadge = h.Stage switch
+                        {
+                            CashHandoverStage.Submitted => "bg-warning text-dark",
+                            CashHandoverStage.CashierReceived => "bg-info text-dark",
+                            CashHandoverStage.ManagerApproved => "bg-success",
+                            CashHandoverStage.Rejected => "bg-danger",
+                            _ => "bg-secondary"
+                        };
+                        var isSelfOfficer = string.Equals(h.OfficerUserName, Model.CurrentUserName, StringComparison.OrdinalIgnoreCase)
+                                         || string.Equals(h.SubmittedBy, Model.CurrentUserName, StringComparison.OrdinalIgnoreCase);
+                        var isSelfCashier = string.Equals(h.CashierUserName, Model.CurrentUserName, StringComparison.OrdinalIgnoreCase);
+
+                        <tr>
+                            <td class="fw-semibold">
+                                <a asp-action="HandoverReceipt" asp-route-id="@h.Id">@h.HandoverNo</a>
+                            </td>
+                            <td>@h.HandoverDate.ToString("yyyy-MM-dd")</td>
+                            <td>@h.BranchName</td>
+                            <td>
+                                <div>@h.OfficerDisplayName</div>
+                                <div class="text-muted" style="font-size: 0.75rem;">@h.OfficerUserName</div>
+                            </td>
+                            <td class="text-end">&#2547;@h.ExpectedCashAmount.ToString("N2")</td>
+                            <td class="text-end fw-semibold">&#2547;@h.PhysicalCashAmount.ToString("N2")</td>
+                            <td class="text-end @(h.VarianceAmount == 0m ? "text-success" : "text-danger fw-bold")">
+                                &#2547;@h.VarianceAmount.ToString("N2")
+                            </td>
+                            <td><span class="badge @stageBadge">@h.Stage</span></td>
+                            <td>
+                                @if (h.DiscrepancyStatus == DiscrepancyResolutionStatus.PendingReview)
+                                {
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Pending Review</span>
+                                }
+                                else if (h.DiscrepancyStatus == DiscrepancyResolutionStatus.AdjustedViaVoucher)
+                                {
+                                    <span class="badge bg-primary-subtle text-primary">Adjusted (JV)</span>
+                                }
+                                else if (h.DiscrepancyStatus == DiscrepancyResolutionStatus.ResolvedWithoutAdjustment)
+                                {
+                                    <span class="badge bg-secondary-subtle text-secondary">Resolved</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">&mdash;</span>
+                                }
+                            </td>
+                            <td class="d-print-none">
+                                <div class="d-flex flex-wrap gap-1">
+                                    <a class="btn btn-outline-secondary btn-xs py-0 px-2" asp-action="HandoverReceipt" asp-route-id="@h.Id">Receipt</a>
+
+                                    @if (h.Stage == CashHandoverStage.Submitted && isCashierOrAbove && !isSelfOfficer)
+                                    {
+                                        <form method="post" asp-action="CashierReceive" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@h.Id" />
+                                            <button type="submit" class="btn btn-info btn-xs py-0 px-2 text-dark">Cashier Receive</button>
+                                        </form>
+                                    }
+
+                                    @if (h.Stage == CashHandoverStage.CashierReceived && isManagerOrAdmin && !isSelfOfficer && !isSelfCashier)
+                                    {
+                                        <form method="post" asp-action="ManagerApprove" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@h.Id" />
+                                            <input type="hidden" name="approve" value="true" />
+                                            <input type="hidden" name="remarks" value="@(h.VarianceAmount == 0m ? "Approved" : "Approved with variance pending resolution")" />
+                                            <button type="submit" class="btn btn-success btn-xs py-0 px-2">Approve</button>
+                                        </form>
+                                    }
+
+                                    @if (h.Stage is CashHandoverStage.Submitted or CashHandoverStage.CashierReceived && isManagerOrAdmin && !isSelfOfficer && !isSelfCashier)
+                                    {
+                                        <form method="post" asp-action="ManagerApprove" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@h.Id" />
+                                            <input type="hidden" name="approve" value="false" />
+                                            <input type="hidden" name="remarks" value="Rejected for recount" />
+                                            <button type="submit" class="btn btn-outline-danger btn-xs py-0 px-2">Reject</button>
+                                        </form>
+                                    }
+
+                                    @if (h.DiscrepancyStatus == DiscrepancyResolutionStatus.PendingReview &&
+                                         h.Stage is CashHandoverStage.CashierReceived or CashHandoverStage.ManagerApproved &&
+                                         isAccountantOrManager && !isSelfOfficer)
+                                    {
+                                        <form method="post" asp-action="ResolveDiscrepancy" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@h.Id" />
+                                            <input type="hidden" name="postAdjustmentVoucher" value="false" />
+                                            <input type="hidden" name="notes" value="Verified and resolved by supervisor" />
+                                            <button type="submit" class="btn btn-warning btn-xs py-0 px-2 text-dark">Resolve</button>
+                                        </form>
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

@@ -49,6 +49,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<GroupLoanMemberAllocation> GroupLoanMemberAllocations => Set<GroupLoanMemberAllocation>();
     public DbSet<GroupLoanApprovalHistory> GroupLoanApprovalHistories => Set<GroupLoanApprovalHistory>();
     public DbSet<SmsReminderLog> SmsReminderLogs => Set<SmsReminderLog>();
+    public DbSet<CashHandover> CashHandovers => Set<CashHandover>();
+    public DbSet<CashHandoverHistory> CashHandoverHistories => Set<CashHandoverHistory>();
+    public DbSet<BranchDayEndClose> BranchDayEndCloses => Set<BranchDayEndClose>();
+    public DbSet<BranchDayEndHistory> BranchDayEndHistories => Set<BranchDayEndHistory>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -68,6 +72,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.CurrencyCode).HasMaxLength(10);
             e.Property(x => x.CurrencySymbol).HasMaxLength(10);
             e.Property(x => x.FiscalYear).HasMaxLength(20);
+            e.Property(x => x.CashGlAccountCode).HasMaxLength(20);
+            e.Property(x => x.CashShortageGlAccountCode).HasMaxLength(20);
+            e.Property(x => x.CashExcessGlAccountCode).HasMaxLength(20);
             e.Property(x => x.RowVersion).IsRowVersion();
         });
 
@@ -682,6 +689,89 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.SamityName).HasMaxLength(160);
             e.Property(x => x.Message).HasMaxLength(600);
             e.Property(x => x.RowVersion).IsRowVersion();
+        });
+
+        // Cash Handover (Operations & Control Phase 1)
+        builder.Entity<CashHandover>(e =>
+        {
+            e.ToTable("CashHandovers");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.HandoverNo).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.HandoverNo }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.HandoverDate, x.OfficerUserName })
+                .IsUnique()
+                .HasFilter("[Stage] <> 4 AND [IsDeleted] = 0");
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.HandoverDate, x.Stage });
+            e.Property(x => x.OfficerUserName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.OfficerDisplayName).HasMaxLength(150).IsRequired();
+            e.Property(x => x.CashCollectionsTotal).HasPrecision(18, 2);
+            e.Property(x => x.CashSavingsDepositsTotal).HasPrecision(18, 2);
+            e.Property(x => x.ExpectedCashAmount).HasPrecision(18, 2);
+            e.Property(x => x.PhysicalCashAmount).HasPrecision(18, 2);
+            e.Property(x => x.VarianceAmount).HasPrecision(18, 2);
+            e.Property(x => x.SubmittedBy).HasMaxLength(100).IsRequired();
+            e.Property(x => x.SubmissionRemarks).HasMaxLength(500);
+            e.Property(x => x.CashierUserName).HasMaxLength(100);
+            e.Property(x => x.CashierRemarks).HasMaxLength(500);
+            e.Property(x => x.ManagerUserName).HasMaxLength(100);
+            e.Property(x => x.ManagerRemarks).HasMaxLength(500);
+            e.Property(x => x.RejectedBy).HasMaxLength(100);
+            e.Property(x => x.RejectionReason).HasMaxLength(500);
+            e.Property(x => x.DiscrepancyResolutionNotes).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<CashHandoverHistory>(e =>
+        {
+            e.ToTable("CashHandoverHistories");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.CashHandoverId, x.ActionAtUtc });
+            e.Property(x => x.Action).HasMaxLength(60).IsRequired();
+            e.Property(x => x.ActorUserName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.ActorRole).HasMaxLength(60).IsRequired();
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.CashHandover).WithMany(h => h.History).HasForeignKey(x => x.CashHandoverId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Branch Day-End Close (Operations & Control Phase 1)
+        builder.Entity<BranchDayEndClose>(e =>
+        {
+            e.ToTable("BranchDayEndCloses");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.BusinessDate })
+                .IsUnique()
+                .HasFilter("[IsDeleted] = 0");
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
+            e.Property(x => x.CashOpeningBalance).HasPrecision(18, 2);
+            e.Property(x => x.CashCollectionsTotal).HasPrecision(18, 2);
+            e.Property(x => x.CashSavingsDepositsTotal).HasPrecision(18, 2);
+            e.Property(x => x.CashDisbursementsTotal).HasPrecision(18, 2);
+            e.Property(x => x.CashWithdrawalsTotal).HasPrecision(18, 2);
+            e.Property(x => x.CashClosingBalance).HasPrecision(18, 2);
+            e.Property(x => x.ChecklistJson).HasMaxLength(4000);
+            e.Property(x => x.RequestedBy).HasMaxLength(100);
+            e.Property(x => x.RequestRemarks).HasMaxLength(500);
+            e.Property(x => x.ApprovedBy).HasMaxLength(100);
+            e.Property(x => x.ApprovalRemarks).HasMaxLength(500);
+            e.Property(x => x.ReopenedBy).HasMaxLength(100);
+            e.Property(x => x.ReopenReason).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<BranchDayEndHistory>(e =>
+        {
+            e.ToTable("BranchDayEndHistories");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.BranchDayEndCloseId, x.ActionAtUtc });
+            e.Property(x => x.Action).HasMaxLength(60).IsRequired();
+            e.Property(x => x.ActorUserName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.ActorRole).HasMaxLength(60).IsRequired();
+            e.Property(x => x.ReasonOrRemarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.BranchDayEndClose).WithMany(d => d.History).HasForeignKey(x => x.BranchDayEndCloseId).OnDelete(DeleteBehavior.Restrict);
         });
 
         // ApplicationUser Multi-Tenant Index

@@ -14,6 +14,9 @@ public class Tenant : BaseEntity
     public string CurrencyCode { get; set; } = "BDT";
     public string CurrencySymbol { get; set; } = "৳";
     public string FiscalYear { get; set; } = "FY 2026-27";
+    public string? CashGlAccountCode { get; set; }
+    public string? CashShortageGlAccountCode { get; set; }
+    public string? CashExcessGlAccountCode { get; set; }
     public bool IsActive { get; set; } = true;
 
     public ICollection<Branch> Branches { get; set; } = new List<Branch>();

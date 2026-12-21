@@ -561,6 +561,13 @@ public sealed class SavingsService : ISavingsService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, acc.BranchId, txDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             acc.Balance = R2(acc.Balance + amt);
             var refNo = await NextTxRefAsync("SRP", ct, 0);
             var voucherNo = await NextVoucherNoAsync(VoucherType.RV, ct, 0);
@@ -698,6 +705,7 @@ public sealed class SavingsService : ISavingsService
             return new SavingsOperationResult(false, "You are not authorized to post batch deposits for another branch.", 403);
 
         var txDate = request.DepositDate == default ? DateOnly.FromDateTime(DateTime.UtcNow) : request.DepositDate;
+        var branchIds = accounts.Select(a => a.BranchId).Distinct().OrderBy(id => id).ToList();
         var actor = _tenant.UserName ?? "system";
 
         var ownsTx = _db.Database.CurrentTransaction is null;
@@ -705,6 +713,16 @@ public sealed class SavingsService : ISavingsService
 
         try
         {
+            foreach (var bId in branchIds)
+            {
+                var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, bId, txDate, ct);
+                if (!dateLock.IsOpen)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+                }
+            }
+
             var seqStart = await GetNextTxSeqAsync("STX", ct);
             var vSeqOffset = 0;
             decimal grandTotal = 0m;
@@ -1108,6 +1126,13 @@ public sealed class SavingsService : ISavingsService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, wr.BranchId, today, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             wr.SavingsAccount.Balance = R2(wr.SavingsAccount.Balance - wr.Amount);
             wr.Status = WithdrawalRequestStatus.Disbursed;
             wr.DisbursedBy = actor;
@@ -1252,6 +1277,7 @@ public sealed class SavingsService : ISavingsService
         var postDate = postingDate.HasValue && postingDate.Value != default
             ? postingDate.Value
             : DateOnly.FromDateTime(DateTime.UtcNow);
+        var intBranchIds = eligible.Select(a => a.BranchId).Distinct().OrderBy(id => id).ToList();
         var actor = _tenant.UserName ?? "system";
 
         var ownsTx = _db.Database.CurrentTransaction is null;
@@ -1259,6 +1285,16 @@ public sealed class SavingsService : ISavingsService
 
         try
         {
+            foreach (var bId in intBranchIds)
+            {
+                var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, bId, postDate, ct);
+                if (!dateLock.IsOpen)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+                }
+            }
+
             var runCode = await NextInterestRunCodeAsync(ct, 0);
             var txSeq = await GetNextTxSeqAsync("SINT-RCP-", ct);
             decimal totInt = 0m;

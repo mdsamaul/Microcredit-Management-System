@@ -211,16 +211,68 @@ public class AdminMvcController : Controller
     {
         ViewData["Title"] = "Organization Settings";
         var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
+        var coa = await _db.ChartOfAccounts.AsNoTracking()
+            .Where(a => a.TenantId == _tenant.TenantId && a.IsActive)
+            .OrderBy(a => a.AccountCode)
+            .ToListAsync();
+        ViewBag.AssetAccounts = coa.Where(a => a.Category == AccountCategory.Asset).ToList();
+        ViewBag.ExpenseAccounts = coa.Where(a => a.Category == AccountCategory.Expense).ToList();
+        ViewBag.IncomeAccounts = coa.Where(a => a.Category == AccountCategory.Income).ToList();
         return View("~/Views/Admin/Settings.cshtml", tenant);
     }
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = AppRoles.Admin)]
-    public async Task<IActionResult> SaveSettings(string nameEn, string nameBn, string shortName, string? mraLicenseNumber, string? address, string? phone, string fiscalYear)
+    public async Task<IActionResult> SaveSettings(
+        string nameEn,
+        string nameBn,
+        string shortName,
+        string? mraLicenseNumber,
+        string? address,
+        string? phone,
+        string fiscalYear,
+        string? cashGlAccountCode = null,
+        string? cashShortageGlAccountCode = null,
+        string? cashExcessGlAccountCode = null)
     {
         var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == _tenant.TenantId);
         if (tenant is null) return NotFound();
+
+        var cashCode = string.IsNullOrWhiteSpace(cashGlAccountCode) ? null : cashGlAccountCode.Trim();
+        var shortageCode = string.IsNullOrWhiteSpace(cashShortageGlAccountCode) ? null : cashShortageGlAccountCode.Trim();
+        var excessCode = string.IsNullOrWhiteSpace(cashExcessGlAccountCode) ? null : cashExcessGlAccountCode.Trim();
+
+        if (cashCode is not null)
+        {
+            var valid = await _db.ChartOfAccounts.AsNoTracking()
+                .AnyAsync(a => a.TenantId == _tenant.TenantId && a.AccountCode == cashCode && a.IsActive && a.Category == AccountCategory.Asset);
+            if (!valid)
+            {
+                TempData["Error"] = $"Invalid Cash GL Account '{cashCode}': must be an active Asset account.";
+                return RedirectToAction(nameof(Settings));
+            }
+        }
+        if (shortageCode is not null)
+        {
+            var valid = await _db.ChartOfAccounts.AsNoTracking()
+                .AnyAsync(a => a.TenantId == _tenant.TenantId && a.AccountCode == shortageCode && a.IsActive && a.Category == AccountCategory.Expense);
+            if (!valid)
+            {
+                TempData["Error"] = $"Invalid Cash Shortage GL Account '{shortageCode}': must be an active Expense account.";
+                return RedirectToAction(nameof(Settings));
+            }
+        }
+        if (excessCode is not null)
+        {
+            var valid = await _db.ChartOfAccounts.AsNoTracking()
+                .AnyAsync(a => a.TenantId == _tenant.TenantId && a.AccountCode == excessCode && a.IsActive && a.Category == AccountCategory.Income);
+            if (!valid)
+            {
+                TempData["Error"] = $"Invalid Cash Excess GL Account '{excessCode}': must be an active Income account.";
+                return RedirectToAction(nameof(Settings));
+            }
+        }
 
         tenant.NameEn = nameEn.Trim();
         tenant.NameBn = nameBn.Trim();
@@ -229,6 +281,9 @@ public class AdminMvcController : Controller
         tenant.Address = address?.Trim();
         tenant.Phone = phone?.Trim();
         tenant.FiscalYear = fiscalYear.Trim();
+        tenant.CashGlAccountCode = cashCode;
+        tenant.CashShortageGlAccountCode = shortageCode;
+        tenant.CashExcessGlAccountCode = excessCode;
         await _db.SaveChangesAsync();
 
         TempData["Success"] = "Organization settings updated.";
@@ -294,6 +349,12 @@ public class AdminMvcController : Controller
         ("groups.products", "Loan Products", "Tab"),
         ("groups.sms", "SMS Reminders", "Tab"),
 
+        ("ops", "Operations & Control", "Page"),
+        ("ops.handover", "Cash Handover", "Tab"),
+        ("ops.dayend", "Day-End Close", "Tab"),
+        ("ops.rescheduling", "Loan Rescheduling", "Tab"),
+        ("ops.audit", "Audit Trail", "Tab"),
+
         ("reports", "Reports", "Page"),
         ("users", "User Management", "Page"),
         ("access-control", "Access Control", "Page"),
@@ -320,20 +381,20 @@ public class AdminMvcController : Controller
             AppRoles.Accountant => baseMod switch
             {
                 "accounting" => (true, true, true, true, true),
-                "savings" or "collections" or "reports" => (true, true, false, false, true),
+                "savings" or "collections" or "reports" or "ops" => (true, true, false, false, true),
                 "dashboard" or "branches" or "members" or "loans" => (true, false, false, false, true),
                 _ => (false, false, false, false, false)
             },
             AppRoles.LoanOfficer => baseMod switch
             {
-                "dashboard" or "members" or "loans" or "collections" or "savings" => (true, true, true, false, true),
+                "dashboard" or "members" or "loans" or "collections" or "savings" or "ops" => (true, true, true, false, true),
                 "reports" => (true, false, false, false, true),
                 _ => (false, false, false, false, false)
             },
             AppRoles.Cashier => baseMod switch
             {
                 "dashboard" or "members" => (true, false, false, false, false),
-                "loans" or "collections" or "savings" or "accounting" => (true, true, false, false, true),
+                "loans" or "collections" or "savings" or "accounting" or "ops" => (true, true, false, false, true),
                 _ => (false, false, false, false, false)
             },
             _ => baseMod == "dashboard" ? (true, false, false, false, false) : (false, false, false, false, false)

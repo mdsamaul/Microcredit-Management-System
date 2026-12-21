@@ -759,6 +759,13 @@ public class AccountingService : IAccountingService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, request.BranchId, postDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var draftNo = await NextDraftVoucherNoAsync(request.VoucherType, ct, 0);
             var voucher = new Voucher
             {
@@ -1001,6 +1008,13 @@ public class AccountingService : IAccountingService
                 return new VoucherOperationResultDto(false, "Maker-checker violation: you cannot post a draft voucher you created.", 403);
             }
 
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, voucher.BranchId, voucher.PostingDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var lineInputs = voucher.Lines.Select(l => new VoucherLineInput(l.AccountId, l.Debit, l.Credit, l.Memo)).ToList();
             var check = await ValidateVoucherRequestAsync(
                 new CreateVoucherRequest(voucher.BranchId, voucher.VoucherType, voucher.PostingDate, voucher.Narration, voucher.ReferenceNo, lineInputs),
@@ -1147,6 +1161,13 @@ public class AccountingService : IAccountingService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, request.BranchId, postDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var voucherNo = await NextVoucherNoAsync(request.VoucherType, ct, 0);
             var voucher = new Voucher
             {
@@ -1283,6 +1304,15 @@ public class AccountingService : IAccountingService
             {
                 if (tx is not null) await tx.RollbackAsync(ct);
                 return new VoucherOperationResultDto(false, "Maker-checker violation: you cannot reverse a voucher you posted.", 403);
+            }
+
+            var todayDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(
+                _db, _tenant.TenantId, orig.BranchId, new[] { orig.PostingDate, todayDate }, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, dateLock.ErrorMessage!, dateLock.StatusCode);
             }
 
             var revNo = await NextVoucherNoAsync(VoucherType.JV, ct, 0);
@@ -1859,6 +1889,10 @@ public class AccountingService : IAccountingService
         if (!CanAccessBranch(srcBank.BranchId))
             return new VoucherOperationResultDto(false, "You are not authorized to post bank transactions for another branch.", 403);
 
+        var bankTxDate = request.TxDate.HasValue && request.TxDate.Value != default
+            ? request.TxDate.Value
+            : DateOnly.FromDateTime(DateTime.UtcNow);
+
         BankAccount? dstBank = null;
         if (isTransfer)
         {
@@ -1884,6 +1918,13 @@ public class AccountingService : IAccountingService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, srcBank.BranchId, bankTxDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var lockIds = dstBank is not null
                 ? new[] { srcBank.Id, dstBank.Id }.Distinct().OrderBy(id => id).ToList()
                 : new List<Guid> { srcBank.Id };

@@ -20,6 +20,36 @@
                 <div class="col-md-3"><label class="form-label small fw-semibold">Phone</label><input name="phone" class="form-control form-control-sm" value="@Model.Phone" /></div>
                 <div class="col-md-3"><label class="form-label small fw-semibold">Fiscal Year *</label><input name="fiscalYear" class="form-control form-control-sm" value="@Model.FiscalYear" required /></div>
                 <div class="col-12"><label class="form-label small fw-semibold">Head Office Address</label><input name="address" class="form-control form-control-sm" value="@Model.Address" /></div>
+                <div class="col-md-4">
+                    <label class="form-label small fw-semibold">Operations Cash GL Account (Asset)</label>
+                    <select name="cashGlAccountCode" class="form-select form-select-sm">
+                        <option value="">-- Not Configured (Fail-Closed) --</option>
+                        @foreach (var acc in (ViewBag.AssetAccounts as IEnumerable<GctlMms.Domain.Entities.ChartOfAccount> ?? Enumerable.Empty<GctlMms.Domain.Entities.ChartOfAccount>()))
+                        {
+                            <option value="@acc.AccountCode" selected="@(Model.CashGlAccountCode == acc.AccountCode)">@acc.AccountCode — @acc.NameEn</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small fw-semibold">Cash Shortage GL Account (Expense)</label>
+                    <select name="cashShortageGlAccountCode" class="form-select form-select-sm">
+                        <option value="">-- Not Configured (Fail-Closed) --</option>
+                        @foreach (var acc in (ViewBag.ExpenseAccounts as IEnumerable<GctlMms.Domain.Entities.ChartOfAccount> ?? Enumerable.Empty<GctlMms.Domain.Entities.ChartOfAccount>()))
+                        {
+                            <option value="@acc.AccountCode" selected="@(Model.CashShortageGlAccountCode == acc.AccountCode)">@acc.AccountCode — @acc.NameEn</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small fw-semibold">Cash Excess GL Account (Income)</label>
+                    <select name="cashExcessGlAccountCode" class="form-select form-select-sm">
+                        <option value="">-- Not Configured (Fail-Closed) --</option>
+                        @foreach (var acc in (ViewBag.IncomeAccounts as IEnumerable<GctlMms.Domain.Entities.ChartOfAccount> ?? Enumerable.Empty<GctlMms.Domain.Entities.ChartOfAccount>()))
+                        {
+                            <option value="@acc.AccountCode" selected="@(Model.CashExcessGlAccountCode == acc.AccountCode)">@acc.AccountCode — @acc.NameEn</option>
+                        }
+                    </select>
+                </div>
             </div>
             <div class="mt-3 text-end">
                 <button type="submit" class="btn btn-navy btn-sm">Save Organization Settings</button>

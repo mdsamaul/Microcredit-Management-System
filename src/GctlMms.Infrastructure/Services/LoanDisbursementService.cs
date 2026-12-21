@@ -302,6 +302,13 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
 
         try
         {
+            var dateLock = await BusinessDateLockHelper.AcquireAndEnsureOpenAsync(_db, _tenant.TenantId, loan.BranchId, disbursedDate, ct);
+            if (!dateLock.IsOpen)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new LoanDisbursementResult(false, dateLock.ErrorMessage!, dateLock.StatusCode);
+            }
+
             var refNote = string.IsNullOrWhiteSpace(request.ReferenceNo) ? string.Empty : $" Ref: {request.ReferenceNo.Trim()}.";
             var remNote = string.IsNullOrWhiteSpace(request.Remarks) ? string.Empty : $" {request.Remarks.Trim()}";
 
