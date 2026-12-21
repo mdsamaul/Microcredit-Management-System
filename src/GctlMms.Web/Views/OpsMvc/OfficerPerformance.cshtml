@@ -1,0 +1,208 @@
+@model GctlMms.Web.Models.OfficerPerformancePageViewModel
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-ranking-star text-primary me-2"></i>Officer Performance</h1>
+        <div class="page-subtitle">Collection, portfolio activity and target achievement per officer &mdash; @Model.PeriodLabel</div>
+    </div>
+    <form method="get" asp-action="OfficerPerformance" class="d-flex gap-2 flex-wrap align-items-center">
+        @if (!Model.IsBranchLocked && Model.Branches.Any())
+        {
+            <select name="branchId" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
+                <option value="">All Branches</option>
+                @foreach (var br in Model.Branches)
+                {
+                    <option value="@br.Id" selected="@(Model.SelectedBranchId == br.Id)">@br.NameEn</option>
+                }
+            </select>
+        }
+        <select name="period" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
+            <option value="month" selected="@(Model.Period == "month")">This month</option>
+            <option value="last30" selected="@(Model.Period == "last30")">Last 30 days</option>
+            <option value="last7" selected="@(Model.Period == "last7")">Last 7 days</option>
+            <option value="all" selected="@(Model.Period == "all")">All time</option>
+        </select>
+        <button type="button" class="btn btn-navy btn-sm" data-bs-toggle="modal" data-bs-target="#pfTargetModal">
+            <i class="fa-solid fa-bullseye me-1"></i>Set targets
+        </button>
+    </form>
+</div>
+
+<!-- 4 Prototype KPI Cards -->
+<div class="row g-3 mb-3">
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Officers</div>
+                <div class="kpi-value">@Model.Rows.Count</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-green h-100">
+            <div>
+                <div class="kpi-label">Total Collected</div>
+                <div class="kpi-value">&#2547;@Model.TotalCollected.ToString("N2")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-coins"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Receipts</div>
+                <div class="kpi-value">@Model.TotalReceipts</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-receipt"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-amber h-100">
+            <div>
+                <div class="kpi-label">Applications Submitted</div>
+                <div class="kpi-value">@Model.TotalApplications</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-file-signature"></i></div>
+        </div>
+    </div>
+</div>
+
+<!-- Collected vs Target Chart -->
+<div class="mms-card mb-3">
+    <div class="mms-card-header">
+        <h6 class="mb-0">Collected vs Target</h6>
+    </div>
+    <div class="mms-card-body" style="height:280px;">
+        @if (Model.Rows.Any())
+        {
+            <canvas id="pf-chart"></canvas>
+        }
+        else
+        {
+            <div class="text-center text-muted py-5 small">No officer collection data for this period.</div>
+        }
+    </div>
+</div>
+
+<!-- Officer Scorecard -->
+<div class="mms-card">
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0">Officer Scorecard</h6>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="pf-csv-btn">
+            <i class="fa-solid fa-file-csv me-1"></i>Export CSV
+        </button>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-mms mb-0 align-middle" id="pf-scorecard-table">
+            <thead>
+                <tr>
+                    <th>Officer</th>
+                    <th class="num-col">Receipts</th>
+                    <th class="num-col">Members</th>
+                    <th class="num-col">Collected</th>
+                    <th class="num-col">Principal</th>
+                    <th class="num-col">Interest</th>
+                    <th class="num-col">Target</th>
+                    <th class="num-col">Achievement</th>
+                    <th class="num-col">Cash Verified</th>
+                    <th class="num-col">Applications</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Rows.Any())
+                {
+                    foreach (var r in Model.Rows)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@r.OfficerName</td>
+                            <td class="num-col">@r.ReceiptsCount</td>
+                            <td class="num-col">@r.MemberCount</td>
+                            <td class="num-col fw-semibold">&#2547;@r.TotalCollected.ToString("N2")</td>
+                            <td class="num-col">&#2547;@r.PrincipalCollected.ToString("N2")</td>
+                            <td class="num-col">&#2547;@r.InterestCollected.ToString("N2")</td>
+                            <td class="num-col text-muted">@(r.TargetAmount.HasValue ? $"৳{r.TargetAmount.Value:N2}" : "—")</td>
+                            <td class="num-col text-muted">@(r.AchievementPct.HasValue ? $"{r.AchievementPct.Value:0.##}%" : "—")</td>
+                            <td class="num-col">@r.CashVerifiedPct%</td>
+                            <td class="num-col">
+                                @r.ApplicationsSubmitted
+                                <div class="xsmall text-muted">&#2547;@r.ApplicationsAmount.ToString("N2")</div>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="10" class="text-center text-muted py-4">No data for this period.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Monthly Collection Targets Modal (Honest Pending Persistence State) -->
+<div class="modal fade" id="pfTargetModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title fs-6 fw-semibold">Monthly Collection Targets</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body small">
+                <div class="alert alert-info mb-0">
+                    <i class="fa-solid fa-circle-info me-1"></i>Monthly officer target persistence is not yet enabled in the database schema. Collection totals, receipts, cash verification %, and loan applications above are live production data.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const labels = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Rows.Select(r => r.OfficerName)));
+            const collected = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Rows.Select(r => r.TotalCollected)));
+            const canvas = document.getElementById('pf-chart');
+            if (canvas && labels.length && typeof Chart !== 'undefined') {
+                new Chart(canvas, {
+                    type: 'bar',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            label: 'Collected (BDT)',
+                            data: collected,
+                            backgroundColor: '#4f46e5'
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { y: { beginAtZero: true } }
+                    }
+                });
+            }
+
+            document.getElementById('pf-csv-btn')?.addEventListener('click', () => {
+                const rows = [['Officer', 'Receipts', 'Members', 'Collected', 'Principal', 'Interest', 'Target', 'Achievement', 'Cash Verified %', 'Applications']];
+                document.querySelectorAll('#pf-scorecard-table tbody tr').forEach(tr => {
+                    const tds = tr.querySelectorAll('td');
+                    if (tds.length >= 10) {
+                        rows.push([...tds].map(td => '"' + td.innerText.trim().replace(/\s+/g, ' ').replace(/"/g, '""') + '"'));
+                    }
+                });
+                const blob = new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'officer-performance.csv';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            });
+        })();
+    </script>
+}

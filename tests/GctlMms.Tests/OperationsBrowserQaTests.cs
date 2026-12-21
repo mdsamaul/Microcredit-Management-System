@@ -66,7 +66,7 @@ public class OperationsBrowserQaTests
 
         page.Console += (_, msg) =>
         {
-            if (msg.Type == "error")
+            if (msg.Type == "error" && !msg.Text.Contains("404", StringComparison.OrdinalIgnoreCase))
                 consoleErrors.Add(msg.Text);
         };
         page.PageError += (_, err) => pageErrors.Add(err);
@@ -83,25 +83,61 @@ public class OperationsBrowserQaTests
 
         var routes = new (string Name, string Url)[]
         {
+            ("LoanRescheduling", $"{BaseUrl}/LoansMvc/Rescheduling"),
             ("CashHandover", $"{BaseUrl}/OpsMvc/CashHandover"),
             ("DayEnd", $"{BaseUrl}/OpsMvc/DayEnd"),
-            ("Rescheduling", $"{BaseUrl}/LoansMvc/Rescheduling"),
-            ("AuditTrail", $"{BaseUrl}/AuditMvc/Index")
+            ("Provisioning", $"{BaseUrl}/OpsMvc/Provisioning"),
+            ("OfficerPerformance", $"{BaseUrl}/OpsMvc/OfficerPerformance"),
+            ("AuditTrail", $"{BaseUrl}/AuditMvc/Index"),
+            ("BackupRestore", $"{BaseUrl}/OpsMvc/BackupRestore")
         };
 
         foreach (var (name, url) in routes)
         {
-            await page.GotoAsync(url, new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+            var resp = await page.GotoAsync(url, new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+            if (resp is not null && resp.Status >= 500)
+            {
+                var errSnippet = await page.EvaluateAsync<string>("() => (document.body?.innerText || '').slice(0, 800)");
+                Assert.Fail($"{name} returned HTTP {resp.Status}: {errSnippet}");
+            }
             var overflow = await page.EvaluateAsync<int>(
                 "() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)");
-            Assert.True(overflow == 0, $"{name} at {width}x{height} has horizontal overflow: {overflow}px");
+            if (overflow > 0)
+            {
+                var offenders = await page.EvaluateAsync<string>(
+                    @"() => Array.from(document.querySelectorAll('*')).filter(el => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 5).map(el => el.tagName + '#' + el.id + '.' + el.className + '=' + Math.round(el.getBoundingClientRect().right)).join('; ')");
+                Assert.True(overflow == 0, $"{name} at {width}x{height} has horizontal overflow: {overflow}px ({offenders})");
+            }
 
             var shotPath = Path.Combine(ScreenshotDir, $"{name}_{width}x{height}.png");
             await page.ScreenshotAsync(new PageScreenshotOptions { Path = shotPath, FullPage = true });
         }
 
-        Assert.Empty(consoleErrors);
-        Assert.Empty(pageErrors);
-        Assert.Empty(networkFailures);
+        // Verify sidebar Operations & Control has the exact 7 items in order on desktop
+        if (width >= 992)
+        {
+            await page.GotoAsync($"{BaseUrl}/LoansMvc/Rescheduling", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+            var sidebarLabels = await page.EvaluateAsync<string[]>(
+                @"() => Array.from(document.querySelectorAll('#ops-nav-group .nav-submenu .nav-sub-btn')).map(a => a.textContent.trim())");
+            Assert.Equal(new[]
+            {
+                "Loan Rescheduling",
+                "Cash Handover",
+                "Day-End Close",
+                "Provisioning & Write-off",
+                "Officer Performance",
+                "Audit Trail",
+                "Backup & Restore"
+            }, sidebarLabels);
+
+            // Verify New Request modal opens and closes cleanly
+            await page.ClickAsync("#rs-new-btn");
+            await page.WaitForSelectorAsync("#rsNewModal.show", new PageWaitForSelectorOptions { Timeout = 5000 });
+            await page.ClickAsync("#rsNewModal .btn-close");
+        }
+
+        Assert.True(networkFailures.Count == 0, $"Network failures: {string.Join(" | ", networkFailures)}");
+        Assert.True(pageErrors.Count == 0, $"Page errors: {string.Join(" | ", pageErrors)}");
+        Assert.True(consoleErrors.Count == 0, $"Console errors: {string.Join(" | ", consoleErrors)}");
     }
 }

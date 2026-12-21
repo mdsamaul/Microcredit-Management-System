@@ -1,0 +1,95 @@
+@model GctlMms.Web.Models.BackupRestorePageViewModel
+
+<div class="page-header mb-3">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-database text-primary me-2"></i>Backup &amp; Restore</h1>
+        <div class="page-subtitle">Database snapshot status, controlled restore, and data integrity verification</div>
+    </div>
+</div>
+
+<div class="alert alert-warning small mb-3">
+    <i class="fa-solid fa-triangle-exclamation me-1"></i>Production database backup/restore execution and integrity check logging are currently disabled pending backend persistence &amp; DBA policy approval. The entity counts below reflect live tenant records in SQL Server.
+</div>
+
+<!-- 4 Prototype KPI Cards -->
+<div class="row g-3 mb-3">
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Members</div>
+                <div class="kpi-value">@Model.MembersCount.ToString("N0")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Loans</div>
+                <div class="kpi-value">@Model.LoansCount.ToString("N0")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-hand-holding-dollar"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Collections</div>
+                <div class="kpi-value">@Model.CollectionsCount.ToString("N0")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-coins"></i></div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="kpi-card kpi-blue h-100">
+            <div>
+                <div class="kpi-label">Savings Accounts</div>
+                <div class="kpi-value">@Model.SavingsAccountsCount.ToString("N0")</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-piggy-bank"></i></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">
+        <div class="mms-card h-100">
+            <div class="mms-card-header">
+                <h6 class="mb-0">Backup</h6>
+            </div>
+            <div class="mms-card-body small">
+                <p>Records members (@Model.MembersCount.ToString("N0")), loans (@Model.LoansCount.ToString("N0")), collections (@Model.CollectionsCount.ToString("N0")), savings (@Model.SavingsAccountsCount.ToString("N0")), vouchers (@Model.VouchersCount.ToString("N0")), and audit events (@Model.AuditEventsCount.ToString("N0")).</p>
+                <div class="mb-2 text-muted">Automated SQL Server snapshot export &amp; verification log is pending backend activation.</div>
+                <button type="button" class="btn btn-navy btn-sm" disabled title="Server backup persistence pending">
+                    <i class="fa-solid fa-download me-1"></i>Download Backup (Pending)
+                </button>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="mms-card h-100">
+            <div class="mms-card-header">
+                <h6 class="mb-0">Restore</h6>
+            </div>
+            <div class="mms-card-body small">
+                <p>Production database restore requires DBA authorization and verified backup history tracking.</p>
+                <input type="file" accept=".bak,application/json,.json" class="form-control form-control-sm mb-2" disabled />
+                <button type="button" class="btn btn-outline-danger btn-sm" disabled title="Server restore workflow pending">
+                    <i class="fa-solid fa-rotate-left me-1"></i>Restore Backup (Disabled)
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="mms-card">
+    <div class="mms-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0">Data Integrity Check</h6>
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled title="Integrity check persistence pending">
+            <i class="fa-solid fa-stethoscope me-1"></i>Run Check (Pending)
+        </button>
+    </div>
+    <div class="mms-card-body small text-muted">
+        Checks member/loan/receipt links, duplicate receipts, voucher balance, chart-of-accounts references, negative dues, trial balance, and balance sheet.
+    </div>
+</div>

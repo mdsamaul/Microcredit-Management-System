@@ -87,7 +87,7 @@
     </div>
 </div>
 
-<ul class="nav nav-tabs mb-3 d-print-none" id="auditTabs">
+<ul class="nav nav-tabs flex-wrap mb-3 d-print-none" id="auditTabs">
     <li class="nav-item">
         <a class="nav-link @(sec == "trail" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index" asp-route-section="trail" asp-route-branchId="@branchParam">Audit Trail (@d.TotalEvents)</a>
     </li>
@@ -194,6 +194,7 @@
                         <th>Details</th>
                         <th>Branch</th>
                         <th>By</th>
+                        <th class="text-end d-print-none">Details</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -209,12 +210,24 @@
                                 <td class="xsmall text-muted">@r.Details</td>
                                 <td class="small">@r.BranchCode</td>
                                 <td class="small">@r.ActorName <span class="xsmall text-muted">(@r.ActorRole)</span></td>
+                                <td class="text-end d-print-none">
+                                    <button type="button" class="btn btn-outline-navy btn-xs au-detail-btn"
+                                            data-time="@r.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss") UTC"
+                                            data-mod="@r.Module"
+                                            data-act="@r.Action"
+                                            data-ref="@(r.RefId ?? "-")"
+                                            data-branch="@r.BranchCode"
+                                            data-actor="@r.ActorName (@r.ActorRole)"
+                                            data-details="@r.Details">
+                                        View
+                                    </button>
+                                </td>
                             </tr>
                         }
                     }
                     else
                     {
-                        <tr><td colspan="7" class="text-center text-muted py-4">No audit events match the selected filters.</td></tr>
+                        <tr><td colspan="8" class="text-center text-muted py-4">No audit events match the selected filters.</td></tr>
                     }
                 </tbody>
             </table>
@@ -390,4 +403,44 @@ else
             </table>
         </div>
     </div>
+}
+
+<!-- Audit Event Details Modal -->
+<div class="modal fade" id="auditDetailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-navy text-white">
+                <h5 class="modal-title fs-6 fw-semibold">Audit Event Details</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body small" id="au-detail-body"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const modalEl = document.getElementById('auditDetailModal');
+            document.querySelectorAll('.au-detail-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const d = btn.dataset;
+                    document.getElementById('au-detail-body').innerHTML = `
+                        <div class="row g-2">
+                            <div class="col-6"><strong>Timestamp:</strong> ${d.time || ''}</div>
+                            <div class="col-6"><strong>Branch:</strong> ${d.branch || ''}</div>
+                            <div class="col-6"><strong>Module:</strong> ${d.mod || ''}</div>
+                            <div class="col-6"><strong>Action:</strong> ${d.act || ''}</div>
+                            <div class="col-6"><strong>Reference:</strong> <code>${d.ref || '-'}</code></div>
+                            <div class="col-6"><strong>Actor:</strong> ${d.actor || ''}</div>
+                            <div class="col-12 border-top pt-2"><strong>Details:</strong><div class="mt-1 text-muted">${d.details || ''}</div></div>
+                        </div>`;
+                    if (modalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                });
+            });
+        })();
+    </script>
 }
