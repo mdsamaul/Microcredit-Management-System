@@ -15,7 +15,7 @@
     <div class="col-6 col-md-2">
         <div class="kpi-card kpi-blue h-100">
             <div>
-                <div class="kpi-label">Total Assets</div>
+                <div class="kpi-label">@(isSubFiltered ? "Filtered Assets" : "Total Assets")</div>
                 <div class="kpi-value fs-6" id="bsTotalAssets">@FmtMoney(bs.TotalAssets)</div>
             </div>
         </div>
@@ -23,7 +23,7 @@
     <div class="col-6 col-md-2">
         <div class="kpi-card kpi-red h-100">
             <div>
-                <div class="kpi-label">Total Liabilities</div>
+                <div class="kpi-label">@(isSubFiltered ? "Filtered Liabilities" : "Total Liabilities")</div>
                 <div class="kpi-value fs-6" id="bsTotalLiabilities">@FmtMoney(bs.TotalLiabilities)</div>
             </div>
         </div>
@@ -31,7 +31,7 @@
     <div class="col-6 col-md-2">
         <div class="kpi-card h-100">
             <div>
-                <div class="kpi-label">Total Equity</div>
+                <div class="kpi-label">@(isSubFiltered ? "Filtered Equity" : "Total Equity")</div>
                 <div class="kpi-value fs-6" id="bsTotalEquity">@FmtMoney(bs.TotalEquity)</div>
             </div>
         </div>
@@ -39,7 +39,7 @@
     <div class="col-6 col-md-3">
         <div class="kpi-card kpi-green h-100">
             <div>
-                <div class="kpi-label">Current Year Net Surplus</div>
+                <div class="kpi-label">@(isSubFiltered ? "Filtered Net Surplus" : "Current Year Net Surplus")</div>
                 <div class="kpi-value fs-6 @(bs.NetSurplus >= 0m ? "text-success" : "text-danger")" id="bsNetSurplus">@FmtMoney(bs.NetSurplus)</div>
                 <div class="kpi-sub">Income @FmtMoney(bs.TotalIncome) &minus; Exp @FmtMoney(bs.TotalExpense)</div>
             </div>
@@ -48,9 +48,9 @@
     <div class="col-12 col-md-3">
         <div class="kpi-card h-100">
             <div>
-                <div class="kpi-label">Balance Difference</div>
+                <div class="kpi-label">@(isSubFiltered ? "Full Ledger Difference" : "Balance Difference")</div>
                 <div class="kpi-value fs-6 @(bannerBalanced ? "text-success" : "text-danger")" id="bsDiffValue">@FmtMoney(bannerDiff)</div>
-                <div class="kpi-sub">@(bannerBalanced ? "Balanced" : "Out of Balance")</div>
+                <div class="kpi-sub">@(isSubFiltered ? (bannerBalanced ? "Full Ledger Balanced" : "Full Ledger Out of Balance") : (bannerBalanced ? "Balanced" : "Out of Balance"))</div>
             </div>
         </div>
     </div>
@@ -59,9 +59,27 @@
 <div class="balance-check-banner @(bannerBalanced ? "balance-ok" : "balance-err") mb-3" id="bsBalanceBanner">
     <div>
         <i class="fa-solid @(bannerBalanced ? "fa-circle-check" : "fa-triangle-exclamation") me-2"></i>
-        @(bannerBalanced
-            ? "BALANCE SHEET BALANCED: Total Assets = Total Liabilities + Equity"
-            : $"BALANCE SHEET OUT OF BALANCE (Diff: ৳ {bannerDiff:N2})")
+        @if (isSubFiltered)
+        {
+            @(bannerBalanced
+                ? "FULL LEDGER BALANCED: Total Assets = Total Liabilities + Equity (Filtered View)"
+                : $"FULL LEDGER OUT OF BALANCE (Diff: ৳ {bannerDiff:N2})")
+        }
+        else
+        {
+            @(bannerBalanced
+                ? "BALANCE SHEET BALANCED: Total Assets = Total Liabilities + Equity"
+                : $"BALANCE SHEET OUT OF BALANCE (Diff: ৳ {bannerDiff:N2})")
+        }
     </div>
-    <div>Assets @FmtMoney(bs.TotalAssets) @(bs.IsBalanced ? "=" : "!=") Liab &amp; Equity @FmtMoney(bs.TotalLiabilitiesAndEquity)</div>
+    <div>
+        @if (isSubFiltered)
+        {
+            <span>Filtered Assets @FmtMoney(bs.TotalAssets) | Filtered Liab &amp; Equity @FmtMoney(bs.TotalLiabilitiesAndEquity)</span>
+        }
+        else
+        {
+            <span>Assets @FmtMoney(bs.TotalAssets) @(bs.IsBalanced ? "=" : "!=") Liab &amp; Equity @FmtMoney(bs.TotalLiabilitiesAndEquity)</span>
+        }
+    </div>
 </div>

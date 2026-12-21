@@ -738,9 +738,30 @@ public class AccountingBrowserQaTests
         await page.GotoAsync($"{BaseUrl}/BalanceSheet", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.WaitForSelectorAsync("#bsBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
         await page.WaitForSelectorAsync("#bsTotalAssets", new PageWaitForSelectorOptions { Timeout = 10000 });
+        var unfilteredBanner = await page.InnerTextAsync("#bsBalanceBanner");
+        Assert.Contains("BALANCE SHEET BALANCED: Total Assets = Total Liabilities + Equity", unfilteredBanner);
 
         var dedicatedOverflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
         Assert.False(dedicatedOverflow, $"Horizontal overflow detected on /BalanceSheet at {width}x{height}");
+
+        // Filtered state (Category = Asset) must clearly distinguish Full Ledger Status from Filtered Totals
+        await page.GotoAsync($"{BaseUrl}/BalanceSheet?category=1", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#bsBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
+        var catBanner = await page.InnerTextAsync("#bsBalanceBanner");
+        Assert.Contains("FULL LEDGER BALANCED: Total Assets = Total Liabilities + Equity (Filtered View)", catBanner);
+        Assert.Contains("Filtered Assets", catBanner);
+        Assert.Contains("Filtered Liab & Equity", catBanner);
+        Assert.DoesNotContain("!=", catBanner);
+        var catOverflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > window.innerWidth + 1");
+        Assert.False(catOverflow, $"Horizontal overflow detected on /BalanceSheet?category=1 at {width}x{height}");
+
+        // AccountCode + Search filtered state
+        await page.GotoAsync($"{BaseUrl}/BalanceSheet?accountCode=1010&search=Cash", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.WaitForSelectorAsync("#bsBalanceBanner", new PageWaitForSelectorOptions { Timeout = 10000 });
+        var searchBanner = await page.InnerTextAsync("#bsBalanceBanner");
+        Assert.Contains("FULL LEDGER BALANCED: Total Assets = Total Liabilities + Equity (Filtered View)", searchBanner);
+        Assert.Contains("Filtered Assets", searchBanner);
+        Assert.DoesNotContain("!=", searchBanner);
 
         await page.ScreenshotAsync(new PageScreenshotOptions
         {

@@ -93,8 +93,20 @@ public class BalanceSheetController : Controller
             ? (bs.Branches.FirstOrDefault(b => b.Id == bs.SelectedBranchId.Value)?.NameEn ?? "Selected Branch")
             : (bs.IsBranchLocked ? (bs.Branches.FirstOrDefault()?.NameEn ?? "Assigned Branch") : "All Branches");
 
+        var isSubFiltered = !string.IsNullOrWhiteSpace(result.AccountCode)
+            || !string.IsNullOrWhiteSpace(result.AccountName)
+            || result.SelectedCategory.HasValue
+            || !string.IsNullOrWhiteSpace(result.Search);
+
+        var scopeParts = new List<string>();
+        if (result.SelectedCategory.HasValue) scopeParts.Add($"Category={result.SelectedCategory.Value}");
+        if (!string.IsNullOrWhiteSpace(result.AccountCode)) scopeParts.Add($"AccountCode={result.AccountCode}");
+        if (!string.IsNullOrWhiteSpace(result.AccountName)) scopeParts.Add($"AccountName={result.AccountName}");
+        if (!string.IsNullOrWhiteSpace(result.Search)) scopeParts.Add($"Search={result.Search}");
+        var scopeLabel = isSubFiltered ? $"Filtered ({string.Join("; ", scopeParts)})" : "Full Ledger";
+
         var sb = new StringBuilder();
-        sb.AppendLine($"Organization,{CsvEscape(bs.OrgName)},Branch,{CsvEscape(branchLabel)},FiscalYear,{CsvEscape(bs.SelectedFiscalYear)},AsOfDate,{bs.AsOfDate?.ToString("yyyy-MM-dd") ?? "Cumulative"}");
+        sb.AppendLine($"Organization,{CsvEscape(bs.OrgName)},Branch,{CsvEscape(branchLabel)},FiscalYear,{CsvEscape(bs.SelectedFiscalYear)},AsOfDate,{bs.AsOfDate?.ToString("yyyy-MM-dd") ?? "Cumulative"},Scope,{CsvEscape(scopeLabel)}");
 
         if (result.ComparePreviousYear && result.ComparativeTotals is not null)
         {
@@ -122,7 +134,10 @@ public class BalanceSheetController : Controller
             sb.AppendLine($"TOTAL LIABILITIES & EQUITY,,,,{bs.TotalLiabilitiesAndEquity:F2}");
         }
 
-        sb.AppendLine($"Balance Status,{CsvEscape(bs.IsBalanced ? "Balanced" : "Out of Balance")},Difference,,{bs.ImbalanceAmount:F2}");
+        var statusLabel = isSubFiltered
+            ? (result.FullLedgerIsBalanced ? "Full Ledger Balanced (Filtered Export)" : "Full Ledger Out of Balance (Filtered Export)")
+            : (result.FullLedgerIsBalanced ? "Balanced" : "Out of Balance");
+        sb.AppendLine($"Balance Status,{CsvEscape(statusLabel)},Difference,,{result.FullLedgerImbalanceAmount:F2}");
 
         var fileName = $"balance-sheet-{DateTime.UtcNow:yyyyMMdd}.csv";
         return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", fileName);

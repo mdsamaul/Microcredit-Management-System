@@ -270,8 +270,28 @@ public class BalanceSheetPhase5Tests
                 fiscalYear: "FY 2026-27", asOfDate: new DateOnly(2026, 8, 31), comparePrev: true));
             var csv = Encoding.UTF8.GetString(fileRes.FileContents);
             Assert.Contains("' \t=Formula Asset", csv);
-            Assert.Contains("Balance Status,Balanced", csv);
+            Assert.Contains("Scope,Full Ledger", csv);
+            Assert.Contains("Balance Status,Balanced,Difference,,0.00", csv);
             Assert.Contains("250.00", csv);
+
+            // Category-filtered CSV retains filtered rows/subtotals AND reports authoritative FullLedgerIsBalanced status
+            var catFileRes = Assert.IsType<FileContentResult>(await ctrl.ExportCsv(
+                fiscalYear: "FY 2026-27", asOfDate: new DateOnly(2026, 8, 31), category: AccountCategory.Asset));
+            var catCsv = Encoding.UTF8.GetString(catFileRes.FileContents);
+            Assert.Contains("Scope,Filtered (Category=Asset)", catCsv);
+            Assert.Contains("Assets Subtotal,,,Assets,250.00", catCsv);
+            Assert.Contains("Liabilities Subtotal,,,Liabilities,0.00", catCsv);
+            Assert.Contains("Balance Status,Full Ledger Balanced (Filtered Export),Difference,,0.00", catCsv);
+            Assert.DoesNotContain("Out of Balance", catCsv);
+
+            // AccountCode + Search filtered CSV reports filtered scope, formula escaping, and full-ledger balanced status
+            var searchFileRes = Assert.IsType<FileContentResult>(await ctrl.ExportCsv(
+                fiscalYear: "FY 2026-27", asOfDate: new DateOnly(2026, 8, 31), accountCode: "1090", search: "Formula"));
+            var searchCsv = Encoding.UTF8.GetString(searchFileRes.FileContents);
+            Assert.Contains("' \t=Formula Asset", searchCsv);
+            Assert.Contains("Scope,Filtered (AccountCode=1090; Search=Formula)", searchCsv);
+            Assert.Contains("Balance Status,Full Ledger Balanced (Filtered Export),Difference,,0.00", searchCsv);
+            Assert.DoesNotContain("Out of Balance", searchCsv);
         }
         finally
         {
