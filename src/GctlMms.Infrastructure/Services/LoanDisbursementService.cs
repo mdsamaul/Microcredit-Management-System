@@ -256,6 +256,10 @@ public sealed class LoanDisbursementService : ILoanDisbursementService
             return new LoanDisbursementResult(false, "Generated schedule failed financial integrity verification.", 500);
 
         var disbursedDate = request.DisbursedDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == loan.BranchId && d.BusinessDate == disbursedDate && d.Status == DayEndCloseStatus.Closed, ct);
+        if (isClosed)
+            return new LoanDisbursementResult(false, $"Business date {disbursedDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before disbursing.", 400);
         var normalizedMethod = method.Equals("Bank", StringComparison.OrdinalIgnoreCase)
             ? "Bank"
             : (method.Equals("Cheque", StringComparison.OrdinalIgnoreCase) ? "Cheque" : "Cash");

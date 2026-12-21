@@ -294,6 +294,12 @@ public class AdminMvcController : Controller
         ("groups.products", "Loan Products", "Tab"),
         ("groups.sms", "SMS Reminders", "Tab"),
 
+        ("ops", "Operations & Control", "Page"),
+        ("ops.handover", "Cash Handover", "Tab"),
+        ("ops.dayend", "Day-End Close", "Tab"),
+        ("ops.rescheduling", "Loan Rescheduling", "Tab"),
+        ("ops.audit", "Audit Trail", "Tab"),
+
         ("reports", "Reports", "Page"),
         ("users", "User Management", "Page"),
         ("access-control", "Access Control", "Page"),
@@ -320,20 +326,20 @@ public class AdminMvcController : Controller
             AppRoles.Accountant => baseMod switch
             {
                 "accounting" => (true, true, true, true, true),
-                "savings" or "collections" or "reports" => (true, true, false, false, true),
+                "savings" or "collections" or "reports" or "ops" => (true, true, false, false, true),
                 "dashboard" or "branches" or "members" or "loans" => (true, false, false, false, true),
                 _ => (false, false, false, false, false)
             },
             AppRoles.LoanOfficer => baseMod switch
             {
-                "dashboard" or "members" or "loans" or "collections" or "savings" => (true, true, true, false, true),
+                "dashboard" or "members" or "loans" or "collections" or "savings" or "ops" => (true, true, true, false, true),
                 "reports" => (true, false, false, false, true),
                 _ => (false, false, false, false, false)
             },
             AppRoles.Cashier => baseMod switch
             {
                 "dashboard" or "members" => (true, false, false, false, false),
-                "loans" or "collections" or "savings" or "accounting" => (true, true, false, false, true),
+                "loans" or "collections" or "savings" or "accounting" or "ops" => (true, true, false, false, true),
                 _ => (false, false, false, false, false)
             },
             _ => baseMod == "dashboard" ? (true, false, false, false, false) : (false, false, false, false, false)

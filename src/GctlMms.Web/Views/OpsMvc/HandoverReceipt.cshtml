@@ -1,0 +1,124 @@
+@model GctlMms.Application.DTOs.CashHandoverDto
+@using GctlMms.Domain.Enums
+
+<div class="page-header mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 d-print-none">
+    <div>
+        <h1 class="page-title"><i class="fa-solid fa-receipt text-primary me-2"></i>Cash Handover Receipt &mdash; @Model.HandoverNo</h1>
+        <div class="page-subtitle">Official custody transfer voucher &amp; audit trail</div>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary btn-sm" asp-action="CashHandover">
+            <i class="fa-solid fa-arrow-left me-1"></i>Back to Register
+        </a>
+        <button type="button" class="btn btn-outline-navy btn-sm" onclick="window.print()">
+            <i class="fa-solid fa-print me-1"></i>Print Receipt
+        </button>
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
+            <div>
+                <h4 class="mb-1">GCTL Microcredit Management System</h4>
+                <div class="text-muted">Cash Custody Handover Receipt</div>
+            </div>
+            <div class="text-end">
+                <div class="fw-bold fs-5">@Model.HandoverNo</div>
+                <div class="text-muted small">Date: @Model.HandoverDate.ToString("yyyy-MM-dd")</div>
+                <div class="text-muted small">Branch: @Model.BranchName</div>
+            </div>
+        </div>
+
+        <div class="row g-3 mb-4">
+            <div class="col-md-4">
+                <div class="p-3 bg-light rounded border">
+                    <div class="text-muted small">Custodian (Officer)</div>
+                    <div class="fw-bold">@Model.OfficerDisplayName</div>
+                    <div class="small text-muted">@Model.OfficerUserName</div>
+                    <div class="small mt-1">Submitted: @Model.SubmittedAtUtc.ToString("yyyy-MM-dd HH:mm") UTC</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="p-3 bg-light rounded border">
+                    <div class="text-muted small">Cashier Verification</div>
+                    <div class="fw-bold">@(Model.CashierUserName ?? "Pending")</div>
+                    <div class="small mt-1">@(Model.CashierReceivedAtUtc.HasValue ? Model.CashierReceivedAtUtc.Value.ToString("yyyy-MM-dd HH:mm") + " UTC" : "Not yet received")</div>
+                    @if (!string.IsNullOrWhiteSpace(Model.CashierRemarks))
+                    {
+                        <div class="small text-muted mt-1">@Model.CashierRemarks</div>
+                    }
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="p-3 bg-light rounded border">
+                    <div class="text-muted small">Manager Approval</div>
+                    <div class="fw-bold">@(Model.ManagerUserName ?? (Model.RejectedBy is not null ? $"Rejected by {Model.RejectedBy}" : "Pending"))</div>
+                    <div class="small mt-1">@(Model.ManagerApprovedAtUtc.HasValue ? Model.ManagerApprovedAtUtc.Value.ToString("yyyy-MM-dd HH:mm") + " UTC" : string.Empty)</div>
+                    @if (!string.IsNullOrWhiteSpace(Model.ManagerRemarks ?? Model.RejectionReason))
+                    {
+                        <div class="small text-muted mt-1">@(Model.ManagerRemarks ?? Model.RejectionReason)</div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <table class="table table-bordered mb-4">
+            <thead class="table-light">
+                <tr>
+                    <th>Component</th>
+                    <th class="text-end">Amount (&#2547;)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Cash Loan Collections (Posted)</td>
+                    <td class="text-end">@Model.CashCollectionsTotal.ToString("N2")</td>
+                </tr>
+                <tr>
+                    <td>Cash Savings Deposits</td>
+                    <td class="text-end">@Model.CashSavingsDepositsTotal.ToString("N2")</td>
+                </tr>
+                <tr class="table-light fw-bold">
+                    <td>Authoritative Expected Cash</td>
+                    <td class="text-end">&#2547;@Model.ExpectedCashAmount.ToString("N2")</td>
+                </tr>
+                <tr>
+                    <td>Physical Cash Handed Over</td>
+                    <td class="text-end fw-bold">&#2547;@Model.PhysicalCashAmount.ToString("N2")</td>
+                </tr>
+                <tr class="@(Model.VarianceAmount == 0m ? "table-success" : "table-danger") fw-bold">
+                    <td>Variance (Physical &minus; Expected)</td>
+                    <td class="text-end">&#2547;@Model.VarianceAmount.ToString("N2")</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <h6 class="fw-semibold mb-2">Custody &amp; Audit History</h6>
+        <table class="table table-sm table-striped mb-0 small">
+            <thead>
+                <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Action</th>
+                    <th>Stage</th>
+                    <th>Actor</th>
+                    <th>Role</th>
+                    <th>Remarks</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.History)
+                {
+                    <tr>
+                        <td>@item.ActionAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                        <td class="fw-semibold">@item.Action</td>
+                        <td>@item.Stage</td>
+                        <td>@item.ActorUserName</td>
+                        <td>@item.ActorRole</td>
+                        <td>@item.Remarks</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

@@ -752,6 +752,10 @@ public class AccountingService : IAccountingService
         var postDate = request.PostingDate.HasValue && request.PostingDate.Value != default
             ? request.PostingDate.Value
             : DateOnly.FromDateTime(DateTime.UtcNow);
+        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == request.BranchId && d.BusinessDate == postDate && d.Status == DayEndCloseStatus.Closed, ct);
+        if (isClosed)
+            return new VoucherOperationResultDto(false, $"Business date {postDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before posting.", 400);
         var actor = _tenant.UserName ?? "system";
 
         var ownsTx = _db.Database.CurrentTransaction is null;
@@ -1001,6 +1005,14 @@ public class AccountingService : IAccountingService
                 return new VoucherOperationResultDto(false, "Maker-checker violation: you cannot post a draft voucher you created.", 403);
             }
 
+            var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+                .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == voucher.BranchId && d.BusinessDate == voucher.PostingDate && d.Status == DayEndCloseStatus.Closed, ct);
+            if (isClosed)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, $"Business date {voucher.PostingDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before posting.", 400);
+            }
+
             var lineInputs = voucher.Lines.Select(l => new VoucherLineInput(l.AccountId, l.Debit, l.Credit, l.Memo)).ToList();
             var check = await ValidateVoucherRequestAsync(
                 new CreateVoucherRequest(voucher.BranchId, voucher.VoucherType, voucher.PostingDate, voucher.Narration, voucher.ReferenceNo, lineInputs),
@@ -1140,6 +1152,10 @@ public class AccountingService : IAccountingService
         var postDate = request.PostingDate.HasValue && request.PostingDate.Value != default
             ? request.PostingDate.Value
             : DateOnly.FromDateTime(DateTime.UtcNow);
+        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == request.BranchId && d.BusinessDate == postDate && d.Status == DayEndCloseStatus.Closed, ct);
+        if (isClosed)
+            return new VoucherOperationResultDto(false, $"Business date {postDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before posting.", 400);
         var actor = _tenant.UserName ?? "system";
 
         var ownsTx = _db.Database.CurrentTransaction is null;
@@ -1283,6 +1299,18 @@ public class AccountingService : IAccountingService
             {
                 if (tx is not null) await tx.RollbackAsync(ct);
                 return new VoucherOperationResultDto(false, "Maker-checker violation: you cannot reverse a voucher you posted.", 403);
+            }
+
+            var todayDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+                .AnyAsync(d => d.TenantId == _tenant.TenantId &&
+                               d.BranchId == orig.BranchId &&
+                               (d.BusinessDate == orig.PostingDate || d.BusinessDate == todayDate) &&
+                               d.Status == DayEndCloseStatus.Closed, ct);
+            if (isClosed)
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new VoucherOperationResultDto(false, "Cannot reverse a voucher when its posting date or the current business date is closed for this branch.", 400);
             }
 
             var revNo = await NextVoucherNoAsync(VoucherType.JV, ct, 0);
@@ -1858,6 +1886,14 @@ public class AccountingService : IAccountingService
 
         if (!CanAccessBranch(srcBank.BranchId))
             return new VoucherOperationResultDto(false, "You are not authorized to post bank transactions for another branch.", 403);
+
+        var bankTxDate = request.TxDate.HasValue && request.TxDate.Value != default
+            ? request.TxDate.Value
+            : DateOnly.FromDateTime(DateTime.UtcNow);
+        var bankDateClosed = await _db.BranchDayEndCloses.AsNoTracking()
+            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == srcBank.BranchId && d.BusinessDate == bankTxDate && d.Status == DayEndCloseStatus.Closed, ct);
+        if (bankDateClosed)
+            return new VoucherOperationResultDto(false, $"Business date {bankTxDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before posting bank transactions.", 400);
 
         BankAccount? dstBank = null;
         if (isTransfer)

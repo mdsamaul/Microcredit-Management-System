@@ -358,6 +358,10 @@ public sealed class CollectionService : ICollectionService
             return new CollectionOperationResult(false, "Loan branch is inactive.", 400);
 
         var payDate = request.CollectionDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+            .AnyAsync(d => d.TenantId == _tenant.TenantId && d.BranchId == loan.BranchId && d.BusinessDate == payDate && d.Status == DayEndCloseStatus.Closed, ct);
+        if (isClosed)
+            return new CollectionOperationResult(false, $"Business date {payDate:yyyy-MM-dd} is closed for this branch. Reopen Day-End Close before collecting.", 400);
         var eligibleQuery = loan.ScheduleItems
             .Where(s => s.Status != ScheduleItemStatus.Paid && s.Status != ScheduleItemStatus.Advance)
             .Where(s => !request.OnlyFuture || s.DueDate > payDate);
@@ -703,6 +707,20 @@ public sealed class CollectionService : ICollectionService
             return new CollectionReversalResult(
                 false,
                 "Loan settlement receipts cannot be reversed through the ordinary installment collection reversal workflow.",
+                400);
+        }
+
+        var todayDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        var isClosed = await _db.BranchDayEndCloses.AsNoTracking()
+            .AnyAsync(d => d.TenantId == _tenant.TenantId &&
+                           d.BranchId == c.BranchId &&
+                           (d.BusinessDate == c.CollectionDate || d.BusinessDate == todayDate) &&
+                           d.Status == DayEndCloseStatus.Closed, ct);
+        if (isClosed)
+        {
+            return new CollectionReversalResult(
+                false,
+                "Cannot reverse a collection receipt when the collection date or current business date is closed for this branch.",
                 400);
         }
 

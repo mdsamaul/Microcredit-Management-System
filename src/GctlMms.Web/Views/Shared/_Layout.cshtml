@@ -210,6 +210,23 @@
                     </div>
                     }
 
+                    @if (CanViewMod("ops") || CanViewMod("ops.handover") || CanViewMod("ops.dayend") || CanViewMod("ops.rescheduling") || CanViewMod("ops.audit"))
+                    {
+                    <!-- Operations & Control -->
+                    <div class="nav-group @(ctrl == "OpsMvc" || (ctrl == "LoansMvc" && act == "Rescheduling") || ctrl == "AuditMvc" ? "open" : "")">
+                        <button type="button" class="nav-group-toggle">
+                            <i class="fa-solid fa-screwdriver-wrench nav-icon"></i><span>Operations &amp; Control</span>
+                            <i class="fa-solid fa-chevron-right chevron"></i>
+                        </button>
+                        <div class="nav-submenu">
+                            @if (CanViewMod("ops.handover")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "OpsMvc" && (act == "CashHandover" || act == "HandoverReceipt") ? "active" : "")" asp-controller="OpsMvc" asp-action="CashHandover">Cash Handover</a> }
+                            @if (CanViewMod("ops.dayend")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "OpsMvc" && act == "DayEnd" ? "active" : "")" asp-controller="OpsMvc" asp-action="DayEnd">Day-End Close</a> }
+                            @if (CanViewMod("ops.rescheduling")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "LoansMvc" && act == "Rescheduling" ? "active" : "")" asp-controller="LoansMvc" asp-action="Rescheduling">Loan Rescheduling</a> }
+                            @if (CanViewMod("ops.audit")) { <a class="nav-sub-btn text-decoration-none @(ctrl == "AuditMvc" ? "active" : "")" asp-controller="AuditMvc" asp-action="Index">Audit Trail</a> }
+                        </div>
+                    </div>
+                    }
+
                     <div class="nav-section-label">Reports &amp; Admin</div>
                     @if (CanViewMod("reports"))
                     {
