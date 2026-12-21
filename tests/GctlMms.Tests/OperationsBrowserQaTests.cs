@@ -101,6 +101,16 @@ public class OperationsBrowserQaTests
 
             var shotPath = Path.Combine(ScreenshotDir, $"{name}_{width}x{height}.png");
             await page.ScreenshotAsync(new PageScreenshotOptions { Path = shotPath, FullPage = true });
+
+            if (name == "Rescheduling")
+            {
+                await page.ClickAsync("#rs-new-btn");
+                await page.WaitForSelectorAsync("#rsNewModal.show", new PageWaitForSelectorOptions { Timeout = 5000 });
+                Assert.True(await page.IsVisibleAsync("#rs-form"));
+                Assert.True(await page.IsVisibleAsync("#rs-preview-btn"));
+                await page.ClickAsync("#rsNewModal .btn-close");
+                await page.WaitForSelectorAsync("#rsNewModal.show", new PageWaitForSelectorOptions { State = WaitForSelectorState.Hidden, Timeout = 5000 });
+            }
         }
 
         Assert.Empty(consoleErrors);
