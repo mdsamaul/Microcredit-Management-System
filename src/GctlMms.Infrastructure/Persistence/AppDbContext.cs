@@ -53,6 +53,15 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<CashHandoverHistory> CashHandoverHistories => Set<CashHandoverHistory>();
     public DbSet<BranchDayEndClose> BranchDayEndCloses => Set<BranchDayEndClose>();
     public DbSet<BranchDayEndHistory> BranchDayEndHistories => Set<BranchDayEndHistory>();
+    public DbSet<LoanProvisionConfig> LoanProvisionConfigs => Set<LoanProvisionConfig>();
+    public DbSet<LoanProvisionRun> LoanProvisionRuns => Set<LoanProvisionRun>();
+    public DbSet<LoanProvisionDetail> LoanProvisionDetails => Set<LoanProvisionDetail>();
+    public DbSet<OfficerPerformanceTarget> OfficerPerformanceTargets => Set<OfficerPerformanceTarget>();
+    public DbSet<OfficerTargetHistory> OfficerTargetHistories => Set<OfficerTargetHistory>();
+    public DbSet<OfficerPerformanceSnapshot> OfficerPerformanceSnapshots => Set<OfficerPerformanceSnapshot>();
+    public DbSet<SystemBackupLog> SystemBackupLogs => Set<SystemBackupLog>();
+    public DbSet<SystemRestoreLog> SystemRestoreLogs => Set<SystemRestoreLog>();
+    public DbSet<DataIntegrityCheckLog> DataIntegrityCheckLogs => Set<DataIntegrityCheckLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -772,6 +781,160 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             e.Property(x => x.ReasonOrRemarks).HasMaxLength(500);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasOne(x => x.BranchDayEndClose).WithMany(d => d.History).HasForeignKey(x => x.BranchDayEndCloseId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Loan Provisioning Config, Runs & Details (Operations & Control Phase 2)
+        builder.Entity<LoanProvisionConfig>(e =>
+        {
+            e.ToTable("LoanProvisionConfigs", t =>
+            {
+                t.HasCheckConstraint("CK_LoanProvisionConfigs_DpdRange", "[MinDpd] >= 0 AND [MaxDpd] >= [MinDpd]");
+                t.HasCheckConstraint("CK_LoanProvisionConfigs_Rate", "[ProvisionRatePercent] >= 0 AND [ProvisionRatePercent] <= 100");
+                t.HasCheckConstraint("CK_LoanProvisionConfigs_WriteOffDpd", "[WriteOffEligibilityDpd] >= 1");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ClassificationKey).HasMaxLength(40).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.ClassificationKey }).IsUnique().HasFilter("[IsDeleted] = 0");
+            e.Property(x => x.ProvisionRatePercent).HasPrecision(5, 2);
+            e.Property(x => x.ProvisionExpenseGlAccountCode).HasMaxLength(20);
+            e.Property(x => x.ProvisionReserveGlAccountCode).HasMaxLength(20);
+            e.Property(x => x.RowVersion).IsRowVersion();
+        });
+
+        builder.Entity<LoanProvisionRun>(e =>
+        {
+            e.ToTable("LoanProvisionRuns");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RunCode).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.RunCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.RunDate, x.Status });
+            e.Property(x => x.TotalOutstandingPrincipal).HasPrecision(18, 2);
+            e.Property(x => x.TotalRequiredProvision).HasPrecision(18, 2);
+            e.Property(x => x.TotalExistingReserve).HasPrecision(18, 2);
+            e.Property(x => x.NetAdjustmentAmount).HasPrecision(18, 2);
+            e.Property(x => x.VoucherNo).HasMaxLength(32);
+            e.Property(x => x.PostedBy).HasMaxLength(100);
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<LoanProvisionDetail>(e =>
+        {
+            e.ToTable("LoanProvisionDetails");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.LoanProvisionRunId, x.LoanId }).IsUnique();
+            e.Property(x => x.ClassificationKey).HasMaxLength(40).IsRequired();
+            e.Property(x => x.ProvisionRatePercent).HasPrecision(5, 2);
+            e.Property(x => x.OutstandingPrincipal).HasPrecision(18, 2);
+            e.Property(x => x.RequiredProvisionAmount).HasPrecision(18, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.LoanProvisionRun).WithMany(r => r.Details).HasForeignKey(x => x.LoanProvisionRunId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Loan).WithMany().HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Officer Performance Targets, History & Snapshots (Operations & Control Phase 2)
+        builder.Entity<OfficerPerformanceTarget>(e =>
+        {
+            e.ToTable("OfficerPerformanceTargets", t =>
+            {
+                t.HasCheckConstraint("CK_OfficerTargets_NonNegative", "[CollectionTargetAmount] >= 0 AND [DisbursementTargetAmount] >= 0 AND [NewMemberTarget] >= 0");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.OfficerUserName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.PeriodMonth).HasMaxLength(7).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.OfficerUserName, x.PeriodMonth }).IsUnique().HasFilter("[IsDeleted] = 0");
+            e.Property(x => x.CollectionTargetAmount).HasPrecision(18, 2);
+            e.Property(x => x.DisbursementTargetAmount).HasPrecision(18, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<OfficerTargetHistory>(e =>
+        {
+            e.ToTable("OfficerTargetHistories");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.OfficerPerformanceTargetId, x.ChangedAtUtc });
+            e.Property(x => x.OfficerUserName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.PeriodMonth).HasMaxLength(7).IsRequired();
+            e.Property(x => x.PreviousCollectionTarget).HasPrecision(18, 2);
+            e.Property(x => x.NewCollectionTarget).HasPrecision(18, 2);
+            e.Property(x => x.PreviousDisbursementTarget).HasPrecision(18, 2);
+            e.Property(x => x.NewDisbursementTarget).HasPrecision(18, 2);
+            e.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+            e.Property(x => x.ChangedBy).HasMaxLength(100).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.Target).WithMany(t => t.History).HasForeignKey(x => x.OfficerPerformanceTargetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<OfficerPerformanceSnapshot>(e =>
+        {
+            e.ToTable("OfficerPerformanceSnapshots");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.OfficerUserName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.PeriodKey).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.BranchId, x.OfficerUserName, x.PeriodKey }).IsUnique().HasFilter("[IsDeleted] = 0");
+            e.Property(x => x.TotalCollected).HasPrecision(18, 2);
+            e.Property(x => x.PrincipalCollected).HasPrecision(18, 2);
+            e.Property(x => x.InterestCollected).HasPrecision(18, 2);
+            e.Property(x => x.PenaltyCollected).HasPrecision(18, 2);
+            e.Property(x => x.TargetAmount).HasPrecision(18, 2);
+            e.Property(x => x.AchievementPercent).HasPrecision(8, 2);
+            e.Property(x => x.CashVerifiedPercent).HasPrecision(5, 2);
+            e.Property(x => x.ApplicationsAmount).HasPrecision(18, 2);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Backup, Restore & Data Integrity Check Logs (Operations & Control Phase 2)
+        builder.Entity<SystemBackupLog>(e =>
+        {
+            e.ToTable("SystemBackupLogs", t =>
+            {
+                t.HasCheckConstraint("CK_SystemBackupLogs_Size", "[FileSizeBytes] >= 0");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.BackupCode).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.BackupCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.ExecutedAtUtc });
+            e.Property(x => x.DatabaseName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.BackupType).HasMaxLength(32).IsRequired();
+            e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+            e.Property(x => x.StoragePath).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Sha256Checksum).HasMaxLength(128).IsRequired();
+            e.Property(x => x.VerifiedBy).HasMaxLength(100);
+            e.Property(x => x.ExecutedBy).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+        });
+
+        builder.Entity<SystemRestoreLog>(e =>
+        {
+            e.ToTable("SystemRestoreLogs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RestoreCode).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.RestoreCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.ExecutedAtUtc });
+            e.Property(x => x.SourceBackupPath).HasMaxLength(500).IsRequired();
+            e.Property(x => x.TargetDatabaseName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.ExpectedChecksum).HasMaxLength(128).IsRequired();
+            e.Property(x => x.ExecutedBy).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Remarks).HasMaxLength(500);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne(x => x.SystemBackupLog).WithMany().HasForeignKey(x => x.SystemBackupLogId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<DataIntegrityCheckLog>(e =>
+        {
+            e.ToTable("DataIntegrityCheckLogs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CheckCode).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.CheckCode }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.ExecutedAtUtc });
+            e.Property(x => x.IssuesJson).HasMaxLength(4000);
+            e.Property(x => x.ExecutedBy).HasMaxLength(100).IsRequired();
+            e.Property(x => x.RowVersion).IsRowVersion();
         });
 
         // ApplicationUser Multi-Tenant Index
