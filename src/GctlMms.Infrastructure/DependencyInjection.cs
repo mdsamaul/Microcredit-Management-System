@@ -1,7 +1,9 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Infrastructure.Identity;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services;
+using GctlMms.Infrastructure.Services.AccountsFinance;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -44,6 +46,9 @@ public static class DependencyInjection
         services.AddScoped<ICollectionService, CollectionService>();
         services.AddScoped<ILoanLifecycleService, LoanLifecycleService>();
         services.AddScoped<ISavingsService, SavingsService>();
+        services.AddScoped<IVoucherCoreService, VoucherCoreService>();
+        services.AddScoped<IVoucherService, VoucherService>();
+        services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IAccountingService, AccountingService>();
         services.AddScoped<IAuditControlService, AuditControlService>();
         services.AddScoped<IGroupLendingService, GroupLendingService>();

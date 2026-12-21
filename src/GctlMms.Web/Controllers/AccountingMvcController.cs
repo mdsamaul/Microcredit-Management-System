@@ -1,12 +1,16 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Infrastructure.Services.AccountsFinance;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace GctlMms.Web.Controllers;
 
@@ -16,12 +20,20 @@ public class AccountingMvcController : Controller
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
     private readonly IAccountingService _accounting;
+    private readonly IPermissionService _permissions;
 
     public AccountingMvcController(AppDbContext db, ITenantContext tenant, IAccountingService accounting)
+        : this(db, tenant, accounting, new PermissionService(db, tenant))
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public AccountingMvcController(AppDbContext db, ITenantContext tenant, IAccountingService accounting, IPermissionService permissions)
     {
         _db = db;
         _tenant = tenant;
         _accounting = accounting;
+        _permissions = permissions;
     }
 
     public async Task<IActionResult> Index(
@@ -90,14 +102,28 @@ public class AccountingMvcController : Controller
 
         if (activeTab == "vouchers")
         {
+            var canViewRole = User is not null
+                ? (User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Manager) || User.IsInRole(AppRoles.Accountant))
+                : (_tenant.UserRole is AppRoles.Admin or AppRoles.Manager or AppRoles.Accountant);
+            if (!canViewRole)
+                return Forbid();
+
+            if (!await _permissions.HasPermissionAsync("accounting.vouchers", PermissionOperation.View, ct))
+                return Forbid();
+
             var vPageSize = pageSize == 100 ? 25 : pageSize;
             var vResult = await _accounting.GetVouchersAsync(
                 new VoucherFilterRequest(branchId, voucherType, status, fromDate, toDate, search, page, vPageSize), ct);
             if (!vResult.Success && vResult.StatusCode == 403)
                 return Forbid();
 
-            var canPost = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant) || User.IsInRole(AppRoles.Cashier);
-            var canReverse = User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant);
+            var hasMutationRole = User is not null
+                ? (User.IsInRole(AppRoles.Admin) || User.IsInRole(AppRoles.Accountant))
+                : (_tenant.UserRole is AppRoles.Admin or AppRoles.Accountant);
+            var canAdd = hasMutationRole && await _permissions.HasPermissionAsync("accounting.vouchers", PermissionOperation.Add, ct);
+            var canEdit = hasMutationRole && await _permissions.HasPermissionAsync("accounting.vouchers", PermissionOperation.Edit, ct);
+            var canPost = canAdd || canEdit;
+            var canReverse = canEdit;
             ViewBag.VoucherVm = new VoucherManagementPageViewModel
             {
                 Register = vResult,
@@ -266,7 +292,8 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Add)]
     public async Task<IActionResult> PostVoucher(
         Guid branchId,
         VoucherType voucherType,
@@ -307,7 +334,7 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
     public async Task<IActionResult> SaveDraftVoucher(
         Guid? draftId,
         Guid branchId,
@@ -321,6 +348,11 @@ public class AccountingMvcController : Controller
         List<string?>? memos,
         CancellationToken ct = default)
     {
+        var isUpdate = draftId.HasValue && draftId.Value != Guid.Empty;
+        var requiredOp = isUpdate ? PermissionOperation.Edit : PermissionOperation.Add;
+        if (!await _permissions.HasPermissionAsync("accounting.vouchers", requiredOp, ct))
+            return Forbid();
+
         var lines = new List<VoucherLineInput>();
         if (accountIds is not null)
         {
@@ -351,7 +383,8 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> PostDraftVoucher(Guid id, CancellationToken ct = default)
     {
         var result = await _accounting.PostDraftVoucherAsync(id, ct);
@@ -368,7 +401,8 @@ public class AccountingMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant},{AppRoles.Cashier}")]
+    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Add)]
     public async Task<IActionResult> PostSimpleVoucher(Guid branchId, VoucherType voucherType, Guid debitAccountId, Guid creditAccountId, decimal amount, string narration, CancellationToken ct = default)
     {
         if (debitAccountId == creditAccountId)
@@ -400,6 +434,7 @@ public class AccountingMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Accountant}")]
+    [RequirePermission("accounting.vouchers", PermissionOperation.Edit)]
     public async Task<IActionResult> ReverseVoucher(Guid id, string reason, CancellationToken ct = default)
     {
         var result = await _accounting.ReverseVoucherAsync(id, new ReverseVoucherRequest(reason), ct);
