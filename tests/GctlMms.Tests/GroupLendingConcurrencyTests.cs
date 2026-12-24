@@ -100,8 +100,8 @@ public class GroupLendingConcurrencyTests : IAsyncLifetime
             TenantId = DbSeeder.DefaultTenantId,
             BranchId = branch.Id,
             SamityCode = $"SM-C-{Random.Shared.Next(1000, 9999)}",
-            NameEn = "Concurrency Samity",
-            NameBn = "কনকারেন্সি সমিতি",
+            Name = "Concurrency Samity",
+            CenterName = "Concurrency Center",
             MeetingDay = "Sunday",
             Status = "Active",
             VerificationStatus = GroupVerificationStatus.Verified,
@@ -115,7 +115,6 @@ public class GroupLendingConcurrencyTests : IAsyncLifetime
                 TenantId = DbSeeder.DefaultTenantId,
                 SamityId = samity.Id,
                 MemberId = mid,
-                Role = mid == memberIds[0] ? "Leader" : "Member",
                 IsActive = true
             });
         }
@@ -127,11 +126,11 @@ public class GroupLendingConcurrencyTests : IAsyncLifetime
     private async Task<Guid> CreateGroupLoanApplicationAsync(
         Guid samityId, Guid productId, Guid member1Id, Guid member2Id, bool submitAndVerify)
     {
-        var ctx = new StubTenantContext();
-        var (sp, db, _) = CreateContext(ctx);
+        var makerCtx = new StubTenantContext { UserId = "gl-maker", UserName = "gl-maker", UserRole = AppRoles.LoanOfficer };
+        var (sp, db, _) = CreateContext(makerCtx);
         await using var _ = sp;
 
-        var glSvc = CreateGroupLendingService(db, ctx);
+        var glSvc = CreateGroupLendingService(db, makerCtx);
         var saveRes = await glSvc.SaveGroupLoanApplicationAsync(new SaveGroupLoanApplicationRequest(
             null, samityId, productId, "Group working capital", 20000m, 12m,
             InterestMethod.Declining, RepaymentMethod.Emi, InstallmentFrequency.Monthly, 12,
@@ -147,7 +146,11 @@ public class GroupLendingConcurrencyTests : IAsyncLifetime
 
         if (submitAndVerify)
         {
-            var verifyRes = await glSvc.ReviewGroupLoanAsync(appId, new ReviewGroupLoanRequest("Verify", "Verified"));
+            var checkerCtx = new StubTenantContext { UserId = "gl-checker", UserName = "gl-checker", UserRole = AppRoles.Manager };
+            var (spChecker, dbChecker, _) = CreateContext(checkerCtx);
+            await using var _c = spChecker;
+            var checkerSvc = CreateGroupLendingService(dbChecker, checkerCtx);
+            var verifyRes = await checkerSvc.ReviewGroupLoanAsync(appId, new ReviewGroupLoanRequest("Verify", "Verified"));
             Assert.True(verifyRes.Succeeded, verifyRes.ErrorMessage);
         }
 
@@ -226,7 +229,8 @@ public class GroupLendingConcurrencyTests : IAsyncLifetime
         var taskA = Task.Run(() => dbA.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             await using var txA = await dbA.Database.BeginTransactionAsync();
-            await MemberRowLockHelper.AcquireMemberLockAsync(dbA, ctxA.TenantId, member1Id, CancellationToken.None);
+            await dbA.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT TOP 1 Id FROM Members WITH (UPDLOCK, HOLDLOCK, ROWLOCK) WHERE Id = {member1Id} AND TenantId = {ctxA.TenantId}");
             var m = await dbA.Members.FirstAsync(x => x.Id == member1Id);
             m.Status = MemberStatus.Closed;
             await dbA.SaveChangesAsync();
@@ -429,7 +433,8 @@ public class GroupLendingConcurrencyTests : IAsyncLifetime
         var taskA = Task.Run(() => dbA.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             await using var txA = await dbA.Database.BeginTransactionAsync();
-            await MemberRowLockHelper.AcquireMemberLockAsync(dbA, ctxA.TenantId, member1Id, CancellationToken.None);
+            await dbA.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT TOP 1 Id FROM Members WITH (UPDLOCK, HOLDLOCK, ROWLOCK) WHERE Id = {member1Id} AND TenantId = {ctxA.TenantId}");
             var m = await dbA.Members.FirstAsync(x => x.Id == member1Id);
             m.Status = MemberStatus.Closed;
             await dbA.SaveChangesAsync();
