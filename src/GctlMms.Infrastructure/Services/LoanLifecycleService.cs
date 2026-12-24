@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using GctlMms.Application.Common.Interfaces;
 using GctlMms.Application.DTOs;
@@ -14,11 +15,16 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly ILoanApplicationService _applicationService;
 
-    public LoanLifecycleService(AppDbContext db, ITenantContext tenant)
+    public LoanLifecycleService(
+        AppDbContext db,
+        ITenantContext tenant,
+        ILoanApplicationService? applicationService = null)
     {
         _db = db;
         _tenant = tenant;
+        _applicationService = applicationService ?? new LoanApplicationService(db, tenant);
     }
 
     private bool IsHeadOfficeRole =>
@@ -1646,5 +1652,165 @@ public sealed class LoanLifecycleService : ILoanLifecycleService
             vNo = $"{prefix}{seq:D3}";
         }
         return vNo;
+    }
+
+    public async Task<RenewalOperationResult> SubmitRenewalAsync(
+        SubmitRenewalRequest request,
+        CancellationToken ct = default)
+    {
+        if (!_tenant.HasTenant || _tenant.TenantId == Guid.Empty)
+            return new RenewalOperationResult(false, "Invalid tenant context.", 403);
+
+        if (request.PreviousLoanId == Guid.Empty)
+            return new RenewalOperationResult(false, "Select a valid active loan to renew.", 400);
+
+        if (request.InstallmentCount < 1)
+            return new RenewalOperationResult(false, "Installment count must be at least 1.", 400);
+
+        if (request.AnnualInterestRate < 0m || request.AnnualInterestRate > 100m)
+            return new RenewalOperationResult(false, "Annual interest rate must be between 0% and 100%.", 400);
+
+        if (request.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
+            return new RenewalOperationResult(false, "Only Weekly and Monthly installment frequencies are supported.", 400);
+
+        var ownsTx = _db.Database.CurrentTransaction is null;
+
+        async Task<RenewalOperationResult> ExecuteRenewalAsync()
+        {
+            if (ownsTx)
+                _db.ChangeTracker.Clear();
+
+            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+            try
+            {
+                if (_db.Database.IsSqlServer())
+                {
+                    var lockResource = $"MMS_LOAN_RENEW_{_tenant.TenantId:N}_{request.PreviousLoanId:N}";
+                    var rcParam = new SqlParameter("@rc", SqlDbType.Int) { Direction = ParameterDirection.Output };
+                    var resParam = new SqlParameter("@res", SqlDbType.NVarChar, 255) { Value = lockResource };
+                    await _db.Database.ExecuteSqlRawAsync(
+                        "EXEC @rc = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;",
+                        new object[] { rcParam, resParam },
+                        ct);
+
+                    var rc = rcParam.Value is int v ? v : -999;
+                    if (rc < 0)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new RenewalOperationResult(false, "Could not acquire loan renewal lock. Please retry.", 409);
+                    }
+                }
+
+                var prev = await _db.Loans
+                    .Include(l => l.ScheduleItems)
+                    .FirstOrDefaultAsync(l => l.Id == request.PreviousLoanId, ct);
+
+                if (prev is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, "Select a valid active loan to renew.", 404);
+                }
+
+                if (!CanAccessBranch(prev.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, "You are not authorized to renew loans in another branch.", 403);
+                }
+
+                if (prev.Status != LoanStatus.Active)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, "Only Active loans can be renewed.", 400);
+                }
+
+                var unpaid = GetUnpaidItems(prev);
+                var remPrin = R2(unpaid.Sum(s => Math.Max(0m, s.PrincipalDue - s.PrincipalPaid)));
+                var remInt = R2(unpaid.Sum(s => Math.Max(0m, s.InterestDue - s.InterestPaid)));
+                var payoff = R2(remPrin + remInt);
+
+                if (payoff <= 0m)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, "Previous loan has no outstanding balance to settle.", 400);
+                }
+
+                if (request.NewAmount <= payoff)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, $"New renewal amount must exceed existing payoff amount (৳ {payoff:N2}).", 400);
+                }
+
+                var setDate = request.SettlementDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+                var settlementRes = await SettleLoanAsync(new PostSettlementRequest(
+                    LoanId: prev.Id,
+                    IsPartial: false,
+                    PartialAmount: null,
+                    IsEarlyClosure: false,
+                    RebatePercent: 0m,
+                    Charges: 0m,
+                    OverduePenalty: 0m,
+                    PaymentMethod: "Cash",
+                    SettlementDate: setDate,
+                    ReferenceNo: $"RN-{prev.LoanCode}",
+                    Reason: $"Loan renewal payoff for {prev.LoanCode}"), ct);
+
+                if (!settlementRes.Succeeded)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, settlementRes.ErrorMessage, settlementRes.StatusCode);
+                }
+
+                var applyRes = await _applicationService.SubmitApplicationAsync(new ApplyLoanRequest(
+                    MemberId: prev.MemberId,
+                    LoanProductId: prev.LoanProductId,
+                    Purpose: $"Renewal of {prev.LoanCode} (Settlement: {settlementRes.SettlementCode}, Payoff: ৳ {payoff:N2})",
+                    RequestedAmount: request.NewAmount,
+                    AnnualInterestRate: request.AnnualInterestRate,
+                    InterestMethod: request.InterestMethod,
+                    RepaymentMethod: request.RepaymentMethod,
+                    Frequency: request.Frequency,
+                    InstallmentCount: request.InstallmentCount,
+                    FirstInstallmentDate: setDate.AddMonths(1),
+                    GracePeriodDays: prev.GracePeriodDays,
+                    HolidayRule: prev.HolidayRule,
+                    GuarantorContact: prev.GuarantorContact),
+                    monthEndRule: prev.MonthEndRule,
+                    ct: ct);
+
+                if (!applyRes.Succeeded)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new RenewalOperationResult(false, applyRes.ErrorMessage, applyRes.StatusCode);
+                }
+
+                if (tx is not null)
+                    await tx.CommitAsync(ct);
+
+                return new RenewalOperationResult(
+                    true,
+                    null,
+                    201,
+                    NewLoanId: applyRes.LoanId,
+                    NewLoanCode: applyRes.LoanCode,
+                    NewLoanStatus: applyRes.Status,
+                    PreviousLoanId: prev.Id,
+                    PreviousLoanCode: prev.LoanCode,
+                    SettlementId: settlementRes.SettlementId,
+                    SettlementCode: settlementRes.SettlementCode,
+                    VoucherNo: settlementRes.VoucherNo,
+                    PayoffAmount: payoff);
+            }
+            catch
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw;
+            }
+        }
+
+        if (!ownsTx)
+            return await ExecuteRenewalAsync();
+
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(ExecuteRenewalAsync);
     }
 }

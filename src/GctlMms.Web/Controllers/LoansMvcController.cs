@@ -34,7 +34,7 @@ public class LoansMvcController : Controller
         _tenant = tenant;
         _loanAppService = loanAppService;
         _disbursementService = disbursementService ?? new LoanDisbursementService(db, tenant);
-        _lifecycleService = lifecycleService ?? new LoanLifecycleService(db, tenant);
+        _lifecycleService = lifecycleService ?? new LoanLifecycleService(db, tenant, loanAppService);
     }
 
     private bool IsHeadOfficeRole =>
@@ -409,19 +409,25 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> Renewal()
     {
         ViewData["Title"] = "Loan Renewal";
-        var activeLoans = await _db.Loans.AsNoTracking()
+        var activeQuery = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
             .Include(l => l.LoanProduct)
             .Include(l => l.ScheduleItems)
-            .Where(l => l.Status == LoanStatus.Active)
-            .OrderBy(l => l.LoanCode)
-            .ToListAsync();
+            .Where(l => l.Status == LoanStatus.Active);
 
-        var renewals = await _db.Loans.AsNoTracking()
+        var renewalQuery = _db.Loans.AsNoTracking()
             .Include(l => l.Member)
-            .Where(l => l.Purpose.StartsWith("Renewal of "))
-            .OrderByDescending(l => l.CreatedAtUtc)
-            .ToListAsync();
+            .Where(l => l.Purpose.StartsWith("Renewal of "));
+
+        if (IsBranchLocked && _tenant.BranchId.HasValue)
+        {
+            var bId = _tenant.BranchId.Value;
+            activeQuery = activeQuery.Where(l => l.BranchId == bId);
+            renewalQuery = renewalQuery.Where(l => l.BranchId == bId);
+        }
+
+        var activeLoans = await activeQuery.OrderBy(l => l.LoanCode).ToListAsync();
+        var renewals = await renewalQuery.OrderByDescending(l => l.CreatedAtUtc).ToListAsync();
 
         ViewBag.Renewals = renewals;
         return View("~/Views/Loans/Renewal.cshtml", activeLoans);
@@ -434,65 +440,26 @@ public class LoansMvcController : Controller
     public async Task<IActionResult> SubmitRenewal(
         Guid previousLoanId, decimal newAmount, decimal annualInterestRate,
         InterestMethod interestMethod, RepaymentMethod repaymentMethod,
-        int installmentCount, InstallmentFrequency frequency)
+        int installmentCount, InstallmentFrequency frequency, CancellationToken ct = default)
     {
-        var prev = await _db.Loans.Include(l => l.ScheduleItems).FirstOrDefaultAsync(l => l.Id == previousLoanId && l.Status == LoanStatus.Active);
-        if (prev is null)
+        var result = await _lifecycleService.SubmitRenewalAsync(new SubmitRenewalRequest(
+            PreviousLoanId: previousLoanId,
+            NewAmount: newAmount,
+            AnnualInterestRate: annualInterestRate,
+            InterestMethod: interestMethod,
+            RepaymentMethod: repaymentMethod,
+            InstallmentCount: installmentCount,
+            Frequency: frequency), ct);
+
+        if (!result.Succeeded)
         {
-            TempData["Error"] = "Select a valid active loan to renew.";
+            if (result.StatusCode == 403)
+                return Forbid();
+            TempData["Error"] = result.ErrorMessage ?? "Unable to process loan renewal.";
             return RedirectToAction(nameof(Renewal));
         }
 
-        var remPrin = prev.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).Sum(s => s.PrincipalDue - s.PrincipalPaid);
-        var remInt = prev.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid).Sum(s => s.InterestDue - s.InterestPaid);
-        var payoff = remPrin + remInt;
-
-        if (newAmount <= payoff)
-        {
-            TempData["Error"] = $"New renewal amount must exceed existing payoff amount (৳ {payoff:N2}).";
-            return RedirectToAction(nameof(Renewal));
-        }
-
-        var count = await _db.Loans.CountAsync() + 1;
-        var loanCode = $"RN-{DateTime.UtcNow.Year}-{count:D4}";
-        while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode)) { count++; loanCode = $"RN-{DateTime.UtcNow.Year}-{count:D4}"; }
-
-        var renewalLoan = new Loan
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = prev.BranchId,
-            MemberId = prev.MemberId,
-            LoanProductId = prev.LoanProductId,
-            LoanCode = loanCode,
-            Purpose = $"Renewal of {prev.LoanCode} (Payoff: ৳ {payoff:N2})",
-            RequestedAmount = newAmount,
-            RecommendedAmount = newAmount,
-            AnnualInterestRate = annualInterestRate,
-            InterestMethod = interestMethod,
-            RepaymentMethod = repaymentMethod,
-            Frequency = frequency,
-            InstallmentCount = Math.Max(1, installmentCount),
-            FirstInstallmentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)),
-            Status = LoanStatus.Verified
-        };
-
-        // Close previous loan as settled by renewal
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        foreach (var row in prev.ScheduleItems.Where(s => s.Status != ScheduleItemStatus.Paid))
-        {
-            row.PrincipalPaid = row.PrincipalDue;
-            row.InterestPaid = row.InterestDue;
-            row.TotalPaid = row.TotalDue;
-            row.PaidDate = today;
-            row.Status = ScheduleItemStatus.Paid;
-        }
-        prev.Status = LoanStatus.Closed;
-        prev.ClosedDate = today;
-
-        _db.Loans.Add(renewalLoan);
-        await _db.SaveChangesAsync();
-
-        TempData["Success"] = $"Renewal application {loanCode} submitted & previous loan {prev.LoanCode} settled!";
+        TempData["Success"] = $"Renewal application {result.NewLoanCode} submitted ({result.NewLoanStatus}) & previous loan {result.PreviousLoanCode} settled ({result.SettlementCode}, Voucher: {result.VoucherNo}).";
         return RedirectToAction(nameof(Renewal));
     }
 

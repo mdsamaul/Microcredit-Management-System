@@ -25,4 +25,7 @@ public interface ILoanLifecycleService
     Task<LoanSettlementDto?> GetSettlementReceiptAsync(Guid settlementId, CancellationToken ct = default);
     Task<LoanSettlementReceiptDetailDto?> GetSettlementReceiptDetailAsync(Guid settlementId, CancellationToken ct = default);
     Task<SettlementOperationResult> SettleLoanAsync(PostSettlementRequest request, CancellationToken ct = default);
+
+    // Loan Renewal (Atomic Old-Loan Settlement + New Loan Application)
+    Task<RenewalOperationResult> SubmitRenewalAsync(SubmitRenewalRequest request, CancellationToken ct = default);
 }

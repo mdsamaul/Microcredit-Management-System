@@ -231,3 +231,27 @@ public sealed record LoanSettlementReceiptDetailDto(
     LoanSettlementDto Settlement,
     string TenantName,
     string? MraLicense);
+
+public sealed record SubmitRenewalRequest(
+    Guid PreviousLoanId,
+    decimal NewAmount,
+    decimal AnnualInterestRate,
+    InterestMethod InterestMethod,
+    RepaymentMethod RepaymentMethod,
+    int InstallmentCount,
+    InstallmentFrequency Frequency,
+    DateOnly? SettlementDate = null);
+
+public sealed record RenewalOperationResult(
+    bool Succeeded,
+    string? ErrorMessage,
+    int StatusCode,
+    Guid? NewLoanId = null,
+    string? NewLoanCode = null,
+    string? NewLoanStatus = null,
+    Guid? PreviousLoanId = null,
+    string? PreviousLoanCode = null,
+    Guid? SettlementId = null,
+    string? SettlementCode = null,
+    string? VoucherNo = null,
+    decimal PayoffAmount = 0m);
