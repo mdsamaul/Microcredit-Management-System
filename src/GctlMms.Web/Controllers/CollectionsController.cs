@@ -1,8 +1,10 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services;
+using GctlMms.Web.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -21,6 +23,7 @@ public class CollectionsController : ControllerBase
     }
 
     [HttpGet]
+    [RequirePermission("collections.daily", PermissionOperation.View)]
     public async Task<IActionResult> GetAll(
         [FromQuery] Guid? branchId,
         [FromQuery] Guid? loanId,
@@ -47,6 +50,7 @@ public class CollectionsController : ControllerBase
     }
 
     [HttpGet("active-loans")]
+    [RequirePermission("collections.daily", PermissionOperation.View)]
     public async Task<IActionResult> SearchActiveLoans([FromQuery] string? search = null, [FromQuery] Guid? branchId = null, CancellationToken ct = default)
     {
         var items = await _collectionService.SearchActiveLoansAsync(search, branchId, ct);
@@ -54,6 +58,7 @@ public class CollectionsController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [RequirePermission("collections.receipts", PermissionOperation.View)]
     public async Task<IActionResult> GetReceipt(Guid id, CancellationToken ct = default)
     {
         var dto = await _collectionService.GetReceiptAsync(id, ct);
@@ -63,6 +68,7 @@ public class CollectionsController : ControllerBase
 
     [HttpPost]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("collections.daily", PermissionOperation.Add)]
     public async Task<IActionResult> RecordCollection([FromBody] RecordCollectionRequest req, CancellationToken ct = default)
     {
         var result = await _collectionService.CollectAsync(req, ct);
@@ -91,6 +97,7 @@ public class CollectionsController : ControllerBase
 
     [HttpPost("{id:guid}/verify-cash")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier},{AppRoles.Accountant}")]
+    [RequirePermission("collections.receipts", PermissionOperation.Add)]
     public async Task<IActionResult> VerifyCash(Guid id, CancellationToken ct = default)
     {
         var result = await _collectionService.VerifyCashAsync(id, ct);
@@ -105,6 +112,7 @@ public class CollectionsController : ControllerBase
 
     [HttpPost("{id:guid}/reverse")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    [RequirePermission("collections.receipts", PermissionOperation.Edit)]
     public async Task<IActionResult> Reverse(Guid id, [FromBody] ReverseCollectionRequest req, CancellationToken ct = default)
     {
         var result = await _collectionService.ReverseAsync(id, req, ct);
@@ -118,6 +126,7 @@ public class CollectionsController : ControllerBase
     }
 
     [HttpGet("par-report")]
+    [RequirePermission("collections.overdue", PermissionOperation.View)]
     public async Task<IActionResult> GetParReport([FromQuery] Guid? branchId, CancellationToken ct = default)
     {
         var result = await _collectionService.GetParReportAsync(branchId, ct);

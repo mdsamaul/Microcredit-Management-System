@@ -1,9 +1,11 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -34,6 +36,7 @@ public class CollectionsMvcController : Controller
     private bool CanAccessBranch(Guid branchId) =>
         !IsBranchLocked || _tenant.BranchId == branchId;
 
+    [RequirePermission("collections.daily", PermissionOperation.View)]
     public async Task<IActionResult> Index(string? search = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Daily Installment Collection";
@@ -63,12 +66,14 @@ public class CollectionsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("collections.daily", PermissionOperation.View)]
     public async Task<IActionResult> ActiveLoansJson(string? search = null, Guid? branchId = null, CancellationToken ct = default)
     {
         var items = await _collectionService.SearchActiveLoansAsync(search, branchId, ct);
         return Json(items);
     }
 
+    [RequirePermission("collections.weekly", PermissionOperation.View)]
     public async Task<IActionResult> Weekly()
     {
         ViewData["Title"] = "Weekly Collection";
@@ -96,6 +101,7 @@ public class CollectionsMvcController : Controller
         return View("~/Views/Collections/PeriodicSheet.cshtml", loans);
     }
 
+    [RequirePermission("collections.monthly", PermissionOperation.View)]
     public async Task<IActionResult> Monthly()
     {
         ViewData["Title"] = "Monthly Collection";
@@ -119,6 +125,7 @@ public class CollectionsMvcController : Controller
         return View("~/Views/Collections/Monthly.cshtml", loans);
     }
 
+    [RequirePermission("collections.due", PermissionOperation.View)]
     public async Task<IActionResult> Due()
     {
         ViewData["Title"] = "Due Collection";
@@ -133,6 +140,7 @@ public class CollectionsMvcController : Controller
         return View("~/Views/Collections/Due.cshtml", loans);
     }
 
+    [RequirePermission("collections.advance", PermissionOperation.View)]
     public async Task<IActionResult> Advance()
     {
         ViewData["Title"] = "Advance Collection";
@@ -154,6 +162,7 @@ public class CollectionsMvcController : Controller
         return View("~/Views/Collections/Advance.cshtml", cols);
     }
 
+    [RequirePermission("collections.overdue", PermissionOperation.View)]
     public async Task<IActionResult> OverduePar()
     {
         ViewData["Title"] = "Overdue, DPD & PAR";
@@ -168,6 +177,7 @@ public class CollectionsMvcController : Controller
         return View("~/Views/Collections/OverduePar.cshtml", loans);
     }
 
+    [RequirePermission("collections.recovery", PermissionOperation.View)]
     public async Task<IActionResult> Recovery(Guid? loanId = null)
     {
         ViewData["Title"] = "Recovery Management";
@@ -191,6 +201,7 @@ public class CollectionsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("collections.receipts", PermissionOperation.View)]
     public async Task<IActionResult> Receipts(
         string? search = null,
         DateOnly? fromDate = null,
@@ -220,6 +231,7 @@ public class CollectionsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("collections.receipts", PermissionOperation.View)]
     public async Task<IActionResult> ReceiptsJson(
         string? search = null,
         DateOnly? fromDate = null,
@@ -246,6 +258,7 @@ public class CollectionsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("collections.receipts", PermissionOperation.View)]
     public async Task<IActionResult> ReceiptDetails(Guid id, CancellationToken ct = default)
     {
         var dto = await _collectionService.GetReceiptAsync(id, ct);
@@ -256,6 +269,7 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("collections.daily", PermissionOperation.Add)]
     public async Task<IActionResult> Collect(
         Guid loanId,
         decimal amount,
@@ -289,6 +303,7 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier},{AppRoles.Accountant}")]
+    [RequirePermission("collections.receipts", PermissionOperation.Add)]
     public async Task<IActionResult> VerifyCash(Guid id, CancellationToken ct = default)
     {
         var result = await _collectionService.VerifyCashAsync(id, ct);
@@ -307,6 +322,7 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    [RequirePermission("collections.receipts", PermissionOperation.Edit)]
     public async Task<IActionResult> Reverse(Guid id, string reason, CancellationToken ct = default)
     {
         var result = await _collectionService.ReverseAsync(id, new ReverseCollectionRequest(reason), ct);
@@ -326,6 +342,7 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("collections.recovery", PermissionOperation.Add)]
     public async Task<IActionResult> LogRecovery(Guid loanId, RecoveryStage stage, DateOnly? promiseDate, decimal promisedAmount, string notes, string? officerName = null)
     {
         var loan = await _db.Loans.FirstOrDefaultAsync(l => l.Id == loanId);
@@ -360,6 +377,7 @@ public class CollectionsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("collections.recovery", PermissionOperation.Edit)]
     public async Task<IActionResult> MarkRecovered(Guid id)
     {
         var c = await _db.RecoveryCases.FirstOrDefaultAsync(x => x.Id == id);

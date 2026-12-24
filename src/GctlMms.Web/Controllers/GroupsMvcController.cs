@@ -1,8 +1,10 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -86,6 +88,7 @@ public class GroupsMvcController : Controller
     }
 
     // 1. Samity / Group Management
+    [RequirePermission("groups.samity", PermissionOperation.View)]
     public async Task<IActionResult> Samity(Guid? branchId = null, string? status = null, string? search = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Samity / Group";
@@ -104,6 +107,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.samity", PermissionOperation.Add)]
     public async Task<IActionResult> SaveSamity(
         Guid? id,
         string name,
@@ -151,6 +155,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("groups.samity", PermissionOperation.Edit)]
     public async Task<IActionResult> VerifySamity(Guid id, bool approve, string? remarks, CancellationToken ct = default)
     {
         var res = await _groupLendingService.VerifySamityAsync(id, new VerifySamityRequest(approve, remarks), ct);
@@ -167,6 +172,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.samity", PermissionOperation.Add)]
     public async Task<IActionResult> EnrollMember(Guid samityId, Guid memberId, CancellationToken ct = default)
     {
         var res = await _groupLendingService.EnrollMemberAsync(samityId, new EnrollSamityMemberRequest(memberId), ct);
@@ -181,6 +187,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.samity", PermissionOperation.Edit)]
     public async Task<IActionResult> WithdrawMember(Guid samityId, Guid memberId, string reason, CancellationToken ct = default)
     {
         var res = await _groupLendingService.WithdrawMemberAsync(samityId, new WithdrawSamityMemberRequest(memberId, reason), ct);
@@ -195,6 +202,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.samity", PermissionOperation.Delete)]
     public async Task<IActionResult> DeleteSamity(Guid id, CancellationToken ct = default)
     {
         var res = await _groupLendingService.DeleteSamityAsync(id, ct);
@@ -208,6 +216,7 @@ public class GroupsMvcController : Controller
 
     // 1B. Group Loan Applications, Approval & Disbursement
     [HttpGet]
+    [RequirePermission("groups.loans", PermissionOperation.View)]
     public async Task<IActionResult> GroupLoans(Guid? branchId = null, Guid? samityId = null, string? status = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Group Loans";
@@ -228,6 +237,7 @@ public class GroupsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("groups.loans", PermissionOperation.View)]
     public async Task<IActionResult> GroupLoanDetailsJson(Guid id, CancellationToken ct = default)
     {
         var detail = await _groupLendingService.GetGroupLoanByIdAsync(id, ct);
@@ -235,12 +245,14 @@ public class GroupsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("groups.loans", PermissionOperation.View)]
     public async Task<IActionResult> GroupEligibilityJson(Guid samityId, Guid loanProductId, CancellationToken ct = default)
         => Json(await _groupLendingService.EvaluateGroupMembersEligibilityAsync(samityId, loanProductId, ct));
 
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.loans", PermissionOperation.Add)]
     public async Task<IActionResult> SaveGroupLoan([FromBody] SaveGroupLoanApplicationRequest request, CancellationToken ct = default)
     {
         var res = await _groupLendingService.SaveGroupLoanApplicationAsync(request, ct);
@@ -252,6 +264,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.loans", PermissionOperation.Edit)]
     public async Task<IActionResult> ReviewGroupLoan(Guid id, [FromBody] ReviewGroupLoanRequest request, CancellationToken ct = default)
     {
         var res = await _groupLendingService.ReviewGroupLoanAsync(id, request, ct);
@@ -263,6 +276,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("groups.loans", PermissionOperation.Add)]
     public async Task<IActionResult> DisburseGroupLoan(Guid id, [FromBody] DisburseGroupLoanRequest request, CancellationToken ct = default)
     {
         var res = await _groupLendingService.DisburseGroupLoanAsync(id, request, ct);
@@ -272,6 +286,7 @@ public class GroupsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("groups.loans", PermissionOperation.View)]
     public IActionResult SimulateGroupScheduleJson(
         decimal principal,
         decimal annualInterestRate,
@@ -308,6 +323,7 @@ public class GroupsMvcController : Controller
 
     // 1C. Group Meeting Collection
     [HttpGet]
+    [RequirePermission("groups.collection", PermissionOperation.View)]
     public async Task<IActionResult> GroupCollection(Guid? samityId = null, DateOnly? asOfDate = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Group Collection";
@@ -329,6 +345,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("groups.collection", PermissionOperation.Add)]
     public async Task<IActionResult> CollectGroupMeeting([FromBody] CollectGroupMeetingRequest request, CancellationToken ct = default)
     {
         var res = await _groupLendingService.CollectGroupMeetingAsync(request, ct);
@@ -340,6 +357,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    [RequirePermission("groups.collection", PermissionOperation.Edit)]
     public async Task<IActionResult> ReverseGroupCollection(Guid collectionId, [FromBody] ReverseCollectionRequest request, CancellationToken ct = default)
     {
         var res = await _collectionService.ReverseAsync(collectionId, request, ct);
@@ -350,6 +368,7 @@ public class GroupsMvcController : Controller
 
     // 1D. Group Performance & Monitoring
     [HttpGet]
+    [RequirePermission("groups.performance", PermissionOperation.View)]
     public async Task<IActionResult> Performance(Guid? branchId = null, Guid? samityId = null, DateOnly? fromDate = null, DateOnly? toDate = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Group Performance";
@@ -365,6 +384,7 @@ public class GroupsMvcController : Controller
 
     // 2. Loan Products
     [HttpGet]
+    [RequirePermission("groups.products", PermissionOperation.View)]
     public async Task<IActionResult> LoanProducts(string? search = null, bool? isActive = null, int page = 1, int pageSize = 10, CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Products";
@@ -373,6 +393,7 @@ public class GroupsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("groups.products", PermissionOperation.View)]
     public async Task<IActionResult> LoanProductsJson(string? search = null, bool? isActive = null, int page = 1, int pageSize = 10, CancellationToken ct = default)
     {
         var dto = await _loanProductService.GetProductsAsync(new LoanProductFilterRequest(search, isActive, page, pageSize), ct);
@@ -380,6 +401,7 @@ public class GroupsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("groups.products", PermissionOperation.View)]
     public async Task<IActionResult> LoanProductDetails(Guid id, CancellationToken ct = default)
     {
         var item = await _loanProductService.GetByIdAsync(id, ct);
@@ -390,6 +412,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("groups.products", PermissionOperation.Add)]
     public async Task<IActionResult> SaveLoanProduct(
         Guid? id,
         string? code,
@@ -433,6 +456,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("groups.products", PermissionOperation.Edit)]
     public async Task<IActionResult> ToggleLoanProductStatus(Guid id, bool isActive, CancellationToken ct = default)
     {
         var result = await _loanProductService.ToggleStatusAsync(id, isActive, ct);
@@ -445,6 +469,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("groups.products", PermissionOperation.Delete)]
     public async Task<IActionResult> DeleteLoanProduct(Guid id, CancellationToken ct = default)
     {
         var result = await _loanProductService.DeleteAsync(id, ct);
@@ -457,6 +482,7 @@ public class GroupsMvcController : Controller
     }
 
     // 3. SMS Reminders (Simulated)
+    [RequirePermission("groups.sms", PermissionOperation.View)]
     public async Task<IActionResult> SmsReminders(DateOnly? dueUpTo = null)
     {
         ViewData["Title"] = "SMS Reminders";
@@ -495,6 +521,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.sms", PermissionOperation.Add)]
     public IActionResult SaveSmsTemplate(string template, DateOnly? dueUpTo)
     {
         var val = string.IsNullOrWhiteSpace(template) ? DefaultSmsTemplate : template.Trim();
@@ -506,6 +533,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.sms", PermissionOperation.Add)]
     public async Task<IActionResult> SendSmsReminder(Guid memberId, string memberName, string phone, string samityName, string message, DateOnly? dueUpTo)
     {
         _db.SmsReminderLogs.Add(new SmsReminderLog
@@ -527,6 +555,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.sms", PermissionOperation.Add)]
     public async Task<IActionResult> SendAllSmsReminders(DateOnly dueUpTo, string? template)
     {
         var tpl = string.IsNullOrWhiteSpace(template)
@@ -571,6 +600,7 @@ public class GroupsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("groups.sms", PermissionOperation.Delete)]
     public async Task<IActionResult> ClearSmsLog()
     {
         var logs = await _db.SmsReminderLogs.ToListAsync();

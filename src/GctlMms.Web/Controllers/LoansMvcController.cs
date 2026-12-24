@@ -1,10 +1,12 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Domain.Services;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -45,6 +47,7 @@ public class LoansMvcController : Controller
         !IsBranchLocked || _tenant.BranchId == branchId;
 
     [HttpGet]
+    [RequirePermission("loans.application", PermissionOperation.View)]
     public async Task<IActionResult> Index(
         string? search = null,
         DateOnly? fromDate = null,
@@ -82,6 +85,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.application", PermissionOperation.View)]
     public async Task<IActionResult> ListJson(
         string? search = null,
         DateOnly? fromDate = null,
@@ -106,6 +110,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.application", PermissionOperation.View)]
     public async Task<IActionResult> Details(Guid id, CancellationToken ct = default)
     {
         var details = await _loanAppService.GetDetailsAsync(id, ct);
@@ -117,6 +122,7 @@ public class LoansMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
+    [RequirePermission("loans.schedule", PermissionOperation.View)]
     public IActionResult SimulateSchedule([FromBody] SimulateScheduleRequest req)
     {
         if (req.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
@@ -138,6 +144,7 @@ public class LoansMvcController : Controller
 
     [HttpGet]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.application", PermissionOperation.Add)]
     public async Task<IActionResult> Application(CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Application";
@@ -148,6 +155,7 @@ public class LoansMvcController : Controller
         return View("~/Views/Loans/Application.cshtml");
     }
 
+    [RequirePermission("loans.schedule", PermissionOperation.View)]
     public async Task<IActionResult> Schedule(Guid? id = null, CancellationToken ct = default)
     {
         var dto = await _disbursementService.GetScheduleAsync(id, ct);
@@ -164,6 +172,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.application", PermissionOperation.Add)]
     public async Task<IActionResult> Apply(
         Guid memberId,
         Guid loanProductId,
@@ -200,6 +209,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.approval", PermissionOperation.View)]
     public async Task<IActionResult> Approval()
     {
         ViewData["Title"] = "Loan Approval";
@@ -223,6 +233,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("loans.approval", PermissionOperation.Edit)]
     public async Task<IActionResult> Approve(Guid id, string decision = "Approved", decimal approvedAmount = 0m, string? remarks = null, CancellationToken ct = default)
     {
         var result = await _loanAppService.ReviewAsync(id, new ApproveLoanRequest(decision, approvedAmount, remarks ?? string.Empty), ct);
@@ -238,6 +249,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.disbursement", PermissionOperation.View)]
     public async Task<IActionResult> Disbursement(
         string? search = null,
         DateOnly? fromDate = null,
@@ -265,6 +277,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.disbursement", PermissionOperation.View)]
     public async Task<IActionResult> DisbursementJson(
         string? search = null,
         DateOnly? fromDate = null,
@@ -290,6 +303,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("loans.disbursement", PermissionOperation.Add)]
     public async Task<IActionResult> Disburse(
         Guid id,
         string disbursementMethod = "Cash",
@@ -320,6 +334,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.verification", PermissionOperation.Edit)]
     public async Task<IActionResult> Verify(Guid id, decimal recommendedAmount, string? remarks, CancellationToken ct = default)
     {
         var result = await _loanAppService.VerifyAsync(id, new VerifyLoanRequest(recommendedAmount, remarks ?? string.Empty), ct);
@@ -335,6 +350,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.verification", PermissionOperation.View)]
     public async Task<IActionResult> Verification()
     {
         ViewData["Title"] = "Loan Verification";
@@ -355,6 +371,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.schedule", PermissionOperation.View)]
     public async Task<IActionResult> Simulator(
         decimal principal = 100000m,
         decimal rate = 20m,
@@ -388,6 +405,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.renewal", PermissionOperation.View)]
     public async Task<IActionResult> Renewal()
     {
         ViewData["Title"] = "Loan Renewal";
@@ -412,6 +430,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.renewal", PermissionOperation.Add)]
     public async Task<IActionResult> SubmitRenewal(
         Guid previousLoanId, decimal newAmount, decimal annualInterestRate,
         InterestMethod interestMethod, RepaymentMethod repaymentMethod,
@@ -478,6 +497,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> SearchEligibleLoansJson(string? search = null, CancellationToken ct = default)
     {
         var items = await _lifecycleService.SearchEligibleLoansAsync(search, null, ct);
@@ -485,6 +505,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> LoanLifecycleSummaryJson(Guid id, CancellationToken ct = default)
     {
         var summary = await _lifecycleService.GetLoanSummaryAsync(id, ct);
@@ -493,6 +514,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("ops.rescheduling", PermissionOperation.View)]
     public async Task<IActionResult> Rescheduling(Guid? loanId = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Rescheduling";
@@ -512,6 +534,7 @@ public class LoansMvcController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
+    [RequirePermission("ops.rescheduling", PermissionOperation.View)]
     public async Task<IActionResult> PreviewReschedule([FromBody] ReschedulePreviewRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.PreviewRescheduleAsync(req, ct);
@@ -523,6 +546,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("ops.rescheduling", PermissionOperation.Add)]
     public async Task<IActionResult> SubmitReschedule(
         Guid loanId,
         InstallmentFrequency proposedFrequency,
@@ -550,6 +574,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("ops.rescheduling", PermissionOperation.Edit)]
     public async Task<IActionResult> ReviewReschedule(Guid id, bool approve, string? remarks = null, CancellationToken ct = default)
     {
         var result = await _lifecycleService.ReviewRescheduleAsync(id, new ReviewLifecycleRequest(approve, remarks), ct);
@@ -567,6 +592,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> WriteOff(Guid? loanId = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Write-off";
@@ -587,6 +613,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.closing", PermissionOperation.Add)]
     public async Task<IActionResult> SubmitWriteOff(
         Guid loanId,
         string reason,
@@ -614,6 +641,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("loans.closing", PermissionOperation.Edit)]
     public async Task<IActionResult> ReviewWriteOff(Guid id, bool approve, string? remarks = null, CancellationToken ct = default)
     {
         var result = await _lifecycleService.ReviewWriteOffAsync(id, new ReviewLifecycleRequest(approve, remarks), ct);
@@ -632,6 +660,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> Closing(Guid? id = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Loan Settlement & Closure";
@@ -651,6 +680,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> SettlementQuoteJson(
         Guid loanId,
         bool isEarlyClosure = false,
@@ -668,6 +698,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> SettlementReceipt(Guid id, CancellationToken ct = default)
     {
         var detail = await _lifecycleService.GetSettlementReceiptDetailAsync(id, ct);
@@ -682,6 +713,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> Certificate(Guid id)
     {
         var loan = await _db.Loans.AsNoTracking()
@@ -695,6 +727,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.disbursement", PermissionOperation.View)]
     public async Task<IActionResult> Agreement(Guid id)
     {
         var loan = await _db.Loans.AsNoTracking()
@@ -712,6 +745,7 @@ public class LoansMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("loans.disbursement", PermissionOperation.View)]
     public async Task<IActionResult> DisbursementReceipt(Guid id)
     {
         var loan = await _db.Loans.AsNoTracking()
@@ -731,6 +765,7 @@ public class LoansMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("loans.closing", PermissionOperation.Add)]
     public async Task<IActionResult> CloseLoan(
         Guid id,
         bool isEarlyClosure = false,
