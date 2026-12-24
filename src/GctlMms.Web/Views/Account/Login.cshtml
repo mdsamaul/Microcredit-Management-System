@@ -65,6 +65,7 @@
 
                 <form asp-controller="Account" asp-action="Login" method="post" id="login-form" autocomplete="on">
                     @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="@(ViewBag.ReturnUrl as string ?? string.Empty)" />
 
                     <label class="lg-label" for="login-username" data-i18n="username">Username</label>
                     <div class="lg-field">
