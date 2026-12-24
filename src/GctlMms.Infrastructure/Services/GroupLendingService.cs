@@ -1040,95 +1040,125 @@ public sealed class GroupLendingService : IGroupLendingService
         {
             var year = DateTime.UtcNow.Year;
             const int maxRetries = 5;
-            await using var tx = await _db.Database.BeginTransactionAsync(ct);
-            for (var attempt = 0; attempt < maxRetries; attempt++)
+            var requestedMemberIds = distinctRequests.Select(r => r.MemberId).Distinct().ToList();
+            var ownsTx = _db.Database.CurrentTransaction is null;
+
+            async Task<GroupLoanOperationResult> ExecuteCreateGroupLoanAsync()
             {
-                var code = await NextGroupLoanCodeAsync(year, ct);
-                app = new GroupLoanApplication
-                {
-                    TenantId = _tenant.TenantId,
-                    ApplicationCode = code,
-                    SamityId = samity.Id,
-                    BranchId = samity.BranchId,
-                    CreatedByUserId = _tenant.UserId,
-                    CreatedByName = _tenant.UserName ?? "system",
-                    LoanProductId = product.Id,
-                    Purpose = request.Purpose.Trim(),
-                    RequestedAmount = sumRequested,
-                    ApprovedAmount = 0m,
-                    AnnualInterestRate = request.AnnualInterestRate,
-                    InterestMethod = request.InterestMethod,
-                    RepaymentMethod = request.RepaymentMethod,
-                    Frequency = request.Frequency,
-                    InstallmentCount = request.InstallmentCount,
-                    GracePeriodDays = Math.Max(0, request.GracePeriodDays),
-                    HolidayRule = request.HolidayRule,
-                    MonthEndRule = string.IsNullOrWhiteSpace(request.MonthEndRule) ? "clamp" : request.MonthEndRule.Trim(),
-                    FirstInstallmentDate = request.FirstInstallmentDate,
-                    Status = request.SubmitImmediately ? GroupLoanStatus.Submitted : GroupLoanStatus.Draft
-                };
-                _db.GroupLoanApplications.Add(app);
-
-                foreach (var mr in distinctRequests)
-                {
-                    var elig = eligibilityMap[mr.MemberId];
-                    var guarantorId = mr.GuarantorMemberId;
-                    if (!guarantorId.HasValue && product.RequireGroupGuarantee)
-                    {
-                        guarantorId = samity.LeaderMemberId != mr.MemberId
-                            ? samity.LeaderMemberId
-                            : activeMemberIds.FirstOrDefault(x => x != mr.MemberId);
-                    }
-
-                    _db.GroupLoanMemberAllocations.Add(new GroupLoanMemberAllocation
-                    {
-                        TenantId = _tenant.TenantId,
-                        GroupLoanApplicationId = app.Id,
-                        MemberId = mr.MemberId,
-                        RequestedAmount = R2(mr.RequestedAmount),
-                        ApprovedAmount = 0m,
-                        ProcessingFee = R2(mr.RequestedAmount * product.ProcessingFeePercent / 100m),
-                        EstimatedMonthlyCapacity = elig.EstimatedMonthlyCapacity,
-                        ExistingOutstanding = elig.ExistingOutstanding,
-                        SavingsBalance = elig.SavingsBalance,
-                        IsEligible = elig.IsEligible,
-                        EligibilityNotes = elig.EligibilityNotes,
-                        GuarantorMemberId = guarantorId,
-                        GuarantorNotes = mr.GuarantorNotes?.Trim()
-                    });
-                }
-
-                _db.GroupLoanApprovalHistories.Add(new GroupLoanApprovalHistory
-                {
-                    TenantId = _tenant.TenantId,
-                    GroupLoanApplicationId = app.Id,
-                    Stage = request.SubmitImmediately ? "Submitted" : "Draft Saved",
-                    ActorUserId = _tenant.UserId,
-                    ActorName = _tenant.UserName ?? "system",
-                    ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
-                    Amount = sumRequested,
-                    Remarks = app.Purpose,
-                    TimestampUtc = DateTime.UtcNow
-                });
-
-                var sp = $"gl_{attempt}";
-                await tx.CreateSavepointAsync(sp, ct);
+                await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
                 try
                 {
-                    await _db.SaveChangesAsync(ct);
-                    await tx.CommitAsync(ct);
-                    var createdDetail = await GetGroupLoanByIdAsync(app.Id, ct);
-                    return new GroupLoanOperationResult(true, null, 200, createdDetail);
+                    await MemberRowLockHelper.AcquireMemberLocksOrderedAsync(_db, _tenant.TenantId, requestedMemberIds, ct);
+
+                    var inactiveMember = await _db.Members.AsNoTracking()
+                        .Where(m => requestedMemberIds.Contains(m.Id) && (m.Status != MemberStatus.Active || m.VerificationStatus != KycVerificationStatus.Verified))
+                        .Select(m => m.MemberCode)
+                        .FirstOrDefaultAsync(ct);
+                    if (inactiveMember is not null)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new GroupLoanOperationResult(false, $"Member {inactiveMember} is not Active & Verified for group loan creation.", 400);
+                    }
+
+                    for (var attempt = 0; attempt < maxRetries; attempt++)
+                    {
+                        var code = await NextGroupLoanCodeAsync(year, ct);
+                        app = new GroupLoanApplication
+                        {
+                            TenantId = _tenant.TenantId,
+                            ApplicationCode = code,
+                            SamityId = samity.Id,
+                            BranchId = samity.BranchId,
+                            CreatedByUserId = _tenant.UserId,
+                            CreatedByName = _tenant.UserName ?? "system",
+                            LoanProductId = product.Id,
+                            Purpose = request.Purpose.Trim(),
+                            RequestedAmount = sumRequested,
+                            ApprovedAmount = 0m,
+                            AnnualInterestRate = request.AnnualInterestRate,
+                            InterestMethod = request.InterestMethod,
+                            RepaymentMethod = request.RepaymentMethod,
+                            Frequency = request.Frequency,
+                            InstallmentCount = request.InstallmentCount,
+                            GracePeriodDays = Math.Max(0, request.GracePeriodDays),
+                            HolidayRule = request.HolidayRule,
+                            MonthEndRule = string.IsNullOrWhiteSpace(request.MonthEndRule) ? "clamp" : request.MonthEndRule.Trim(),
+                            FirstInstallmentDate = request.FirstInstallmentDate,
+                            Status = request.SubmitImmediately ? GroupLoanStatus.Submitted : GroupLoanStatus.Draft
+                        };
+                        _db.GroupLoanApplications.Add(app);
+
+                        foreach (var mr in distinctRequests)
+                        {
+                            var elig = eligibilityMap[mr.MemberId];
+                            var guarantorId = mr.GuarantorMemberId;
+                            if (!guarantorId.HasValue && product.RequireGroupGuarantee)
+                            {
+                                guarantorId = samity.LeaderMemberId != mr.MemberId
+                                    ? samity.LeaderMemberId
+                                    : activeMemberIds.FirstOrDefault(x => x != mr.MemberId);
+                            }
+
+                            _db.GroupLoanMemberAllocations.Add(new GroupLoanMemberAllocation
+                            {
+                                TenantId = _tenant.TenantId,
+                                GroupLoanApplicationId = app.Id,
+                                MemberId = mr.MemberId,
+                                RequestedAmount = R2(mr.RequestedAmount),
+                                ApprovedAmount = 0m,
+                                ProcessingFee = R2(mr.RequestedAmount * product.ProcessingFeePercent / 100m),
+                                EstimatedMonthlyCapacity = elig.EstimatedMonthlyCapacity,
+                                ExistingOutstanding = elig.ExistingOutstanding,
+                                SavingsBalance = elig.SavingsBalance,
+                                IsEligible = elig.IsEligible,
+                                EligibilityNotes = elig.EligibilityNotes,
+                                GuarantorMemberId = guarantorId,
+                                GuarantorNotes = mr.GuarantorNotes?.Trim()
+                            });
+                        }
+
+                        _db.GroupLoanApprovalHistories.Add(new GroupLoanApprovalHistory
+                        {
+                            TenantId = _tenant.TenantId,
+                            GroupLoanApplicationId = app.Id,
+                            Stage = request.SubmitImmediately ? "Submitted" : "Draft Saved",
+                            ActorUserId = _tenant.UserId,
+                            ActorName = _tenant.UserName ?? "system",
+                            ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
+                            Amount = sumRequested,
+                            Remarks = app.Purpose,
+                            TimestampUtc = DateTime.UtcNow
+                        });
+
+                        var sp = $"gl_{attempt}";
+                        if (tx is not null) await tx.CreateSavepointAsync(sp, ct);
+                        try
+                        {
+                            await _db.SaveChangesAsync(ct);
+                            if (tx is not null) await tx.CommitAsync(ct);
+                            var createdDetail = await GetGroupLoanByIdAsync(app.Id, ct);
+                            return new GroupLoanOperationResult(true, null, 200, createdDetail);
+                        }
+                        catch (DbUpdateException ex) when (attempt < maxRetries - 1 && IsUniqueKeyViolation(ex, "IX_GroupLoanApplications_TenantId_ApplicationCode"))
+                        {
+                            if (tx is not null) await tx.RollbackToSavepointAsync(sp, ct);
+                            _db.ChangeTracker.Clear();
+                        }
+                    }
+
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new GroupLoanOperationResult(false, "Unable to allocate a unique Group Loan application code after concurrent retries.", 409);
                 }
-                catch (DbUpdateException ex) when (attempt < maxRetries - 1 && IsUniqueKeyViolation(ex, "IX_GroupLoanApplications_TenantId_ApplicationCode"))
+                catch
                 {
-                    await tx.RollbackToSavepointAsync(sp, ct);
-                    _db.ChangeTracker.Clear();
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    throw;
                 }
             }
 
-            await tx.RollbackAsync(ct);
-            return new GroupLoanOperationResult(false, "Unable to allocate a unique Group Loan application code after concurrent retries.", 409);
+            return ownsTx
+                ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteCreateGroupLoanAsync)
+                : await ExecuteCreateGroupLoanAsync();
         }
 
         app.LoanProductId = product.Id;

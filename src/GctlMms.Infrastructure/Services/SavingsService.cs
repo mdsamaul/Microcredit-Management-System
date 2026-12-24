@@ -351,44 +351,65 @@ public sealed class SavingsService : ISavingsService
         if (method is null)
             return new SavingsOperationResult(false, "Payment method must be Cash, Bank, or Cheque.", 400);
 
-        var member = await _db.Members
-            .Include(m => m.Branch)
-            .FirstOrDefaultAsync(m => m.Id == request.MemberId, ct);
-        if (member is null)
-            return new SavingsOperationResult(false, "Member not found.", 404);
-
-        if (!CanAccessBranch(member.BranchId))
-            return new SavingsOperationResult(false, "You are not authorized to open savings accounts in another branch.", 403);
-
-        if (member.Status != MemberStatus.Active)
-            return new SavingsOperationResult(false, "Only Active members can open a savings account.", 400);
-
-        if (member.Branch is not { IsActive: true })
-            return new SavingsOperationResult(false, "Member branch is inactive.", 400);
-
-        var init = R2(request.InitialDeposit);
-        Dictionary<string, Guid>? coa = null;
-        string? payCode = null;
-        if (init > 0m)
-        {
-            payCode = method is "Bank" or "Cheque" ? "1020" : "1010";
-            coa = await LoadActiveCoaAsync(new[] { payCode, "2010" }, ct);
-            if (!coa.ContainsKey(payCode))
-                return new SavingsOperationResult(false, $"Accounting configuration incomplete: active GL account {payCode} is required.", 400);
-            if (!coa.ContainsKey("2010"))
-                return new SavingsOperationResult(false, "Accounting configuration incomplete: active GL account 2010 (Member Savings Liability) is required.", 400);
-        }
-
-        var freq = collectionFrequency is "Daily" or "Weekly" or "Monthly" ? collectionFrequency : "Weekly";
-        var openDt = openedDate.HasValue && openedDate.Value != default ? openedDate.Value : DateOnly.FromDateTime(DateTime.UtcNow);
-        var actor = _tenant.UserName ?? "system";
-        var role = _tenant.UserRole ?? AppRoles.LoanOfficer;
-
         var ownsTx = _db.Database.CurrentTransaction is null;
-        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
-
-        try
+        async Task<SavingsOperationResult> ExecuteOpenAccountAsync()
         {
+            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+            try
+            {
+                await MemberRowLockHelper.AcquireMemberLockAsync(_db, _tenant.TenantId, request.MemberId, ct);
+
+                var member = await _db.Members
+                    .Include(m => m.Branch)
+                    .FirstOrDefaultAsync(m => m.Id == request.MemberId, ct);
+                if (member is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Member not found.", 404);
+                }
+
+                if (!CanAccessBranch(member.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "You are not authorized to open savings accounts in another branch.", 403);
+                }
+
+                if (member.Status != MemberStatus.Active)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Only Active members can open a savings account.", 400);
+                }
+
+                if (member.Branch is not { IsActive: true })
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Member branch is inactive.", 400);
+                }
+
+                var init = R2(request.InitialDeposit);
+                Dictionary<string, Guid>? coa = null;
+                string? payCode = null;
+                if (init > 0m)
+                {
+                    payCode = method is "Bank" or "Cheque" ? "1020" : "1010";
+                    coa = await LoadActiveCoaAsync(new[] { payCode, "2010" }, ct);
+                    if (!coa.ContainsKey(payCode))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new SavingsOperationResult(false, $"Accounting configuration incomplete: active GL account {payCode} is required.", 400);
+                    }
+                    if (!coa.ContainsKey("2010"))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new SavingsOperationResult(false, "Accounting configuration incomplete: active GL account 2010 (Member Savings Liability) is required.", 400);
+                    }
+                }
+
+                var freq = collectionFrequency is "Daily" or "Weekly" or "Monthly" ? collectionFrequency : "Weekly";
+                var openDt = openedDate.HasValue && openedDate.Value != default ? openedDate.Value : DateOnly.FromDateTime(DateTime.UtcNow);
+                var actor = _tenant.UserName ?? "system";
+                var role = _tenant.UserRole ?? AppRoles.LoanOfficer;
             var accNo = await NextAccountNoAsync(ct, 0);
             var acc = new SavingsAccount
             {
@@ -503,16 +524,21 @@ public sealed class SavingsService : ISavingsService
                 TransactionId: initTx?.Id, RefNo: refNo, VoucherNo: voucherNo,
                 Amount: init, BalanceAfter: acc.Balance);
         }
-        catch (Exception ex) when (IsDeadlockException(ex))
-        {
-            if (tx is not null) await tx.RollbackAsync(ct);
-            return new SavingsOperationResult(false, "Concurrent conflict while opening savings account. Please retry.", 409);
+            catch (Exception ex) when (IsDeadlockException(ex))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "Concurrent conflict while opening savings account. Please retry.", 409);
+            }
+            catch
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw;
+            }
         }
-        catch
-        {
-            if (tx is not null) await tx.RollbackAsync(ct);
-            throw;
-        }
+
+        return ownsTx
+            ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteOpenAccountAsync)
+            : await ExecuteOpenAccountAsync();
     }
 
     public async Task<SavingsOperationResult> DepositAsync(
@@ -864,33 +890,51 @@ public sealed class SavingsService : ISavingsService
             return new SavingsOperationResult(false, "Withdrawal reason is required.", 400);
 
         var ownsTx = _db.Database.CurrentTransaction is null;
-        await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
-
-        try
+        async Task<SavingsOperationResult> ExecuteRequestWithdrawalAsync()
         {
-            // Serialize concurrent withdrawal requests on the same SavingsAccount row
-            await AcquireSavingsAccountUpdateLockAsync(request.SavingsAccountId, ct);
+            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
 
-            var acc = await _db.SavingsAccounts
-                .Include(a => a.Branch)
-                .FirstOrDefaultAsync(a => a.Id == request.SavingsAccountId, ct);
-            if (acc is null)
+            try
             {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                return new SavingsOperationResult(false, "Savings account not found.", 404);
-            }
+                // Lock order: Members -> SavingsAccounts to prevent deadlocks with MemberService.ChangeStatusAsync
+                var targetMemberId = await _db.SavingsAccounts.AsNoTracking()
+                    .Where(a => a.Id == request.SavingsAccountId)
+                    .Select(a => (Guid?)a.MemberId)
+                    .FirstOrDefaultAsync(ct);
 
-            if (!CanAccessBranch(acc.BranchId))
-            {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                return new SavingsOperationResult(false, "You are not authorized to request withdrawals for another branch.", 403);
-            }
+                if (targetMemberId.HasValue)
+                    await MemberRowLockHelper.AcquireMemberLockAsync(_db, _tenant.TenantId, targetMemberId.Value, ct);
 
-            if (!acc.IsActive)
-            {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                return new SavingsOperationResult(false, "Savings account is inactive.", 400);
-            }
+                // Serialize concurrent withdrawal requests on the same SavingsAccount row
+                await AcquireSavingsAccountUpdateLockAsync(request.SavingsAccountId, ct);
+
+                var acc = await _db.SavingsAccounts
+                    .Include(a => a.Branch)
+                    .Include(a => a.Member)
+                    .FirstOrDefaultAsync(a => a.Id == request.SavingsAccountId, ct);
+                if (acc is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Savings account not found.", 404);
+                }
+
+                if (!CanAccessBranch(acc.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "You are not authorized to request withdrawals for another branch.", 403);
+                }
+
+                if (acc.Member is null || acc.Member.Status == MemberStatus.Closed)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Cannot request withdrawal for a Closed member.", 400);
+                }
+
+                if (!acc.IsActive)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new SavingsOperationResult(false, "Savings account is inactive.", 400);
+                }
 
             var reserved = await _db.SavingsWithdrawalRequests.AsNoTracking()
                 .Where(w => w.SavingsAccountId == acc.Id &&
@@ -969,16 +1013,21 @@ public sealed class SavingsService : ISavingsService
                 RequestId: wr.Id, RequestCode: wr.RequestCode,
                 Status: wr.Status.ToString(), Amount: wr.Amount);
         }
-        catch (Exception ex) when (IsDeadlockException(ex))
-        {
-            if (tx is not null) await tx.RollbackAsync(ct);
-            return new SavingsOperationResult(false, "Concurrent withdrawal request conflict. Please retry.", 409);
+            catch (Exception ex) when (IsDeadlockException(ex))
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new SavingsOperationResult(false, "Concurrent withdrawal request conflict. Please retry.", 409);
+            }
+            catch
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw;
+            }
         }
-        catch
-        {
-            if (tx is not null) await tx.RollbackAsync(ct);
-            throw;
-        }
+
+        return ownsTx
+            ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteRequestWithdrawalAsync)
+            : await ExecuteRequestWithdrawalAsync();
     }
 
     public async Task<SavingsOperationResult> ReviewWithdrawalAsync(

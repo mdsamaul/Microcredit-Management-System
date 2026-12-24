@@ -134,6 +134,7 @@ public class MemberBrowserQaTests
         Assert.NotEmpty(editBtns);
         await editBtns[0].ClickAsync();
         await page.WaitForSelectorAsync("#editMemberModal.show", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await page.WaitForTimeoutAsync(350);
         var editName = await page.InputValueAsync("#em-name");
         Assert.False(string.IsNullOrWhiteSpace(editName));
         await page.ClickAsync("#editMemberModal .btn-close");

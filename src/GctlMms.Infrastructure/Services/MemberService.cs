@@ -868,13 +868,6 @@ public sealed class MemberService : IMemberService
 
     public async Task<MemberOperationResult> ChangeStatusAsync(Guid id, ChangeMemberStatusRequest request, CancellationToken ct = default)
     {
-        var member = await _db.Members.Include(m => m.Branch).Include(m => m.Nominee).FirstOrDefaultAsync(m => m.Id == id, ct);
-        if (member is null)
-            return new MemberOperationResult(false, "Member not found.", 404);
-
-        if (!CanAccessBranch(member.BranchId))
-            return new MemberOperationResult(false, "You are not authorized to change status for members in another branch.", 403);
-
         var reason = (request.Reason ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(reason))
             return new MemberOperationResult(false, "A reason is required to change member status.", 400);
@@ -886,6 +879,20 @@ public sealed class MemberService : IMemberService
 
             try
             {
+                await MemberRowLockHelper.AcquireMemberLockAsync(_db, _tenant.TenantId, id, ct);
+
+                var member = await _db.Members.Include(m => m.Branch).Include(m => m.Nominee).FirstOrDefaultAsync(m => m.Id == id, ct);
+                if (member is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new MemberOperationResult(false, "Member not found.", 404);
+                }
+
+                if (!CanAccessBranch(member.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new MemberOperationResult(false, "You are not authorized to change status for members in another branch.", 403);
+                }
                 if (request.NewStatus == MemberStatus.Closed)
                 {
                     if (await _db.Loans.AnyAsync(
