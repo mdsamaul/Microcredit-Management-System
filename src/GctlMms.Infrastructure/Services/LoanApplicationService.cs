@@ -510,6 +510,7 @@ public sealed class LoanApplicationService : ILoanApplicationService
             var ownsTx = _db.Database.CurrentTransaction is null;
             async Task<LoanOperationResult> ExecuteApproveAsync()
             {
+                if (ownsTx) _db.ChangeTracker.Clear();
                 await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
                 try
                 {

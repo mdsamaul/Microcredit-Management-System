@@ -855,6 +855,7 @@ public sealed class MemberService : IMemberService
         var ownsTx = _db.Database.CurrentTransaction is null;
         async Task<MemberOperationResult> ExecuteVerifyKycAsync()
         {
+            if (ownsTx) _db.ChangeTracker.Clear();
             await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
             try
             {
@@ -927,6 +928,7 @@ public sealed class MemberService : IMemberService
         var ownsTx = _db.Database.CurrentTransaction is null;
         async Task<MemberOperationResult> ExecuteChangeStatusAsync()
         {
+            if (ownsTx) _db.ChangeTracker.Clear();
             await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
 
             try
