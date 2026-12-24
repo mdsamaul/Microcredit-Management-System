@@ -1183,6 +1183,24 @@ public sealed class GroupLendingService : IGroupLendingService
                 {
                     await MemberRowLockHelper.AcquireMemberLocksOrderedAsync(_db, _tenant.TenantId, requestedMemberIds, ct);
 
+                    var lockedSamity = await _db.Samities.AsNoTracking()
+                        .Include(s => s.Members)
+                        .FirstOrDefaultAsync(s => s.Id == samity.Id, ct);
+                    if (lockedSamity is null ||
+                        !lockedSamity.Status.Equals("Active", StringComparison.OrdinalIgnoreCase) ||
+                        lockedSamity.VerificationStatus != GroupVerificationStatus.Verified)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new GroupLoanOperationResult(false, "Samity must be Active and Verified for group loan creation.", 400);
+                    }
+
+                    var lockedActiveMemberIds = lockedSamity.Members.Where(m => m.IsActive).Select(m => m.MemberId).ToHashSet();
+                    if (lockedActiveMemberIds.Count < product.MinGroupSize)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new GroupLoanOperationResult(false, $"Product '{product.NameEn}' requires at least {product.MinGroupSize} active group members.", 400);
+                    }
+
                     var inactiveMember = await _db.Members.AsNoTracking()
                         .Where(m => requestedMemberIds.Contains(m.Id) && (m.Status != MemberStatus.Active || m.VerificationStatus != KycVerificationStatus.Verified))
                         .Select(m => m.MemberCode)
@@ -1191,6 +1209,33 @@ public sealed class GroupLendingService : IGroupLendingService
                     {
                         if (tx is not null) await tx.RollbackAsync(ct);
                         return new GroupLoanOperationResult(false, $"Member {inactiveMember} is not Active & Verified for group loan creation.", 400);
+                    }
+
+                    var lockedEligibilityMap = (await EvaluateGroupMembersEligibilityAsync(samity.Id, product.Id, ct))
+                        .ToDictionary(e => e.MemberId);
+                    foreach (var mr in distinctRequests)
+                    {
+                        if (!lockedActiveMemberIds.Contains(mr.MemberId))
+                        {
+                            if (tx is not null) await tx.RollbackAsync(ct);
+                            return new GroupLoanOperationResult(false, "All borrowers must be active members of the selected samity.", 400);
+                        }
+
+                        if (!lockedEligibilityMap.TryGetValue(mr.MemberId, out var lockedElig) || !lockedElig.IsEligible)
+                        {
+                            if (tx is not null) await tx.RollbackAsync(ct);
+                            return new GroupLoanOperationResult(false, $"Member {lockedElig?.MemberName ?? mr.MemberId.ToString()} is ineligible: {lockedElig?.EligibilityNotes}", 400);
+                        }
+
+                        if (product.MinSavingsPercent > 0m)
+                        {
+                            var requiredSavings = R2(mr.RequestedAmount * product.MinSavingsPercent / 100m);
+                            if (lockedElig.SavingsBalance < requiredSavings)
+                            {
+                                if (tx is not null) await tx.RollbackAsync(ct);
+                                return new GroupLoanOperationResult(false, $"Member {lockedElig.MemberName} needs at least ৳{requiredSavings:N2} savings ({product.MinSavingsPercent}%).", 400);
+                            }
+                        }
                     }
 
                     for (var attempt = 0; attempt < maxRetries; attempt++)
@@ -1223,13 +1268,13 @@ public sealed class GroupLendingService : IGroupLendingService
 
                         foreach (var mr in distinctRequests)
                         {
-                            var elig = eligibilityMap[mr.MemberId];
+                            var elig = lockedEligibilityMap[mr.MemberId];
                             var guarantorId = mr.GuarantorMemberId;
                             if (!guarantorId.HasValue && product.RequireGroupGuarantee)
                             {
-                                guarantorId = samity.LeaderMemberId != mr.MemberId
-                                    ? samity.LeaderMemberId
-                                    : activeMemberIds.FirstOrDefault(x => x != mr.MemberId);
+                                guarantorId = lockedSamity.LeaderMemberId != mr.MemberId
+                                    ? lockedSamity.LeaderMemberId
+                                    : lockedActiveMemberIds.FirstOrDefault(x => x != mr.MemberId);
                             }
 
                             _db.GroupLoanMemberAllocations.Add(new GroupLoanMemberAllocation
