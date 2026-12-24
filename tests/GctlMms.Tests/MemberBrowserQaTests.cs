@@ -32,13 +32,11 @@ public class MemberBrowserQaTests
 
     private async Task LoginAndNavigateToMembersAsync(IPage page)
     {
-        await page.GotoAsync($"{BaseUrl}/Account/Login", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.GotoAsync($"{BaseUrl}/Account/Login?ReturnUrl=%2FMembersMvc%2FIndex", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.ClickAsync("#lg-submit");
-        await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase),
+        await page.WaitForURLAsync(url => url.Contains("/MembersMvc/Index", StringComparison.OrdinalIgnoreCase),
             new PageWaitForURLOptions { Timeout = 15000 });
-        await page.WaitForSelectorAsync(".dashboard-hero", new PageWaitForSelectorOptions { Timeout = 15000 });
-        var resp = await page.GotoAsync($"{BaseUrl}/MembersMvc/Index", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
-        _output.WriteLine($"Navigated to {page.Url} (HTTP {resp?.Status})");
+        _output.WriteLine($"Navigated to {page.Url}");
         await page.WaitForSelectorAsync("#member-table-body tr", new PageWaitForSelectorOptions { Timeout = 15000 });
         await page.WaitForTimeoutAsync(400);
     }
@@ -100,6 +98,26 @@ public class MemberBrowserQaTests
         page.Response += (_, resp) => { if (resp.Status >= 400 && !resp.Url.Contains("favicon.ico")) failedRequests.Add($"{resp.Status} {resp.Url}"); };
 
         await LoginAndNavigateToMembersAsync(page);
+
+        var initialCount = int.Parse((await page.TextContentAsync("#member-total-badge"))?.Trim() ?? "0");
+        if (initialCount == 0)
+        {
+            await page.GotoAsync($"{BaseUrl}/MembersMvc/Register", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+            await page.FillAsync("input[name='fullName']", "Playwright QA Member");
+            await page.FillAsync("input[name='fatherOrSpouseName']", "QA Father");
+            await page.FillAsync("input[name='occupation']", "Tailoring");
+            await page.FillAsync("input[name='phone']", "01711000999");
+            await page.FillAsync("input[name='presentAddress']", "Dhaka");
+            await page.FillAsync("input[name='permanentAddress']", "Dhaka");
+            await page.FillAsync("input[name='nidNumber']", "9988776655");
+            await page.FillAsync("input[name='nomineeName']", "QA Nominee");
+            await page.FillAsync("input[name='nomineeNid']", "1122334455");
+            await page.FillAsync("input[name='nomineePhone']", "01711000888");
+            await page.ClickAsync("form[action*='Register'] button[type='submit']");
+            await page.WaitForURLAsync(url => !url.Contains("/Register", StringComparison.OrdinalIgnoreCase),
+                new PageWaitForURLOptions { Timeout = 15000 });
+            await page.WaitForSelectorAsync("#member-table-body tr", new PageWaitForSelectorOptions { Timeout = 15000 });
+        }
 
         // Search filter
         await page.FillAsync("#member-search-input", "MEM-");

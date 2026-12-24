@@ -342,4 +342,59 @@ public class MemberRemediationTests : IAsyncLifetime
 
         await tx.RollbackAsync();
     }
+
+    [Fact]
+    public async Task MR01_UpdateNomineeAsync_Validates_Nid_Mobile_And_Signature_And_Preserves_Existing_Signature()
+    {
+        var (provider, db, svc) = CreateLiveService(new StubTenantContext());
+        await using var _ = provider;
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var branch = await db.Branches.AsNoTracking().FirstAsync(b => b.IsActive);
+        var uniqueNid = $"9543{Random.Shared.Next(100000, 999999)}";
+        var reg = await svc.RegisterAsync(new RegisterMemberRequest(
+            branch.Id, "Nominee Guard Member", null, "Father", new DateOnly(1992, 1, 1), "Female", "Tailor", 15000m,
+            "01711223344", null, "Dhaka", "Dhaka", uniqueNid, null, null, null,
+            new NomineeDto("Nominee Initial", "Spouse", "1234567891", "01711223345", 100m, null)),
+            nomineeSignatureBase64: ValidPngDataUri);
+        Assert.True(reg.Succeeded);
+        var memberId = reg.Member!.Id;
+
+        // Invalid nominee NID
+        var badNid = await svc.UpdateNomineeAsync(memberId, new NomineeDto("Nom", "Spouse", "BAD", "01711223345", 100m, null));
+        Assert.False(badNid.Succeeded);
+        Assert.Equal(400, badNid.StatusCode);
+
+        // Invalid nominee mobile
+        var badMobile = await svc.UpdateNomineeAsync(memberId, new NomineeDto("Nom", "Spouse", "1234567891", "12345", 100m, null));
+        Assert.False(badMobile.Succeeded);
+        Assert.Equal(400, badMobile.StatusCode);
+
+        // Invalid Base64 signature
+        var badB64 = await svc.UpdateNomineeAsync(memberId, new NomineeDto("Nom", "Spouse", "1234567891", "01711223345", 100m, null), "data:image/png;base64,!!!notbase64!!!");
+        Assert.False(badB64.Succeeded);
+        Assert.Equal(400, badB64.StatusCode);
+
+        // Oversized (>2MB) signature
+        var oversized = "data:image/png;base64," + Convert.ToBase64String(new byte[2 * 1024 * 1024 + 10]);
+        var bigSig = await svc.UpdateNomineeAsync(memberId, new NomineeDto("Nom", "Spouse", "1234567891", "01711223345", 100m, null), oversized);
+        Assert.False(bigSig.Succeeded);
+        Assert.Equal(400, bigSig.StatusCode);
+
+        // Invalid image magic bytes
+        var fakeSig = "data:image/png;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("not-a-png"));
+        var badMagic = await svc.UpdateNomineeAsync(memberId, new NomineeDto("Nom", "Spouse", "1234567891", "01711223345", 100m, null), fakeSig);
+        Assert.False(badMagic.Succeeded);
+        Assert.Equal(400, badMagic.StatusCode);
+
+        // Valid update without new signature preserves existing signature & handles optional Address=null
+        var okUpd = await svc.UpdateNomineeAsync(memberId, new NomineeDto("Nom Updated", "Mother", "1234567892", "01711223399", 100m, null));
+        Assert.True(okUpd.Succeeded);
+        var savedNominee = await db.MemberNominees.AsNoTracking().FirstAsync(n => n.MemberId == memberId);
+        Assert.Equal("Nom Updated", savedNominee.FullName);
+        Assert.Null(savedNominee.Address);
+        Assert.Equal(ValidPngDataUri, savedNominee.SignatureBase64);
+
+        await tx.RollbackAsync();
+    }
 }

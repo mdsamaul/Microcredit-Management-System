@@ -471,88 +471,99 @@ public sealed class MemberService : IMemberService
             };
 
             var ownsTx = _db.Database.CurrentTransaction is null;
-            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
-            _db.Members.Add(member);
-
-            try
+            async Task<MemberOperationResult?> ExecuteRegisterAttemptAsync()
             {
+                await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+                _db.Members.Add(member);
+
+                try
+                {
+                    await _db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    _db.Entry(member).State = EntityState.Detached;
+                    if (member.Nominee is not null)
+                        _db.Entry(member.Nominee).State = EntityState.Detached;
+
+                    if (await _db.Members.AsNoTracking().AnyAsync(m => m.TenantId == _tenant.TenantId && m.NidNumber == nid, ct))
+                    {
+                        return new MemberOperationResult(false, $"A member with NID '{nid}' already exists.", 409);
+                    }
+
+                    if (attempt == 2)
+                    {
+                        return new MemberOperationResult(false, $"Member code '{memberCode}' conflict. Please try again.", 409);
+                    }
+
+                    return null;
+                }
+
+                var portalUser = new ApplicationUser
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _tenant.TenantId,
+                    BranchId = branch.Id,
+                    MemberId = member.Id,
+                    UserName = portalUsername,
+                    FullName = member.FullName,
+                    FullNameBn = member.FullNameBn,
+                    PhoneNumber = member.Phone,
+                    Email = member.Email,
+                    EmailConfirmed = true,
+                    IsActive = true
+                };
+
+                var userRes = await _userManager.CreateAsync(portalUser, defaultPortalPassword);
+                if (!userRes.Succeeded)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    var msg = string.Join("; ", userRes.Errors.Select(e => e.Description));
+                    return new MemberOperationResult(false, $"Failed to create member portal account: {msg}", 400);
+                }
+
+                var roleRes = await _userManager.AddToRoleAsync(portalUser, AppRoles.Member);
+                if (!roleRes.Succeeded)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    throw new InvalidOperationException("Failed to assign member portal role.");
+                }
+                member.PortalUserId = portalUser.Id;
+
+                _db.AuditLogs.Add(new AuditLog
+                {
+                    TenantId = _tenant.TenantId,
+                    BranchId = branch.Id,
+                    Module = "Member Management",
+                    Action = "Registered New Member",
+                    RefId = member.MemberCode,
+                    ActorName = _tenant.UserName ?? "system",
+                    ActorRole = _tenant.UserRole ?? AppRoles.Admin,
+                    Details = $"Registered {member.FullName} ({member.MemberCode}) with portal account '{portalUsername}'"
+                });
+
                 await _db.SaveChangesAsync(ct);
+                if (tx is not null) await tx.CommitAsync(ct);
+
+                member.Branch = branch;
+                return new MemberOperationResult(true, null, 201, MapDetail(member), portalUsername, defaultPortalPassword);
             }
-            catch (DbUpdateException)
+
+            var attemptRes = ownsTx
+                ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteRegisterAttemptAsync)
+                : await ExecuteRegisterAttemptAsync();
+
+            if (attemptRes is not null)
+                return attemptRes;
+
+            seq++;
+            memberCode = $"MEM-{branch.ShortCode}-{seq}";
+            while (await _db.Members.AnyAsync(m => m.MemberCode == memberCode, ct))
             {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                _db.Entry(member).State = EntityState.Detached;
-                if (member.Nominee is not null)
-                    _db.Entry(member.Nominee).State = EntityState.Detached;
-
-                if (await _db.Members.AsNoTracking().AnyAsync(m => m.TenantId == _tenant.TenantId && m.NidNumber == nid, ct))
-                {
-                    return new MemberOperationResult(false, $"A member with NID '{nid}' already exists.", 409);
-                }
-
-                if (attempt == 2)
-                {
-                    return new MemberOperationResult(false, $"Member code '{memberCode}' conflict. Please try again.", 409);
-                }
-
                 seq++;
                 memberCode = $"MEM-{branch.ShortCode}-{seq}";
-                while (await _db.Members.AnyAsync(m => m.MemberCode == memberCode, ct))
-                {
-                    seq++;
-                    memberCode = $"MEM-{branch.ShortCode}-{seq}";
-                }
-                continue;
             }
-
-            var portalUser = new ApplicationUser
-            {
-                Id = Guid.NewGuid(),
-                TenantId = _tenant.TenantId,
-                BranchId = branch.Id,
-                MemberId = member.Id,
-                UserName = portalUsername,
-                FullName = member.FullName,
-                FullNameBn = member.FullNameBn,
-                PhoneNumber = member.Phone,
-                Email = member.Email,
-                EmailConfirmed = true,
-                IsActive = true
-            };
-
-            var userRes = await _userManager.CreateAsync(portalUser, defaultPortalPassword);
-            if (!userRes.Succeeded)
-            {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                var msg = string.Join("; ", userRes.Errors.Select(e => e.Description));
-                return new MemberOperationResult(false, $"Failed to create member portal account: {msg}", 400);
-            }
-
-            var roleRes = await _userManager.AddToRoleAsync(portalUser, AppRoles.Member);
-            if (!roleRes.Succeeded)
-            {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                throw new InvalidOperationException("Failed to assign member portal role.");
-            }
-            member.PortalUserId = portalUser.Id;
-
-            _db.AuditLogs.Add(new AuditLog
-            {
-                TenantId = _tenant.TenantId,
-                BranchId = branch.Id,
-                Module = "Member Management",
-                Action = "Registered New Member",
-                RefId = member.MemberCode,
-                ActorName = _tenant.UserName ?? "system",
-                ActorRole = _tenant.UserRole ?? AppRoles.Admin,
-                Details = $"Registered {member.FullName} ({member.MemberCode}) with portal account '{portalUsername}'"
-            });
-
-            await _db.SaveChangesAsync(ct);
-            if (tx is not null) await tx.CommitAsync(ct);
-
-            member.Branch = branch;
-            return new MemberOperationResult(true, null, 201, MapDetail(member), portalUsername, defaultPortalPassword);
         }
 
         return new MemberOperationResult(false, "Unable to register member due to code conflict.", 409);
@@ -670,6 +681,9 @@ public sealed class MemberService : IMemberService
 
         if (member.Nominee is not null && !string.IsNullOrWhiteSpace(nomineeName))
         {
+            if (!string.IsNullOrWhiteSpace(nomineePhone) && !IsValidMobile(nomineePhone.Trim()))
+                return new MemberOperationResult(false, "Enter a valid Nominee mobile number (e.g., 017XXXXXXXX).", 400);
+
             member.Nominee.FullName = nomineeName.Trim();
             if (!string.IsNullOrWhiteSpace(nomineeRelation)) member.Nominee.Relation = nomineeRelation.Trim();
             if (!string.IsNullOrWhiteSpace(nomineePhone)) member.Nominee.Phone = nomineePhone.Trim();
@@ -771,6 +785,15 @@ public sealed class MemberService : IMemberService
         if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(nid) || string.IsNullOrWhiteSpace(phone))
             return new MemberOperationResult(false, "Nominee Name, NID, and Phone are required.", 400);
 
+        if (!IsValidNid(nid))
+            return new MemberOperationResult(false, "Nominee NID Number must be 10, 13, or 17 digits.", 400);
+
+        if (!IsValidMobile(phone))
+            return new MemberOperationResult(false, "Enter a valid Nominee mobile number (e.g., 017XXXXXXXX).", 400);
+
+        if (!removeSignature && !string.IsNullOrWhiteSpace(signatureBase64) && !IsValidImageDataUri(signatureBase64, out var sigErr))
+            return new MemberOperationResult(false, sigErr, 400);
+
         if (member.Nominee is null)
         {
             member.Nominee = new MemberNominee { TenantId = _tenant.TenantId, MemberId = member.Id };
@@ -856,58 +879,85 @@ public sealed class MemberService : IMemberService
         if (string.IsNullOrWhiteSpace(reason))
             return new MemberOperationResult(false, "A reason is required to change member status.", 400);
 
-        if (request.NewStatus == MemberStatus.Closed)
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        async Task<MemberOperationResult> ExecuteChangeStatusAsync()
         {
-            if (await _db.Loans.AnyAsync(
-                    l => l.MemberId == id &&
-                         l.Status != LoanStatus.Closed &&
-                         l.Status != LoanStatus.Rejected &&
-                         l.Status != LoanStatus.WrittenOff,
-                    ct))
-            {
-                return new MemberOperationResult(false, "Cannot close member while active or pending/approved loans remain open.", 400);
-            }
+            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
 
-            if (await _db.SavingsAccounts.AnyAsync(s => s.MemberId == id && s.Balance > 0m, ct))
+            try
             {
-                return new MemberOperationResult(false, "Cannot close member while positive savings balance remains.", 400);
-            }
+                if (request.NewStatus == MemberStatus.Closed)
+                {
+                    if (await _db.Loans.AnyAsync(
+                            l => l.MemberId == id &&
+                                 l.Status != LoanStatus.Closed &&
+                                 l.Status != LoanStatus.Rejected &&
+                                 l.Status != LoanStatus.WrittenOff,
+                            ct))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new MemberOperationResult(false, "Cannot close member while active or pending/approved loans remain open.", 400);
+                    }
 
-            if (await _db.SavingsWithdrawalRequests.AnyAsync(
-                    w => w.MemberId == id &&
-                         (w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved),
-                    ct))
+                    if (await _db.SavingsAccounts.AnyAsync(s => s.MemberId == id && s.Balance > 0m, ct))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new MemberOperationResult(false, "Cannot close member while positive savings balance remains.", 400);
+                    }
+
+                    if (await _db.SavingsWithdrawalRequests.AnyAsync(
+                            w => w.MemberId == id &&
+                                 (w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved),
+                            ct))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new MemberOperationResult(false, "Cannot close member while pending or approved savings withdrawal requests exist.", 400);
+                    }
+                }
+
+                member.Status = request.NewStatus;
+
+                if (member.PortalUserId.HasValue)
+                {
+                    var portalUser = await _userManager.FindByIdAsync(member.PortalUserId.Value.ToString());
+                    if (portalUser is not null)
+                    {
+                        portalUser.IsActive = request.NewStatus != MemberStatus.Suspended && request.NewStatus != MemberStatus.Closed;
+                        var uRes = await _userManager.UpdateAsync(portalUser);
+                        if (!uRes.Succeeded)
+                        {
+                            if (tx is not null) await tx.RollbackAsync(ct);
+                            return new MemberOperationResult(false, "Failed to update member portal account status.", 500);
+                        }
+                    }
+                }
+
+                _db.AuditLogs.Add(new AuditLog
+                {
+                    TenantId = _tenant.TenantId,
+                    BranchId = member.BranchId,
+                    Module = "Member Management",
+                    Action = "Changed Member Status",
+                    RefId = member.MemberCode,
+                    ActorName = _tenant.UserName ?? "system",
+                    ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+                    Details = $"Status -> {request.NewStatus}. Reason: {reason}"
+                });
+
+                await _db.SaveChangesAsync(ct);
+                if (tx is not null) await tx.CommitAsync(ct);
+                return new MemberOperationResult(true, null, 200, MapDetail(member));
+            }
+            catch
             {
-                return new MemberOperationResult(false, "Cannot close member while pending or approved savings withdrawal requests exist.", 400);
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw;
             }
         }
 
-        member.Status = request.NewStatus;
-
-        if (member.PortalUserId.HasValue)
-        {
-            var portalUser = await _userManager.FindByIdAsync(member.PortalUserId.Value.ToString());
-            if (portalUser is not null)
-            {
-                portalUser.IsActive = request.NewStatus != MemberStatus.Suspended && request.NewStatus != MemberStatus.Closed;
-                await _userManager.UpdateAsync(portalUser);
-            }
-        }
-
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = member.BranchId,
-            Module = "Member Management",
-            Action = "Changed Member Status",
-            RefId = member.MemberCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Details = $"Status -> {request.NewStatus}. Reason: {reason}"
-        });
-
-        await _db.SaveChangesAsync(ct);
-        return new MemberOperationResult(true, null, 200, MapDetail(member));
+        return ownsTx
+            ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteChangeStatusAsync)
+            : await ExecuteChangeStatusAsync();
     }
 
     private static bool IsValidNid(string nid) =>
