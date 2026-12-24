@@ -21,10 +21,11 @@
             .ToDictionaryAsync(r => r.ModuleKey, r => r.CanView);
     bool CanViewMod(string key)
     {
-        if (userRole == AppRoles.Admin || rolePermMap.Count == 0) return true;
-        if (rolePermMap.TryGetValue(key, out var can) && can) return true;
+        if (userRole == AppRoles.Admin) return true;
+        if (rolePermMap.Count == 0) return false;
+        if (rolePermMap.TryGetValue(key, out var can)) return can;
         if (!key.Contains('.')) return rolePermMap.Any(kv => kv.Key.StartsWith(key + ".") && kv.Value);
-        return !rolePermMap.ContainsKey(key);
+        return false;
     }
 }
 <!DOCTYPE html>
