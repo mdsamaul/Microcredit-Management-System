@@ -263,6 +263,20 @@ public sealed class PermissionInitializationAndHttpAuthTests
                     .SingleOrDefaultAsync(r => r.RoleName == "User:officer" && r.ModuleKey == "members");
                 Assert.NotNull(userOverride);
                 Assert.False(userOverride!.CanView);
+
+                // Unrelated tracked entities must not be detached by EnsureDefaultRolePermissionsAsync
+                var unrelatedBranch = new Branch
+                {
+                    TenantId = DbSeeder.DefaultTenantId,
+                    BranchCode = "BR-99",
+                    ShortCode = "T9",
+                    NameEn = "Tracked Test Branch",
+                    NameBn = "ট্র্যাকড ব্রাঞ্চ",
+                    IsActive = true
+                };
+                finalDb.Branches.Add(unrelatedBranch);
+                await RolePermissionCatalog.EnsureDefaultRolePermissionsAsync(finalDb, DbSeeder.DefaultTenantId);
+                Assert.Equal(EntityState.Added, finalDb.Entry(unrelatedBranch).State);
             }
         }
         finally
@@ -445,6 +459,38 @@ public sealed class PermissionInitializationAndHttpAuthTests
             var accReportsDenied = await accClient.GetAsync("/AdminMvc/Reports");
             Assert.Equal(HttpStatusCode.Redirect, accReportsDenied.StatusCode);
             Assert.StartsWith("/Account/AccessDenied", accReportsDenied.Headers.Location?.PathAndQuery, StringComparison.OrdinalIgnoreCase);
+
+            // Remove User:loanofficer override and verify role-level Group Lending + Rescheduling access works
+            await using (var db = CreateDbContext(connStr))
+            {
+                var overrides = await db.RolePermissions.Where(r => r.RoleName == "User:loanofficer").ToListAsync();
+                db.RolePermissions.RemoveRange(overrides);
+                await db.SaveChangesAsync();
+            }
+
+            // Integrated P1 + P2 HTTP checks for LoanOfficer (Group Lending + Rescheduling)
+            var officerGroupsOk = await mvcClient.GetAsync("/GroupsMvc/Samity");
+            Assert.Equal(HttpStatusCode.OK, officerGroupsOk.StatusCode);
+            var officerReschedOk = await mvcClient.GetAsync("/LoansMvc/Rescheduling");
+            Assert.Equal(HttpStatusCode.OK, officerReschedOk.StatusCode);
+
+            // Integrated Admin HTTP checks
+            using var adminHandler = new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() };
+            using var adminClient = new HttpClient(adminHandler) { BaseAddress = new Uri(baseUrl) };
+            await SignInCookieAsync(adminClient, "admin", "Mms@1234");
+            Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/AdminMvc/AccessControl")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/LoansMvc/Rescheduling")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/GroupsMvc/Samity")).StatusCode);
+
+            // Integrated Manager HTTP checks (Rescheduling & Groups allowed; AccessControl denied)
+            using var mgrHandler = new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() };
+            using var mgrClient = new HttpClient(mgrHandler) { BaseAddress = new Uri(baseUrl) };
+            await SignInCookieAsync(mgrClient, "manager", "Mms@1234");
+            Assert.Equal(HttpStatusCode.OK, (await mgrClient.GetAsync("/LoansMvc/Rescheduling")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await mgrClient.GetAsync("/GroupsMvc/Samity")).StatusCode);
+            var mgrAccessControlDenied = await mgrClient.GetAsync("/AdminMvc/AccessControl");
+            Assert.Equal(HttpStatusCode.Redirect, mgrAccessControlDenied.StatusCode);
+            Assert.StartsWith("/Account/AccessDenied", mgrAccessControlDenied.Headers.Location?.PathAndQuery, StringComparison.OrdinalIgnoreCase);
 
             // Scenario C (Fail-closed when role permissions are missing): delete all LoanOfficer RolePermissions -> PermissionService returns false
             await using (var db = CreateDbContext(connStr))
