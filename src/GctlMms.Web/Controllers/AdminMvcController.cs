@@ -325,117 +325,6 @@ public class AdminMvcController : Controller
         return RedirectToAction(nameof(Settings));
     }
 
-    private static readonly (string Key, string Title, string Kind)[] ModuleCatalog =
-    {
-        ("dashboard", "Dashboard", "Page"),
-        ("branches", "Branch Management", "Page"),
-
-        ("members", "Member Management", "Page"),
-        ("members.register", "Member Registration", "Tab"),
-        ("members.list", "Member List", "Tab"),
-        ("members.profile", "Member Profile", "Tab"),
-        ("members.nid", "NID Information", "Tab"),
-        ("members.nominee", "Nominee Information", "Tab"),
-        ("members.verification", "Member Verification", "Tab"),
-        ("members.status", "Member Status", "Tab"),
-
-        ("loans", "Loan Management", "Page"),
-        ("loans.application", "Loan Application", "Tab"),
-        ("loans.verification", "Loan Verification", "Tab"),
-        ("loans.approval", "Loan Approval", "Tab"),
-        ("loans.disbursement", "Loan Disbursement", "Tab"),
-        ("loans.schedule", "Loan Schedule", "Tab"),
-        ("loans.renewal", "Loan Renewal", "Tab"),
-        ("loans.closing", "Loan Settlement & Closure", "Tab"),
-
-        ("collections", "Collection Management", "Page"),
-        ("collections.daily", "Daily Installment Collection", "Tab"),
-        ("collections.weekly", "Weekly Collection", "Tab"),
-        ("collections.monthly", "Monthly Collection", "Tab"),
-        ("collections.due", "Due Collection", "Tab"),
-        ("collections.advance", "Advance Collection", "Tab"),
-        ("collections.overdue", "Overdue, DPD & PAR", "Tab"),
-        ("collections.recovery", "Recovery Management", "Tab"),
-        ("collections.receipts", "Collection Receipt", "Tab"),
-
-        ("savings", "Savings Management", "Page"),
-        ("savings.accounts", "Savings Account", "Tab"),
-        ("savings.periodic", "Daily/Weekly Savings", "Tab"),
-        ("savings.deposit", "Savings Deposit", "Tab"),
-        ("savings.withdraw", "Savings Withdrawal", "Tab"),
-        ("savings.interest", "Savings Interest Calculation", "Tab"),
-        ("savings.balance", "Savings Balance", "Tab"),
-        ("savings.statement", "Savings Statement", "Tab"),
-
-        ("accounting", "Accounts & Finance", "Page"),
-        ("accounting.cashbook", "Cash Book", "Tab"),
-        ("accounting.ledger", "General Ledger", "Tab"),
-        ("accounting.vouchers", "Voucher Management", "Tab"),
-        ("accounting.income-expense", "Income & Expense", "Tab"),
-        ("accounting.bank", "Bank Transactions", "Tab"),
-        ("accounting.trial-balance", "Trial Balance", "Tab"),
-        ("accounting.balance-sheet", "Balance Sheet", "Tab"),
-
-        ("groups", "Group Lending", "Page"),
-        ("groups.samity", "Samity / Group", "Tab"),
-        ("groups.loans", "Group Loans", "Tab"),
-        ("groups.collection", "Group Collection", "Tab"),
-        ("groups.performance", "Group Performance", "Tab"),
-        ("groups.products", "Loan Products", "Tab"),
-        ("groups.sms", "SMS Reminders", "Tab"),
-
-        ("ops", "Operations & Control", "Page"),
-        ("ops.handover", "Cash Handover", "Tab"),
-        ("ops.dayend", "Day-End Close", "Tab"),
-        ("ops.rescheduling", "Loan Rescheduling", "Tab"),
-        ("ops.audit", "Audit Trail", "Tab"),
-
-        ("reports", "Reports", "Page"),
-        ("users", "User Management", "Page"),
-        ("access-control", "Access Control", "Page"),
-        ("settings", "System Settings", "Page")
-    };
-
-    private static readonly string[] ManagedRoles =
-    {
-        AppRoles.Admin, AppRoles.Manager, AppRoles.Accountant, AppRoles.LoanOfficer, AppRoles.Cashier, AppRoles.Member
-    };
-
-    private static (bool View, bool Add, bool Edit, bool Delete, bool Print) DefaultPerm(string role, string mod)
-    {
-        var baseMod = mod.Split('.')[0];
-        return role switch
-        {
-            AppRoles.Admin => (true, true, true, true, true),
-            AppRoles.Manager => baseMod switch
-            {
-                "users" or "access-control" or "settings" => (false, false, false, false, false),
-                "accounting" or "reports" => (true, false, false, false, true),
-                _ => (true, true, true, false, true)
-            },
-            AppRoles.Accountant => baseMod switch
-            {
-                "accounting" => (true, true, true, true, true),
-                "savings" or "collections" or "reports" or "ops" => (true, true, false, false, true),
-                "dashboard" or "branches" or "members" or "loans" => (true, false, false, false, true),
-                _ => (false, false, false, false, false)
-            },
-            AppRoles.LoanOfficer => baseMod switch
-            {
-                "dashboard" or "members" or "loans" or "collections" or "savings" or "ops" => (true, true, true, false, true),
-                "reports" => (true, false, false, false, true),
-                _ => (false, false, false, false, false)
-            },
-            AppRoles.Cashier => baseMod switch
-            {
-                "dashboard" or "members" => (true, false, false, false, false),
-                "loans" or "collections" or "savings" or "accounting" or "ops" => (true, true, false, false, true),
-                _ => (false, false, false, false, false)
-            },
-            _ => baseMod == "dashboard" ? (true, false, false, false, false) : (false, false, false, false, false)
-        };
-    }
-
     [Authorize(Roles = AppRoles.Admin)]
     public async Task<IActionResult> AccessControl(string? scope = "Role", string? key = AppRoles.Admin, string? role = null)
     {
@@ -449,7 +338,7 @@ public class AdminMvcController : Controller
             .ToListAsync();
         var userRecords = new List<AcTargetRow>();
         int idx = 1;
-        foreach (var r in ManagedRoles)
+        foreach (var r in RolePermissionCatalog.ManagedRoles)
         {
             userRecords.Add(new AcTargetRow("Role", r, (idx++).ToString("D4"), r, ""));
         }
@@ -480,54 +369,28 @@ public class AdminMvcController : Controller
                 storageKey = $"User:{targetUser.Key}";
                 displayId = $"{targetUser.Key} [User]";
                 displayName = targetUser.Name;
-                selectedRoleFallback = ManagedRoles.Contains(targetUser.Sub) ? targetUser.Sub : AppRoles.LoanOfficer;
+                selectedRoleFallback = RolePermissionCatalog.ManagedRoles.Contains(targetUser.Sub) ? targetUser.Sub : AppRoles.LoanOfficer;
             }
         }
         else
         {
-            var selectedRole = ManagedRoles.Contains(key) ? key! : AppRoles.Admin;
+            var selectedRole = RolePermissionCatalog.ManagedRoles.Contains(key) ? key! : AppRoles.Admin;
             storageKey = selectedRole;
             displayId = $"{selectedRole} [Role]";
             displayName = selectedRole;
             selectedRoleFallback = selectedRole;
         }
 
+        await RolePermissionCatalog.EnsureDefaultRolePermissionsAsync(_db, _tenant.TenantId);
         var existing = await _db.RolePermissions.ToListAsync();
-        bool addedAny = false;
-        foreach (var r in ManagedRoles)
-        {
-            foreach (var m in ModuleCatalog)
-            {
-                if (!existing.Any(x => x.RoleName == r && x.ModuleKey == m.Key))
-                {
-                    var d = DefaultPerm(r, m.Key);
-                    var rp = new RolePermission
-                    {
-                        TenantId = _tenant.TenantId,
-                        RoleName = r,
-                        ModuleKey = m.Key,
-                        ModuleTitle = m.Title,
-                        CanView = d.View,
-                        CanAdd = d.Add,
-                        CanEdit = d.Edit,
-                        CanDelete = d.Delete,
-                        CanPrint = d.Print
-                    };
-                    _db.RolePermissions.Add(rp);
-                    existing.Add(rp);
-                    addedAny = true;
-                }
-            }
-        }
-        if (addedAny) await _db.SaveChangesAsync();
 
-        var catalogKeys = ModuleCatalog.Select(m => m.Key).ToHashSet();
+        var catalogKeys = RolePermissionCatalog.ModuleCatalog.Select(m => m.Key).ToHashSet();
         var effectiveKey = isUserScope && !existing.Any(x => x.RoleName == storageKey)
             ? selectedRoleFallback
             : storageKey;
 
         var roleRows = existing.Where(x => x.RoleName == effectiveKey && catalogKeys.Contains(x.ModuleKey))
-            .OrderBy(x => Array.FindIndex(ModuleCatalog, m => m.Key == x.ModuleKey))
+            .OrderBy(x => Array.FindIndex(RolePermissionCatalog.ModuleCatalog, m => m.Key == x.ModuleKey))
             .ToList();
 
         ViewBag.SelectedScope = isUserScope ? "User" : "Role";
@@ -537,7 +400,7 @@ public class AdminMvcController : Controller
         ViewBag.DisplayName = displayName;
         ViewBag.HasUserOverride = isUserScope && existing.Any(x => x.RoleName == storageKey);
         ViewBag.AcRecords = userRecords;
-        ViewBag.ModuleCatalog = ModuleCatalog;
+        ViewBag.ModuleCatalog = RolePermissionCatalog.ModuleCatalog;
         return View("~/Views/Admin/AccessControl.cshtml", roleRows);
     }
 
@@ -555,7 +418,7 @@ public class AdminMvcController : Controller
         List<string>? printKeys)
     {
         var isUser = string.Equals(scope, "User", StringComparison.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(storageKey) || (!isUser && !ManagedRoles.Contains(storageKey)))
+        if (string.IsNullOrWhiteSpace(storageKey) || (!isUser && !RolePermissionCatalog.ManagedRoles.Contains(storageKey)))
         {
             TempData["Error"] = "Invalid access code target.";
             return RedirectToAction(nameof(AccessControl));
@@ -568,7 +431,7 @@ public class AdminMvcController : Controller
         var pSet = new HashSet<string>(printKeys ?? new());
 
         var rows = await _db.RolePermissions.Where(x => x.RoleName == storageKey).ToListAsync();
-        foreach (var m in ModuleCatalog)
+        foreach (var m in RolePermissionCatalog.ModuleCatalog)
         {
             var row = rows.FirstOrDefault(x => x.ModuleKey == m.Key);
             if (row is null)
@@ -621,11 +484,11 @@ public class AdminMvcController : Controller
             await _db.SaveChangesAsync();
             TempData["Success"] = $"User override removed for '{key}'. Now inherits role permissions.";
         }
-        else if (ManagedRoles.Contains(storageKey))
+        else if (RolePermissionCatalog.ManagedRoles.Contains(storageKey))
         {
             foreach (var r in rows)
             {
-                var d = DefaultPerm(storageKey, r.ModuleKey);
+                var d = RolePermissionCatalog.GetDefaultPermission(storageKey, r.ModuleKey);
                 r.CanView = d.View;
                 r.CanAdd = d.Add;
                 r.CanEdit = d.Edit;

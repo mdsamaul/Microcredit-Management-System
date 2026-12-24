@@ -285,5 +285,20 @@ public static class DbSeeder
                 if (savByBranch.Count > 0) await db.SaveChangesAsync();
             }
         }
+
+        // Seed default role permissions idempotently for all active tenants (including DefaultTenantId)
+        var activeTenantIds = await db.Tenants
+            .IgnoreQueryFilters()
+            .Where(t => t.IsActive)
+            .Select(t => t.Id)
+            .ToListAsync();
+
+        if (!activeTenantIds.Contains(DefaultTenantId))
+            activeTenantIds.Insert(0, DefaultTenantId);
+
+        foreach (var tid in activeTenantIds)
+        {
+            await RolePermissionCatalog.EnsureDefaultRolePermissionsAsync(db, tid);
+        }
     }
 }
