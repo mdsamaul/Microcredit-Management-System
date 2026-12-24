@@ -1,0 +1,37 @@
+@{
+    ViewData["Title"] = "Access Denied";
+    var homeUrl = ViewBag.HomeUrl as string ?? Url.Action("Index", "Dashboard") ?? "/";
+}
+
+<div class="container-fluid py-4">
+    <div class="row justify-content-center">
+        <div class="col-12 col-md-8 col-lg-6">
+            <div class="mms-card shadow-sm border-danger-subtle" id="accessDeniedCard">
+                <div class="mms-card-header bg-danger-subtle d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <h5 class="mb-0 text-danger fw-bold">
+                        <i class="fa-solid fa-ban me-2"></i>
+                        <span data-i18n="accessDeniedTitle">Access Denied</span>
+                        <span class="ms-1 text-muted fw-normal small">/ অ্যাক্সেস অনুমোদিত নয়</span>
+                    </h5>
+                    <span class="badge bg-danger">HTTP 403 Forbidden</span>
+                </div>
+                <div class="mms-card-body p-4">
+                    <p class="mb-2 fw-semibold" id="accessDeniedMessage">
+                        Your current account does not have permission to access the requested page.
+                    </p>
+                    <p class="text-muted small mb-4">
+                        আপনার বর্তমান অ্যাকাউন্টে এই পৃষ্ঠাটি দেখার অনুমতি নেই। অনুগ্রহ করে সিস্টেম অ্যাডমিনিস্ট্রেটরের সাথে যোগাযোগ করুন।
+                    </p>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="if (window.history.length > 1) { window.history.back(); } else { window.location.href = '@homeUrl'; }">
+                            <i class="fa-solid fa-arrow-left me-1"></i>Go Back
+                        </button>
+                        <a href="@homeUrl" class="btn btn-navy btn-sm" id="accessDeniedHomeLink">
+                            <i class="fa-solid fa-house me-1"></i>Return to Home
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

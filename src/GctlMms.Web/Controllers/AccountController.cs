@@ -21,7 +21,7 @@ public class AccountController : Controller
 
     [HttpGet]
     [AllowAnonymous]
-    public IActionResult Login()
+    public IActionResult Login(string? returnUrl = null)
     {
         if (User.Identity?.IsAuthenticated == true)
         {
@@ -29,14 +29,23 @@ public class AccountController : Controller
                 ? RedirectToAction("Index", "MemberPortalMvc")
                 : RedirectToAction("Index", "Dashboard");
         }
+
+        ViewBag.ReturnUrl = !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)
+            ? returnUrl
+            : null;
         return View();
     }
 
     [HttpPost]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Login(string username, string password)
+    public async Task<IActionResult> Login(string username, string password, string? returnUrl = null)
     {
+        var safeReturnUrl = !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)
+            ? returnUrl
+            : null;
+        ViewBag.ReturnUrl = safeReturnUrl;
+
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
         {
             ViewBag.Error = "Username and password are required.";
@@ -72,9 +81,24 @@ public class AccountController : Controller
             new ClaimsPrincipal(identity),
             new AuthenticationProperties { IsPersistent = true });
 
+        if (!string.IsNullOrWhiteSpace(safeReturnUrl))
+            return LocalRedirect(safeReturnUrl);
+
         return role == AppRoles.Member
             ? RedirectToAction("Index", "MemberPortalMvc")
             : RedirectToAction("Index", "Dashboard");
+    }
+
+    [HttpGet]
+    [Authorize]
+    public IActionResult AccessDenied()
+    {
+        Response.StatusCode = StatusCodes.Status403Forbidden;
+        ViewData["Title"] = "Access Denied";
+        ViewBag.HomeUrl = User.IsInRole(AppRoles.Member)
+            ? Url.Action("Index", "MemberPortalMvc")
+            : Url.Action("Index", "Dashboard");
+        return View();
     }
 
     [HttpPost]
