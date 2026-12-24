@@ -7,6 +7,7 @@ using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Identity;
 using GctlMms.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace GctlMms.Infrastructure.Services;
@@ -766,8 +767,30 @@ public sealed class MemberService : IMemberService
             Details = $"Updated NID for {member.MemberCode}; Verified={member.NidVerified}"
         });
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueKeyViolation(ex, "IX_Members_TenantId_NidNumber"))
+        {
+            return new MemberOperationResult(false, $"NID '{nid}' is already assigned to another member.", 409);
+        }
+
         return new MemberOperationResult(true, null, 200, MapDetail(member));
+    }
+
+    private static bool IsUniqueKeyViolation(DbUpdateException ex, string indexName)
+    {
+        for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SqlException sqlEx &&
+                (sqlEx.Number == 2601 || sqlEx.Number == 2627) &&
+                sqlEx.Message.Contains(indexName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     public async Task<MemberOperationResult> UpdateNomineeAsync(Guid id, NomineeDto request, string? signatureBase64 = null, bool removeSignature = false, CancellationToken ct = default)
