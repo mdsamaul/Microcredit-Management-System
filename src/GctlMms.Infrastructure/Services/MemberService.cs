@@ -920,6 +920,21 @@ public sealed class MemberService : IMemberService
                         if (tx is not null) await tx.RollbackAsync(ct);
                         return new MemberOperationResult(false, "Cannot close member while pending or approved savings withdrawal requests exist.", 400);
                     }
+
+                    if (await _db.GroupLoanMemberAllocations.AnyAsync(
+                            a => a.MemberId == id &&
+                                 a.GroupLoanApplication != null &&
+                                 (a.GroupLoanApplication.Status == GroupLoanStatus.Draft ||
+                                  a.GroupLoanApplication.Status == GroupLoanStatus.Submitted ||
+                                  a.GroupLoanApplication.Status == GroupLoanStatus.Verified ||
+                                  a.GroupLoanApplication.Status == GroupLoanStatus.Recommended ||
+                                  a.GroupLoanApplication.Status == GroupLoanStatus.Approved ||
+                                  a.GroupLoanApplication.Status == GroupLoanStatus.Returned),
+                            ct))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new MemberOperationResult(false, "Cannot close member who is part of an active or pending group loan application.", 400);
+                    }
                 }
 
                 member.Status = request.NewStatus;
