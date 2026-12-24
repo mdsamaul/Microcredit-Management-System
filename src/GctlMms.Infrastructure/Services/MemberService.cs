@@ -852,41 +852,71 @@ public sealed class MemberService : IMemberService
 
     public async Task<MemberOperationResult> VerifyKycAsync(Guid id, VerifyMemberKycRequest request, CancellationToken ct = default)
     {
-        var member = await _db.Members.Include(m => m.Branch).Include(m => m.Nominee).FirstOrDefaultAsync(m => m.Id == id, ct);
-        if (member is null)
-            return new MemberOperationResult(false, "Member not found.", 404);
-
-        if (!CanAccessBranch(member.BranchId))
-            return new MemberOperationResult(false, "You are not authorized to verify members in another branch.", 403);
-
-        if (member.Status is MemberStatus.Closed or MemberStatus.Suspended)
-            return new MemberOperationResult(false, $"Cannot perform KYC verification while member status is {member.Status}. Use Member Status workflow to reactivate first.", 400);
-
-        member.VerificationStatus = request.Decision;
-        member.VerificationRemarks = string.IsNullOrWhiteSpace(request.Remarks)
-            ? $"{request.Decision} by {_tenant.UserName ?? "system"}"
-            : request.Remarks.Trim();
-
-        if (request.Decision == KycVerificationStatus.Verified && member.Status == MemberStatus.Inactive)
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        async Task<MemberOperationResult> ExecuteVerifyKycAsync()
         {
-            member.Status = MemberStatus.Active;
-            member.NidVerified = true;
+            if (ownsTx) _db.ChangeTracker.Clear();
+            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+            try
+            {
+                await MemberRowLockHelper.AcquireMemberLockAsync(_db, _tenant.TenantId, id, ct);
+
+                var member = await _db.Members.Include(m => m.Branch).Include(m => m.Nominee).FirstOrDefaultAsync(m => m.Id == id, ct);
+                if (member is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new MemberOperationResult(false, "Member not found.", 404);
+                }
+
+                if (!CanAccessBranch(member.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new MemberOperationResult(false, "You are not authorized to verify members in another branch.", 403);
+                }
+
+                if (member.Status is MemberStatus.Closed or MemberStatus.Suspended)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new MemberOperationResult(false, $"Cannot perform KYC verification while member status is {member.Status}. Use Member Status workflow to reactivate first.", 400);
+                }
+
+                member.VerificationStatus = request.Decision;
+                member.VerificationRemarks = string.IsNullOrWhiteSpace(request.Remarks)
+                    ? $"{request.Decision} by {_tenant.UserName ?? "system"}"
+                    : request.Remarks.Trim();
+
+                if (request.Decision == KycVerificationStatus.Verified && member.Status == MemberStatus.Inactive)
+                {
+                    member.Status = MemberStatus.Active;
+                    member.NidVerified = true;
+                }
+
+                _db.AuditLogs.Add(new AuditLog
+                {
+                    TenantId = _tenant.TenantId,
+                    BranchId = member.BranchId,
+                    Module = "Member Management",
+                    Action = $"KYC {request.Decision}",
+                    RefId = member.MemberCode,
+                    ActorName = _tenant.UserName ?? "system",
+                    ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+                    Details = member.VerificationRemarks
+                });
+
+                await _db.SaveChangesAsync(ct);
+                if (tx is not null) await tx.CommitAsync(ct);
+                return new MemberOperationResult(true, null, 200, MapDetail(member));
+            }
+            catch
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw;
+            }
         }
 
-        _db.AuditLogs.Add(new AuditLog
-        {
-            TenantId = _tenant.TenantId,
-            BranchId = member.BranchId,
-            Module = "Member Management",
-            Action = $"KYC {request.Decision}",
-            RefId = member.MemberCode,
-            ActorName = _tenant.UserName ?? "system",
-            ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Details = member.VerificationRemarks
-        });
-
-        await _db.SaveChangesAsync(ct);
-        return new MemberOperationResult(true, null, 200, MapDetail(member));
+        return ownsTx
+            ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteVerifyKycAsync)
+            : await ExecuteVerifyKycAsync();
     }
 
     public async Task<MemberOperationResult> ChangeStatusAsync(Guid id, ChangeMemberStatusRequest request, CancellationToken ct = default)
@@ -898,6 +928,7 @@ public sealed class MemberService : IMemberService
         var ownsTx = _db.Database.CurrentTransaction is null;
         async Task<MemberOperationResult> ExecuteChangeStatusAsync()
         {
+            if (ownsTx) _db.ChangeTracker.Clear();
             await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
 
             try
