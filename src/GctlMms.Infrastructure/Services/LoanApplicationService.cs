@@ -484,16 +484,6 @@ public sealed class LoanApplicationService : ILoanApplicationService
 
     public async Task<LoanOperationResult> ReviewAsync(Guid id, ApproveLoanRequest request, CancellationToken ct = default)
     {
-        var loan = await _db.Loans.Include(l => l.LoanProduct).FirstOrDefaultAsync(l => l.Id == id, ct);
-        if (loan is null)
-            return new LoanOperationResult(false, "Loan application not found.", 404);
-
-        if (!CanAccessBranch(loan.BranchId))
-            return new LoanOperationResult(false, "You are not authorized to review applications in another branch.", 403);
-
-        if (loan.Status != LoanStatus.Verified)
-            return new LoanOperationResult(false, $"Loan in status '{loan.Status}' cannot be reviewed. Field verification is required first.", 400);
-
         var decision = (request.Decision ?? string.Empty).Trim();
         if (!decision.Equals("Approved", StringComparison.OrdinalIgnoreCase) &&
             !decision.Equals("Returned", StringComparison.OrdinalIgnoreCase) &&
@@ -502,84 +492,198 @@ public sealed class LoanApplicationService : ILoanApplicationService
             return new LoanOperationResult(false, "Decision must be Approved, Returned, or Rejected.", 400);
         }
 
-        // Maker-Checker separation of duties: creator cannot approve their own application (including Admin)
         if (decision.Equals("Approved", StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(_tenant.UserId) && string.IsNullOrWhiteSpace(_tenant.UserName))
                 return new LoanOperationResult(false, "User identity is required to approve a loan application.", 403);
 
-            var isSameCreator =
-                (!string.IsNullOrWhiteSpace(loan.CreatedByUserId) && !string.IsNullOrWhiteSpace(_tenant.UserId) &&
-                 string.Equals(loan.CreatedByUserId, _tenant.UserId, StringComparison.OrdinalIgnoreCase))
-                || (string.IsNullOrWhiteSpace(loan.CreatedByUserId) && !string.IsNullOrWhiteSpace(loan.CreatedBy) &&
-                    !string.IsNullOrWhiteSpace(_tenant.UserName) &&
-                    string.Equals(loan.CreatedBy, _tenant.UserName, StringComparison.OrdinalIgnoreCase));
+            var loanTarget = await _db.Loans.AsNoTracking()
+                .Where(l => l.Id == id)
+                .Select(l => new { l.MemberId, l.BranchId })
+                .FirstOrDefaultAsync(ct);
+            if (loanTarget is null)
+                return new LoanOperationResult(false, "Loan application not found.", 404);
 
-            if (isSameCreator)
-                return new LoanOperationResult(false, "Maker-checker policy prohibits approving your own loan application.", 403);
-        }
+            if (!CanAccessBranch(loanTarget.BranchId))
+                return new LoanOperationResult(false, "You are not authorized to review applications in another branch.", 403);
 
-        if (decision.Equals("Approved", StringComparison.OrdinalIgnoreCase))
-        {
-            var effectiveApproved = request.ApprovedAmount > 0
-                ? request.ApprovedAmount
-                : (loan.RecommendedAmount ?? loan.RequestedAmount);
-
-            if (effectiveApproved <= 0)
-                return new LoanOperationResult(false, "Approved amount must be greater than zero.", 400);
-
-            if (loan.LoanProduct is not null &&
-                (effectiveApproved < loan.LoanProduct.MinAmount || effectiveApproved > loan.LoanProduct.MaxAmount))
+            var ownsTx = _db.Database.CurrentTransaction is null;
+            async Task<LoanOperationResult> ExecuteApproveAsync()
             {
-                return new LoanOperationResult(false, $"Approved amount must be between {loan.LoanProduct.MinAmount:N0} and {loan.LoanProduct.MaxAmount:N0}.", 400);
+                await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
+                try
+                {
+                    await MemberRowLockHelper.AcquireMemberLockAsync(_db, _tenant.TenantId, loanTarget.MemberId, ct);
+
+                    var loan = await _db.Loans.Include(l => l.LoanProduct).FirstOrDefaultAsync(l => l.Id == id, ct);
+                    if (loan is null)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "Loan application not found.", 404);
+                    }
+
+                    if (!CanAccessBranch(loan.BranchId))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "You are not authorized to review applications in another branch.", 403);
+                    }
+
+                    if (loan.Status != LoanStatus.Verified)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, $"Loan in status '{loan.Status}' cannot be reviewed. Field verification is required first.", 400);
+                    }
+
+                    // Maker-Checker separation of duties: creator cannot approve their own application (including Admin)
+                    var isSameCreator =
+                        (!string.IsNullOrWhiteSpace(loan.CreatedByUserId) && !string.IsNullOrWhiteSpace(_tenant.UserId) &&
+                         string.Equals(loan.CreatedByUserId, _tenant.UserId, StringComparison.OrdinalIgnoreCase))
+                        || (string.IsNullOrWhiteSpace(loan.CreatedByUserId) && !string.IsNullOrWhiteSpace(loan.CreatedBy) &&
+                            !string.IsNullOrWhiteSpace(_tenant.UserName) &&
+                            string.Equals(loan.CreatedBy, _tenant.UserName, StringComparison.OrdinalIgnoreCase));
+
+                    if (isSameCreator)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "Maker-checker policy prohibits approving your own loan application.", 403);
+                    }
+
+                    var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == loan.MemberId, ct);
+                    if (member is null)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "Member not found.", 404);
+                    }
+
+                    if (!CanAccessBranch(member.BranchId))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "You are not authorized to approve a loan for another branch member.", 403);
+                    }
+
+                    if (member.Status != MemberStatus.Active || member.VerificationStatus != KycVerificationStatus.Verified)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "Cannot approve loan: member must be Active and KYC Verified.", 400);
+                    }
+
+                    var effectiveApproved = request.ApprovedAmount > 0
+                        ? request.ApprovedAmount
+                        : (loan.RecommendedAmount ?? loan.RequestedAmount);
+
+                    if (effectiveApproved <= 0)
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, "Approved amount must be greater than zero.", 400);
+                    }
+
+                    if (loan.LoanProduct is not null &&
+                        (effectiveApproved < loan.LoanProduct.MinAmount || effectiveApproved > loan.LoanProduct.MaxAmount))
+                    {
+                        if (tx is not null) await tx.RollbackAsync(ct);
+                        return new LoanOperationResult(false, $"Approved amount must be between {loan.LoanProduct.MinAmount:N0} and {loan.LoanProduct.MaxAmount:N0}.", 400);
+                    }
+
+                    loan.ApprovedAmount = effectiveApproved;
+                    loan.Status = LoanStatus.Approved;
+                    loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+
+                    var approveRemarks = string.IsNullOrWhiteSpace(request.Remarks)
+                        ? $"{loan.Status} by {_tenant.UserName ?? "system"}"
+                        : request.Remarks.Trim();
+                    loan.ApprovalRemarks = approveRemarks;
+
+                    _db.LoanApprovalHistories.Add(new LoanApprovalHistory
+                    {
+                        TenantId = _tenant.TenantId,
+                        LoanId = loan.Id,
+                        Stage = loan.Status.ToString(),
+                        ActorName = _tenant.UserName ?? "system",
+                        ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+                        Amount = loan.ApprovedAmount,
+                        Remarks = approveRemarks
+                    });
+
+                    _db.AuditLogs.Add(new AuditLog
+                    {
+                        TenantId = _tenant.TenantId,
+                        BranchId = loan.BranchId,
+                        Module = "Loan Management",
+                        Action = $"{loan.Status} Loan Application",
+                        RefId = loan.LoanCode,
+                        ActorName = _tenant.UserName ?? "system",
+                        ActorRole = _tenant.UserRole ?? AppRoles.Manager,
+                        Details = $"{loan.LoanCode} -> {loan.Status}. {approveRemarks}"
+                    });
+
+                    await _db.SaveChangesAsync(ct);
+                    if (tx is not null) await tx.CommitAsync(ct);
+                    return new LoanOperationResult(true, null, 200, loan.Id, loan.LoanCode, loan.Status.ToString());
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new LoanOperationResult(false, "This loan application was modified concurrently. Please refresh and try again.", 409);
+                }
+                catch
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    throw;
+                }
             }
 
-            loan.ApprovedAmount = effectiveApproved;
-            loan.Status = LoanStatus.Approved;
-            loan.ApprovedDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            return ownsTx
+                ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteApproveAsync)
+                : await ExecuteApproveAsync();
         }
-        else if (decision.Equals("Returned", StringComparison.OrdinalIgnoreCase))
-        {
-            loan.Status = LoanStatus.Returned;
-        }
-        else
-        {
-            loan.Status = LoanStatus.Rejected;
-        }
+
+        var nonApproveLoan = await _db.Loans.Include(l => l.LoanProduct).FirstOrDefaultAsync(l => l.Id == id, ct);
+        if (nonApproveLoan is null)
+            return new LoanOperationResult(false, "Loan application not found.", 404);
+
+        if (!CanAccessBranch(nonApproveLoan.BranchId))
+            return new LoanOperationResult(false, "You are not authorized to review applications in another branch.", 403);
+
+        if (nonApproveLoan.Status != LoanStatus.Verified)
+            return new LoanOperationResult(false, $"Loan in status '{nonApproveLoan.Status}' cannot be reviewed. Field verification is required first.", 400);
+
+        nonApproveLoan.Status = decision.Equals("Returned", StringComparison.OrdinalIgnoreCase)
+            ? LoanStatus.Returned
+            : LoanStatus.Rejected;
 
         var remarks = string.IsNullOrWhiteSpace(request.Remarks)
-            ? $"{loan.Status} by {_tenant.UserName ?? "system"}"
+            ? $"{nonApproveLoan.Status} by {_tenant.UserName ?? "system"}"
             : request.Remarks.Trim();
 
-        loan.ApprovalRemarks = remarks;
+        nonApproveLoan.ApprovalRemarks = remarks;
 
         _db.LoanApprovalHistories.Add(new LoanApprovalHistory
         {
             TenantId = _tenant.TenantId,
-            LoanId = loan.Id,
-            Stage = loan.Status.ToString(),
+            LoanId = nonApproveLoan.Id,
+            Stage = nonApproveLoan.Status.ToString(),
             ActorName = _tenant.UserName ?? "system",
             ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Amount = loan.Status == LoanStatus.Approved ? loan.ApprovedAmount : loan.RequestedAmount,
+            Amount = nonApproveLoan.RequestedAmount,
             Remarks = remarks
         });
 
         _db.AuditLogs.Add(new AuditLog
         {
             TenantId = _tenant.TenantId,
-            BranchId = loan.BranchId,
+            BranchId = nonApproveLoan.BranchId,
             Module = "Loan Management",
-            Action = $"{loan.Status} Loan Application",
-            RefId = loan.LoanCode,
+            Action = $"{nonApproveLoan.Status} Loan Application",
+            RefId = nonApproveLoan.LoanCode,
             ActorName = _tenant.UserName ?? "system",
             ActorRole = _tenant.UserRole ?? AppRoles.Manager,
-            Details = $"{loan.LoanCode} -> {loan.Status}. {remarks}"
+            Details = $"{nonApproveLoan.LoanCode} -> {nonApproveLoan.Status}. {remarks}"
         });
 
         try
         {
             await _db.SaveChangesAsync(ct);
-            return new LoanOperationResult(true, null, 200, loan.Id, loan.LoanCode, loan.Status.ToString());
+            return new LoanOperationResult(true, null, 200, nonApproveLoan.Id, nonApproveLoan.LoanCode, nonApproveLoan.Status.ToString());
         }
         catch (DbUpdateConcurrencyException)
         {
