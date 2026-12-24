@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using GctlMms.Application.Common.Interfaces;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
@@ -173,7 +174,8 @@ public sealed class MemberService : IMemberService
             samityNames.GetValueOrDefault(m.Id),
             m.Nominee?.FullName,
             m.Nominee?.Relation,
-            m.Nominee?.Phone
+            m.Nominee?.Phone,
+            m.RowVersion is { Length: > 0 } ? Convert.ToBase64String(m.RowVersion) : null
         )).ToList();
 
         return new MemberListResultDto(
@@ -364,9 +366,45 @@ public sealed class MemberService : IMemberService
             return new MemberOperationResult(false, "Full Name, Phone, NID Number, and Present Address are required.", 400);
         }
 
+        if (!IsValidNid(nid))
+        {
+            return new MemberOperationResult(false, "NID Number must be 10, 13, or 17 digits.", 400);
+        }
+
+        if (!IsValidMobile(phone))
+        {
+            return new MemberOperationResult(false, "Enter a valid Bangladesh mobile number (e.g., 017XXXXXXXX).", 400);
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (request.DateOfBirth == default || request.DateOfBirth > today || request.DateOfBirth.AddYears(18) > today)
+        {
+            return new MemberOperationResult(false, "Valid Date of Birth is required (member must be at least 18 years old).", 400);
+        }
+
         if (string.IsNullOrWhiteSpace(nomineeName) || string.IsNullOrWhiteSpace(nomineeNid) || string.IsNullOrWhiteSpace(nomineePhone))
         {
             return new MemberOperationResult(false, "Nominee Name, NID, and Phone are required.", 400);
+        }
+
+        if (!IsValidNid(nomineeNid))
+        {
+            return new MemberOperationResult(false, "Nominee NID Number must be 10, 13, or 17 digits.", 400);
+        }
+
+        if (!IsValidMobile(nomineePhone))
+        {
+            return new MemberOperationResult(false, "Enter a valid Nominee mobile number (e.g., 017XXXXXXXX).", 400);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.PhotoBase64) && !IsValidImageDataUri(request.PhotoBase64, out var photoErr))
+        {
+            return new MemberOperationResult(false, photoErr, 400);
+        }
+
+        if (!string.IsNullOrWhiteSpace(nomineeSignatureBase64) && !IsValidImageDataUri(nomineeSignatureBase64, out var sigErr))
+        {
+            return new MemberOperationResult(false, sigErr, 400);
         }
 
         var branch = await _db.Branches.FirstOrDefaultAsync(b => b.Id == effectiveBranchId && b.IsActive, ct);
@@ -375,7 +413,7 @@ public sealed class MemberService : IMemberService
             return new MemberOperationResult(false, "Invalid or inactive branch.", 400);
         }
 
-        var duplicateNid = await _db.Members.AnyAsync(m => m.NidNumber == nid, ct);
+        var duplicateNid = await _db.Members.AnyAsync(m => m.TenantId == _tenant.TenantId && m.NidNumber == nid, ct);
         if (duplicateNid)
         {
             return new MemberOperationResult(false, $"A member with NID '{nid}' already exists.", 409);
@@ -402,7 +440,7 @@ public sealed class MemberService : IMemberService
                 FullName = fullName,
                 FullNameBn = string.IsNullOrWhiteSpace(request.FullNameBn) ? null : request.FullNameBn.Trim(),
                 FatherOrSpouseName = string.IsNullOrWhiteSpace(fatherOrSpouse) ? "-" : fatherOrSpouse,
-                DateOfBirth = request.DateOfBirth == default ? new DateOnly(1990, 1, 1) : request.DateOfBirth,
+                DateOfBirth = request.DateOfBirth,
                 Gender = string.IsNullOrWhiteSpace(request.Gender) ? "Female" : request.Gender.Trim(),
                 Occupation = string.IsNullOrWhiteSpace(occupation) ? "General" : occupation,
                 MonthlyIncome = Math.Max(0m, request.MonthlyIncome),
@@ -446,6 +484,11 @@ public sealed class MemberService : IMemberService
                 _db.Entry(member).State = EntityState.Detached;
                 if (member.Nominee is not null)
                     _db.Entry(member.Nominee).State = EntityState.Detached;
+
+                if (await _db.Members.AsNoTracking().AnyAsync(m => m.TenantId == _tenant.TenantId && m.NidNumber == nid, ct))
+                {
+                    return new MemberOperationResult(false, $"A member with NID '{nid}' already exists.", 409);
+                }
 
                 if (attempt == 2)
                 {
@@ -545,13 +588,66 @@ public sealed class MemberService : IMemberService
         if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(phone))
             return new MemberOperationResult(false, "Full Name and Phone are required.", 400);
 
+        if (!IsValidMobile(phone))
+            return new MemberOperationResult(false, "Enter a valid Bangladesh mobile number (e.g., 017XXXXXXXX).", 400);
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (request.DateOfBirth == default || request.DateOfBirth > today || request.DateOfBirth.AddYears(18) > today)
+            return new MemberOperationResult(false, "Valid Date of Birth is required (member must be at least 18 years old).", 400);
+
+        if (!string.IsNullOrWhiteSpace(request.PhotoBase64) && !IsValidImageDataUri(request.PhotoBase64, out var photoErr))
+            return new MemberOperationResult(false, photoErr, 400);
+
+        if (branch.Id != member.BranchId)
+        {
+            var hasOpenLoans = await _db.Loans.AnyAsync(
+                l => l.MemberId == id &&
+                     l.Status != LoanStatus.Closed &&
+                     l.Status != LoanStatus.Rejected &&
+                     l.Status != LoanStatus.WrittenOff,
+                ct);
+            var hasOpenSavings = await _db.SavingsAccounts.AnyAsync(
+                s => s.MemberId == id && (s.IsActive || s.Balance > 0m),
+                ct);
+            var hasPendingWithdrawals = await _db.SavingsWithdrawalRequests.AnyAsync(
+                w => w.MemberId == id &&
+                     (w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved),
+                ct);
+            var hasActiveSamity = await _db.SamityMembers.AnyAsync(
+                sm => sm.MemberId == id && sm.IsActive,
+                ct);
+
+            if (hasOpenLoans || hasOpenSavings || hasPendingWithdrawals || hasActiveSamity)
+            {
+                return new MemberOperationResult(
+                    false,
+                    "Cannot transfer member to another branch while active/pending loans, open savings accounts, pending withdrawals, or active Samity memberships exist.",
+                    400);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(nidNumber))
         {
             var trimmedNid = nidNumber.Trim();
-            var dupNid = await _db.Members.AnyAsync(m => m.Id != id && m.NidNumber == trimmedNid, ct);
+            if (!IsValidNid(trimmedNid))
+                return new MemberOperationResult(false, "NID Number must be 10, 13, or 17 digits.", 400);
+
+            var dupNid = await _db.Members.AnyAsync(m => m.TenantId == _tenant.TenantId && m.Id != id && m.NidNumber == trimmedNid, ct);
             if (dupNid)
                 return new MemberOperationResult(false, $"NID '{trimmedNid}' is already assigned to another member.", 409);
             member.NidNumber = trimmedNid;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.RowVersionBase64))
+        {
+            try
+            {
+                _db.Entry(member).Property(m => m.RowVersion).OriginalValue = Convert.FromBase64String(request.RowVersionBase64.Trim());
+            }
+            catch (FormatException)
+            {
+                return new MemberOperationResult(false, "Invalid concurrency token.", 400);
+            }
         }
 
         if (nidVerified.HasValue)
@@ -569,8 +665,8 @@ public sealed class MemberService : IMemberService
         member.Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim();
         member.PresentAddress = (request.PresentAddress ?? string.Empty).Trim();
         member.PermanentAddress = (request.PermanentAddress ?? string.Empty).Trim();
-        if (request.PhotoBase64 is not null)
-            member.PhotoBase64 = request.PhotoBase64;
+        if (!string.IsNullOrWhiteSpace(request.PhotoBase64))
+            member.PhotoBase64 = request.PhotoBase64.Trim();
 
         if (member.Nominee is not null && !string.IsNullOrWhiteSpace(nomineeName))
         {
@@ -605,7 +701,19 @@ public sealed class MemberService : IMemberService
             Details = $"Updated profile for {member.FullName} ({member.MemberCode})"
         });
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new MemberOperationResult(false, "This member profile was modified by another user. Please reload and try again.", 409);
+        }
+        catch (DbUpdateException)
+        {
+            return new MemberOperationResult(false, "Unable to update member profile due to a duplicate NID or data constraint.", 409);
+        }
+
         member.Branch = branch;
         return new MemberOperationResult(true, null, 200, MapDetail(member));
     }
@@ -620,10 +728,10 @@ public sealed class MemberService : IMemberService
             return new MemberOperationResult(false, "You are not authorized to update NID for this member.", 403);
 
         var nid = (request.NidNumber ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(nid))
-            return new MemberOperationResult(false, "NID Number is required.", 400);
+        if (string.IsNullOrWhiteSpace(nid) || !IsValidNid(nid))
+            return new MemberOperationResult(false, "NID Number must be 10, 13, or 17 digits.", 400);
 
-        var dupNid = await _db.Members.AnyAsync(m => m.Id != id && m.NidNumber == nid, ct);
+        var dupNid = await _db.Members.AnyAsync(m => m.TenantId == _tenant.TenantId && m.Id != id && m.NidNumber == nid, ct);
         if (dupNid)
             return new MemberOperationResult(false, $"NID '{nid}' is already assigned to another member.", 409);
 
@@ -705,12 +813,15 @@ public sealed class MemberService : IMemberService
         if (!CanAccessBranch(member.BranchId))
             return new MemberOperationResult(false, "You are not authorized to verify members in another branch.", 403);
 
+        if (member.Status is MemberStatus.Closed or MemberStatus.Suspended)
+            return new MemberOperationResult(false, $"Cannot perform KYC verification while member status is {member.Status}. Use Member Status workflow to reactivate first.", 400);
+
         member.VerificationStatus = request.Decision;
         member.VerificationRemarks = string.IsNullOrWhiteSpace(request.Remarks)
             ? $"{request.Decision} by {_tenant.UserName ?? "system"}"
             : request.Remarks.Trim();
 
-        if (request.Decision == KycVerificationStatus.Verified)
+        if (request.Decision == KycVerificationStatus.Verified && member.Status == MemberStatus.Inactive)
         {
             member.Status = MemberStatus.Active;
             member.NidVerified = true;
@@ -745,10 +856,30 @@ public sealed class MemberService : IMemberService
         if (string.IsNullOrWhiteSpace(reason))
             return new MemberOperationResult(false, "A reason is required to change member status.", 400);
 
-        if (request.NewStatus == MemberStatus.Closed &&
-            await _db.Loans.AnyAsync(l => l.MemberId == id && l.Status == LoanStatus.Active, ct))
+        if (request.NewStatus == MemberStatus.Closed)
         {
-            return new MemberOperationResult(false, "Cannot close member while active loans remain unpaid.", 400);
+            if (await _db.Loans.AnyAsync(
+                    l => l.MemberId == id &&
+                         l.Status != LoanStatus.Closed &&
+                         l.Status != LoanStatus.Rejected &&
+                         l.Status != LoanStatus.WrittenOff,
+                    ct))
+            {
+                return new MemberOperationResult(false, "Cannot close member while active or pending/approved loans remain open.", 400);
+            }
+
+            if (await _db.SavingsAccounts.AnyAsync(s => s.MemberId == id && s.Balance > 0m, ct))
+            {
+                return new MemberOperationResult(false, "Cannot close member while positive savings balance remains.", 400);
+            }
+
+            if (await _db.SavingsWithdrawalRequests.AnyAsync(
+                    w => w.MemberId == id &&
+                         (w.Status == WithdrawalRequestStatus.Pending || w.Status == WithdrawalRequestStatus.Approved),
+                    ct))
+            {
+                return new MemberOperationResult(false, "Cannot close member while pending or approved savings withdrawal requests exist.", 400);
+            }
         }
 
         member.Status = request.NewStatus;
@@ -779,6 +910,62 @@ public sealed class MemberService : IMemberService
         return new MemberOperationResult(true, null, 200, MapDetail(member));
     }
 
+    private static bool IsValidNid(string nid) =>
+        Regex.IsMatch(nid, @"^(?:\d{10}|\d{13}|\d{17})$");
+
+    private static bool IsValidMobile(string phone)
+    {
+        var normalized = phone.Replace("-", string.Empty).Replace(" ", string.Empty).Trim();
+        return Regex.IsMatch(normalized, @"^(?:\+?88)?01[3-9]\d{8}$");
+    }
+
+    private static bool IsValidImageDataUri(string dataUri, out string error)
+    {
+        error = string.Empty;
+        var trimmed = dataUri.Trim();
+        var match = Regex.Match(trimmed, @"^data:image/(?<fmt>png|jpeg|webp);base64,(?<b64>[A-Za-z0-9+/=]+)$", RegexOptions.IgnoreCase);
+        if (!match.Success)
+        {
+            error = "Photo/signature must be a valid PNG, JPEG, or WebP image.";
+            return false;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(match.Groups["b64"].Value);
+        }
+        catch (FormatException)
+        {
+            error = "Image data is not valid Base64.";
+            return false;
+        }
+
+        if (bytes.Length == 0 || bytes.Length > 2 * 1024 * 1024)
+        {
+            error = "Image size must be between 1 byte and 2 MB.";
+            return false;
+        }
+
+        var fmt = match.Groups["fmt"].Value.ToLowerInvariant();
+        var isValidMagic = fmt switch
+        {
+            "png" => bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47,
+            "jpeg" => bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF,
+            "webp" => bytes.Length >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+                      bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50,
+            _ => false
+        };
+
+        if (!isValidMagic)
+        {
+            error = "Image file content does not match its declared PNG/JPEG/WebP format.";
+            return false;
+        }
+
+        return true;
+    }
+
     private static MemberDetailDto MapDetail(Member m) => new(
         m.Id, m.MemberCode, m.BranchId, m.Branch?.BranchCode ?? "", m.Branch?.NameEn ?? "",
         m.FullName, m.FullNameBn, m.FatherOrSpouseName, m.DateOfBirth, m.Gender,
@@ -787,5 +974,6 @@ public sealed class MemberService : IMemberService
         m.VerificationStatus.ToString(), m.VerificationRemarks, m.Status.ToString(), m.PortalUsername,
         m.Nominee is null ? null : new NomineeDto(
             m.Nominee.FullName, m.Nominee.Relation, m.Nominee.NidNumber,
-            m.Nominee.Phone, m.Nominee.SharePercent, m.Nominee.Address));
+            m.Nominee.Phone, m.Nominee.SharePercent, m.Nominee.Address),
+        m.RowVersion is { Length: > 0 } ? Convert.ToBase64String(m.RowVersion) : null);
 }

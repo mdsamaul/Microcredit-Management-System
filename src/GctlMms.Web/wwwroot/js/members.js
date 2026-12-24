@@ -127,7 +127,8 @@
                                 data-nid-verified="${m.nidVerified ? 'true' : 'false'}"
                                 data-nominee-name="${escapeHtml(m.nomineeName || '')}"
                                 data-nominee-relation="${escapeHtml(m.nomineeRelation || '')}"
-                                data-nominee-phone="${escapeHtml(m.nomineePhone || '')}">
+                                data-nominee-phone="${escapeHtml(m.nomineePhone || '')}"
+                                data-rowversion="${escapeHtml(m.rowVersionBase64 || '')}">
                             <i class="fa-solid fa-pen-to-square"></i>
                         </button>` : '';
 
@@ -210,8 +211,26 @@
         document.getElementById('em-nominee-name').value = btn.dataset.nomineeName || '';
         document.getElementById('em-nominee-relation').value = btn.dataset.nomineeRelation || '';
         document.getElementById('em-nominee-phone').value = btn.dataset.nomineePhone || '';
+        const rvEl = document.getElementById('em-rowversion');
+        if (rvEl) rvEl.value = btn.dataset.rowversion || '';
+        const phEl = document.getElementById('em-photo-b64');
+        if (phEl) phEl.value = '';
+        const phIn = document.getElementById('em-photo-input');
+        if (phIn) phIn.value = '';
 
         bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+
+    const emPhotoInput = document.getElementById('em-photo-input');
+    if (emPhotoInput) {
+        emPhotoInput.addEventListener('change', function (ev) {
+            const f = ev.target.files && ev.target.files[0];
+            const hidden = document.getElementById('em-photo-b64');
+            if (!f) { if (hidden) hidden.value = ''; return; }
+            const reader = new FileReader();
+            reader.onload = function () { if (hidden) hidden.value = reader.result || ''; };
+            reader.readAsDataURL(f);
+        });
     }
 
     if (filterForm) {

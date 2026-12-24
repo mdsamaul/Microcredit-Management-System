@@ -1,6 +1,8 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Enums;
+using GctlMms.Web.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -19,6 +21,7 @@ public class MembersController : ControllerBase
     }
 
     [HttpGet]
+    [RequirePermission("members.list", PermissionOperation.View)]
     public async Task<IActionResult> GetAll(
         [FromQuery] Guid? branchId,
         [FromQuery] string? search,
@@ -43,6 +46,7 @@ public class MembersController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [RequirePermission("members.profile", PermissionOperation.View)]
     public async Task<ActionResult<MemberDetailDto>> GetById(Guid id, CancellationToken ct = default)
     {
         var m = await _memberService.GetByIdAsync(id, ct);
@@ -52,6 +56,7 @@ public class MembersController : ControllerBase
 
     [HttpPost]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.register", PermissionOperation.Add)]
     public async Task<IActionResult> Register([FromBody] RegisterMemberRequest req, CancellationToken ct = default)
     {
         var result = await _memberService.RegisterAsync(req, null, ct);
@@ -67,6 +72,7 @@ public class MembersController : ControllerBase
 
     [HttpPut("{id:guid}")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.profile", PermissionOperation.Edit)]
     public async Task<ActionResult<MemberDetailDto>> UpdateProfile(Guid id, [FromBody] UpdateMemberProfileRequest req, CancellationToken ct = default)
     {
         var result = await _memberService.UpdateProfileAsync(id, req, ct: ct);
@@ -78,6 +84,7 @@ public class MembersController : ControllerBase
 
     [HttpPut("{id:guid}/nid")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.nid", PermissionOperation.Edit)]
     public async Task<ActionResult<MemberDetailDto>> UpdateNid(Guid id, [FromBody] UpdateMemberNidRequest req, CancellationToken ct = default)
     {
         var result = await _memberService.UpdateNidAsync(id, req, ct);
@@ -89,6 +96,7 @@ public class MembersController : ControllerBase
 
     [HttpPut("{id:guid}/nominee")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.nominee", PermissionOperation.Edit)]
     public async Task<ActionResult<MemberDetailDto>> UpdateNominee(Guid id, [FromBody] NomineeDto req, CancellationToken ct = default)
     {
         var result = await _memberService.UpdateNomineeAsync(id, req, ct: ct);
@@ -100,6 +108,7 @@ public class MembersController : ControllerBase
 
     [HttpPost("{id:guid}/verify-kyc")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("members.verification", PermissionOperation.Edit)]
     public async Task<ActionResult<MemberDetailDto>> VerifyKyc(Guid id, [FromBody] VerifyMemberKycRequest req, CancellationToken ct = default)
     {
         var result = await _memberService.VerifyKycAsync(id, req, ct);
@@ -111,6 +120,7 @@ public class MembersController : ControllerBase
 
     [HttpPost("{id:guid}/change-status")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("members.status", PermissionOperation.Edit)]
     public async Task<ActionResult<MemberDetailDto>> ChangeStatus(Guid id, [FromBody] ChangeMemberStatusRequest req, CancellationToken ct = default)
     {
         var result = await _memberService.ChangeStatusAsync(id, req, ct);

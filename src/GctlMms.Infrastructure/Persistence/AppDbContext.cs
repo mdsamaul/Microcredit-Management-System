@@ -137,7 +137,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
 
             e.HasIndex(x => new { x.TenantId, x.MemberCode }).IsUnique();
             e.HasIndex(x => new { x.TenantId, x.BranchId, x.Status });
-            e.HasIndex(x => new { x.TenantId, x.NidNumber });
+            e.HasIndex(x => new { x.TenantId, x.NidNumber }).IsUnique();
 
             e.HasOne(x => x.Branch)
                 .WithMany()

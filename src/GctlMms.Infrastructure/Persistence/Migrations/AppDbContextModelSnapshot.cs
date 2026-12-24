@@ -2316,7 +2316,8 @@ namespace GctlMms.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "MemberCode")
                         .IsUnique();
 
-                    b.HasIndex("TenantId", "NidNumber");
+                    b.HasIndex("TenantId", "NidNumber")
+                        .IsUnique();
 
                     b.HasIndex("TenantId", "BranchId", "Status");
 

@@ -1,7 +1,9 @@
 using System.Text;
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Enums;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -19,6 +21,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.list", PermissionOperation.View)]
     public async Task<IActionResult> Index(
         string? search = null,
         MemberStatus? status = null,
@@ -36,6 +39,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.list", PermissionOperation.View)]
     public async Task<IActionResult> ListJson(
         string? search = null,
         MemberStatus? status = null,
@@ -53,6 +57,7 @@ public class MembersMvcController : Controller
 
     [HttpGet]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.register", PermissionOperation.Add)]
     public async Task<IActionResult> Register(CancellationToken ct = default)
     {
         ViewData["Title"] = "Member Registration";
@@ -64,6 +69,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.list", PermissionOperation.Print)]
     public async Task<IActionResult> ExportCsv(
         string? search = null,
         MemberStatus? status = null,
@@ -80,6 +86,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.register", PermissionOperation.Add)]
     public async Task<IActionResult> Register(
         Guid branchId, string fullName, string? fullNameBn, string fatherOrSpouseName,
         DateOnly dateOfBirth, string gender, string occupation, decimal monthlyIncome,
@@ -128,6 +135,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("members.verification", PermissionOperation.Edit)]
     public async Task<IActionResult> VerifyKyc(Guid id, KycVerificationStatus decision = KycVerificationStatus.Verified, string? remarks = null, CancellationToken ct = default)
     {
         var result = await _memberService.VerifyKycAsync(id, new VerifyMemberKycRequest(decision, remarks ?? string.Empty), ct);
@@ -143,6 +151,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.profile", PermissionOperation.View)]
     public async Task<IActionResult> Details(Guid id, CancellationToken ct = default)
     {
         var snap = await _memberService.GetDetailsSnapshotAsync(id, ct);
@@ -163,18 +172,23 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.profile", PermissionOperation.Edit)]
     public async Task<IActionResult> UpdateProfile(
         Guid id, Guid branchId, string fullName, string? fullNameBn, string fatherOrSpouseName,
         DateOnly dateOfBirth, string gender, string occupation, decimal monthlyIncome,
         string phone, string? email, string presentAddress, string permanentAddress,
         string? nidNumber, bool nidVerified, string? nomineeName, string? nomineeRelation, string? nomineePhone,
         bool returnToIndex = false,
+        string? photoBase64 = null,
+        string? rowVersionBase64 = null,
         CancellationToken ct = default)
     {
         var req = new UpdateMemberProfileRequest(
             branchId, fullName ?? string.Empty, fullNameBn, fatherOrSpouseName ?? string.Empty,
             dateOfBirth, gender ?? "Female", occupation ?? string.Empty, monthlyIncome,
-            phone ?? string.Empty, email, presentAddress ?? string.Empty, permanentAddress ?? string.Empty, null);
+            phone ?? string.Empty, email, presentAddress ?? string.Empty, permanentAddress ?? string.Empty,
+            string.IsNullOrWhiteSpace(photoBase64) ? null : photoBase64,
+            string.IsNullOrWhiteSpace(rowVersionBase64) ? null : rowVersionBase64);
 
         var result = await _memberService.UpdateProfileAsync(id, req, nidNumber, nidVerified, nomineeName, nomineeRelation, nomineePhone, ct);
         if (!result.Succeeded)
@@ -191,6 +205,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("members.status", PermissionOperation.Edit)]
     public async Task<IActionResult> ChangeStatus(Guid id, MemberStatus newStatus, string reason, string? returnTo = null, CancellationToken ct = default)
     {
         var result = await _memberService.ChangeStatusAsync(id, new ChangeMemberStatusRequest(newStatus, reason ?? string.Empty), ct);
@@ -206,6 +221,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.profile", PermissionOperation.View)]
     public async Task<IActionResult> Profile(CancellationToken ct = default)
     {
         var firstId = await _memberService.GetLatestMemberIdAsync(ct);
@@ -214,6 +230,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.nid", PermissionOperation.View)]
     public async Task<IActionResult> Nid(CancellationToken ct = default)
     {
         ViewData["Title"] = "NID Information";
@@ -224,6 +241,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.nid", PermissionOperation.Edit)]
     public async Task<IActionResult> UpdateNid(Guid id, string nidNumber, string? nidDocName, bool nidVerified, CancellationToken ct = default)
     {
         var result = await _memberService.UpdateNidAsync(id, new UpdateMemberNidRequest(nidNumber ?? string.Empty, nidVerified, nidDocName), ct);
@@ -236,6 +254,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.nominee", PermissionOperation.View)]
     public async Task<IActionResult> Nominee(CancellationToken ct = default)
     {
         ViewData["Title"] = "Nominee Information";
@@ -246,6 +265,7 @@ public class MembersMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("members.nominee", PermissionOperation.Edit)]
     public async Task<IActionResult> UpdateNominee(Guid id, string fullName, string relation, string nidNumber, string phone, decimal sharePercent, string? address, string? signatureBase64 = null, bool removeSignature = false, CancellationToken ct = default)
     {
         var req = new NomineeDto(fullName ?? string.Empty, relation ?? "Spouse", nidNumber ?? string.Empty, phone ?? string.Empty, sharePercent, address);
@@ -259,6 +279,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.verification", PermissionOperation.View)]
     public async Task<IActionResult> Verification(CancellationToken ct = default)
     {
         ViewData["Title"] = "Member Verification";
@@ -267,6 +288,7 @@ public class MembersMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("members.status", PermissionOperation.View)]
     public async Task<IActionResult> Status(CancellationToken ct = default)
     {
         ViewData["Title"] = "Member Status";
