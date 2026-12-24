@@ -249,128 +249,173 @@ public sealed class LoanApplicationService : ILoanApplicationService
         if (request.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
             return new LoanOperationResult(false, "Only Weekly and Monthly installment frequencies are supported.", 400);
 
-        var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == request.MemberId, ct);
-        if (member is null)
-            return new LoanOperationResult(false, "Member not found.", 404);
-
-        if (!CanAccessBranch(member.BranchId))
-            return new LoanOperationResult(false, "You are not authorized to submit a loan application for another branch.", 403);
-
-        if (member.Status != MemberStatus.Active || member.VerificationStatus != KycVerificationStatus.Verified)
-            return new LoanOperationResult(false, "Only Verified & Active members can apply for a loan.", 400);
-
-        var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == request.LoanProductId && p.IsActive, ct);
-        if (product is null)
-            return new LoanOperationResult(false, "Invalid or inactive loan product.", 400);
-
-        if (request.RequestedAmount < product.MinAmount || request.RequestedAmount > product.MaxAmount)
-            return new LoanOperationResult(false, $"Requested amount must be between {product.MinAmount:N0} and {product.MaxAmount:N0}.", 400);
-
-        var hasDuplicatePending = await _db.Loans.AnyAsync(l =>
-            l.MemberId == member.Id &&
-            l.LoanProductId == product.Id &&
-            (l.Status == LoanStatus.Pending || l.Status == LoanStatus.Returned), ct);
-
-        if (hasDuplicatePending)
-            return new LoanOperationResult(false, $"Member {member.MemberCode} already has a pending application for {product.NameEn}.", 409);
-
-        var year = DateTime.UtcNow.Year;
-        var count = await _db.Loans.CountAsync(ct) + 1;
-        var loanCode = $"LN-{year}-{count:D4}";
-        while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode, ct))
+        var ownsTx = _db.Database.CurrentTransaction is null;
+        async Task<LoanOperationResult> ExecuteSubmitAsync()
         {
-            count++;
-            loanCode = $"LN-{year}-{count:D4}";
-        }
-
-        var firstDate = request.FirstInstallmentDate == default
-            ? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1))
-            : request.FirstInstallmentDate;
-
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            var loan = new Loan
-            {
-                TenantId = _tenant.TenantId,
-                BranchId = member.BranchId,
-                MemberId = member.Id,
-                LoanProductId = product.Id,
-                LoanCode = loanCode,
-                Purpose = purpose,
-                RequestedAmount = request.RequestedAmount,
-                AnnualInterestRate = request.AnnualInterestRate,
-                InterestMethod = request.InterestMethod,
-                RepaymentMethod = request.RepaymentMethod,
-                Frequency = request.Frequency,
-                InstallmentCount = request.InstallmentCount,
-                FirstInstallmentDate = firstDate,
-                GracePeriodDays = Math.Max(0, request.GracePeriodDays),
-                HolidayRule = request.HolidayRule,
-                MonthEndRule = string.Equals(monthEndRule, "actual", StringComparison.OrdinalIgnoreCase) ? "actual" : "clamp",
-                GuarantorContact = string.IsNullOrWhiteSpace(request.GuarantorContact) ? null : request.GuarantorContact.Trim(),
-                Status = LoanStatus.Pending,
-                CreatedByUserId = _tenant.UserId
-            };
-
-            loan.ApprovalHistory.Add(new LoanApprovalHistory
-            {
-                TenantId = _tenant.TenantId,
-                Stage = "Applied",
-                ActorName = _tenant.UserName ?? "system",
-                ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
-                Amount = request.RequestedAmount,
-                Remarks = purpose
-            });
-
-            var audit = new AuditLog
-            {
-                TenantId = _tenant.TenantId,
-                BranchId = loan.BranchId,
-                Module = "Loan Management",
-                Action = "Submitted Loan Application",
-                RefId = loan.LoanCode,
-                ActorName = _tenant.UserName ?? "system",
-                ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
-                Details = $"Applied {loan.RequestedAmount:N2} for {member.MemberCode} ({product.Code})"
-            };
-
-            _db.Loans.Add(loan);
-            _db.AuditLogs.Add(audit);
-
+            await using var tx = ownsTx ? await _db.Database.BeginTransactionAsync(ct) : null;
             try
             {
-                await _db.SaveChangesAsync(ct);
-                return new LoanOperationResult(true, null, 201, loan.Id, loan.LoanCode, loan.Status.ToString());
-            }
-            catch (DbUpdateException)
-            {
-                _db.Entry(loan).State = EntityState.Detached;
-                foreach (var h in loan.ApprovalHistory)
-                    _db.Entry(h).State = EntityState.Detached;
-                _db.Entry(audit).State = EntityState.Detached;
+                await MemberRowLockHelper.AcquireMemberLockAsync(_db, _tenant.TenantId, request.MemberId, ct);
 
-                var duplicateExists = await _db.Loans.AnyAsync(l =>
+                var member = await _db.Members.FirstOrDefaultAsync(m => m.Id == request.MemberId, ct);
+                if (member is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new LoanOperationResult(false, "Member not found.", 404);
+                }
+
+                if (!CanAccessBranch(member.BranchId))
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new LoanOperationResult(false, "You are not authorized to submit a loan application for another branch.", 403);
+                }
+
+                if (member.Status != MemberStatus.Active || member.VerificationStatus != KycVerificationStatus.Verified)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new LoanOperationResult(false, "Only Verified & Active members can apply for a loan.", 400);
+                }
+
+                var product = await _db.LoanProducts.FirstOrDefaultAsync(p => p.Id == request.LoanProductId && p.IsActive, ct);
+                if (product is null)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new LoanOperationResult(false, "Invalid or inactive loan product.", 400);
+                }
+
+                if (request.RequestedAmount < product.MinAmount || request.RequestedAmount > product.MaxAmount)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
+                    return new LoanOperationResult(false, $"Requested amount must be between {product.MinAmount:N0} and {product.MaxAmount:N0}.", 400);
+                }
+
+                var hasDuplicatePending = await _db.Loans.AnyAsync(l =>
                     l.MemberId == member.Id &&
                     l.LoanProductId == product.Id &&
                     (l.Status == LoanStatus.Pending || l.Status == LoanStatus.Returned), ct);
 
-                if (duplicateExists)
+                if (hasDuplicatePending)
+                {
+                    if (tx is not null) await tx.RollbackAsync(ct);
                     return new LoanOperationResult(false, $"Member {member.MemberCode} already has a pending application for {product.NameEn}.", 409);
+                }
 
-                if (attempt == 2)
-                    return new LoanOperationResult(false, "Unable to generate a unique loan application code. Please retry.", 409);
-
-                count++;
-                loanCode = $"LN-{year}-{count:D4}";
+                var year = DateTime.UtcNow.Year;
+                var count = await _db.Loans.CountAsync(ct) + 1;
+                var loanCode = $"LN-{year}-{count:D4}";
                 while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode, ct))
                 {
                     count++;
                     loanCode = $"LN-{year}-{count:D4}";
                 }
+
+                var firstDate = request.FirstInstallmentDate == default
+                    ? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1))
+                    : request.FirstInstallmentDate;
+
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    var loan = new Loan
+                    {
+                        TenantId = _tenant.TenantId,
+                        BranchId = member.BranchId,
+                        MemberId = member.Id,
+                        LoanProductId = product.Id,
+                        LoanCode = loanCode,
+                        Purpose = purpose,
+                        RequestedAmount = request.RequestedAmount,
+                        AnnualInterestRate = request.AnnualInterestRate,
+                        InterestMethod = request.InterestMethod,
+                        RepaymentMethod = request.RepaymentMethod,
+                        Frequency = request.Frequency,
+                        InstallmentCount = request.InstallmentCount,
+                        FirstInstallmentDate = firstDate,
+                        GracePeriodDays = Math.Max(0, request.GracePeriodDays),
+                        HolidayRule = request.HolidayRule,
+                        MonthEndRule = string.Equals(monthEndRule, "actual", StringComparison.OrdinalIgnoreCase) ? "actual" : "clamp",
+                        GuarantorContact = string.IsNullOrWhiteSpace(request.GuarantorContact) ? null : request.GuarantorContact.Trim(),
+                        Status = LoanStatus.Pending,
+                        CreatedByUserId = _tenant.UserId
+                    };
+
+                    loan.ApprovalHistory.Add(new LoanApprovalHistory
+                    {
+                        TenantId = _tenant.TenantId,
+                        Stage = "Applied",
+                        ActorName = _tenant.UserName ?? "system",
+                        ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
+                        Amount = request.RequestedAmount,
+                        Remarks = purpose
+                    });
+
+                    var audit = new AuditLog
+                    {
+                        TenantId = _tenant.TenantId,
+                        BranchId = loan.BranchId,
+                        Module = "Loan Management",
+                        Action = "Submitted Loan Application",
+                        RefId = loan.LoanCode,
+                        ActorName = _tenant.UserName ?? "system",
+                        ActorRole = _tenant.UserRole ?? AppRoles.LoanOfficer,
+                        Details = $"Applied {loan.RequestedAmount:N2} for {member.MemberCode} ({product.Code})"
+                    };
+
+                    _db.Loans.Add(loan);
+                    _db.AuditLogs.Add(audit);
+
+                    try
+                    {
+                        await _db.SaveChangesAsync(ct);
+                        if (tx is not null) await tx.CommitAsync(ct);
+                        return new LoanOperationResult(true, null, 201, loan.Id, loan.LoanCode, loan.Status.ToString());
+                    }
+                    catch (DbUpdateException)
+                    {
+                        _db.Entry(loan).State = EntityState.Detached;
+                        foreach (var h in loan.ApprovalHistory)
+                            _db.Entry(h).State = EntityState.Detached;
+                        _db.Entry(audit).State = EntityState.Detached;
+
+                        var duplicateExists = await _db.Loans.AnyAsync(l =>
+                            l.MemberId == member.Id &&
+                            l.LoanProductId == product.Id &&
+                            (l.Status == LoanStatus.Pending || l.Status == LoanStatus.Returned), ct);
+
+                        if (duplicateExists)
+                        {
+                            if (tx is not null) await tx.RollbackAsync(ct);
+                            return new LoanOperationResult(false, $"Member {member.MemberCode} already has a pending application for {product.NameEn}.", 409);
+                        }
+
+                        if (attempt == 2)
+                        {
+                            if (tx is not null) await tx.RollbackAsync(ct);
+                            return new LoanOperationResult(false, "Unable to generate a unique loan application code. Please retry.", 409);
+                        }
+
+                        count++;
+                        loanCode = $"LN-{year}-{count:D4}";
+                        while (await _db.Loans.AnyAsync(l => l.LoanCode == loanCode, ct))
+                        {
+                            count++;
+                            loanCode = $"LN-{year}-{count:D4}";
+                        }
+                    }
+                }
+
+                if (tx is not null) await tx.RollbackAsync(ct);
+                return new LoanOperationResult(false, "Unable to submit loan application.", 409);
+            }
+            catch
+            {
+                if (tx is not null) await tx.RollbackAsync(ct);
+                throw;
             }
         }
 
-        return new LoanOperationResult(false, "Unable to submit loan application.", 409);
+        return ownsTx
+            ? await _db.Database.CreateExecutionStrategy().ExecuteAsync(ExecuteSubmitAsync)
+            : await ExecuteSubmitAsync();
     }
 
     public async Task<LoanOperationResult> VerifyAsync(Guid id, VerifyLoanRequest request, CancellationToken ct = default)

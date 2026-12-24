@@ -53,7 +53,8 @@ public record MemberDetailDto(
     string? VerificationRemarks,
     string Status,
     string? PortalUsername,
-    NomineeDto? Nominee
+    NomineeDto? Nominee,
+    string? RowVersionBase64 = null
 );
 
 public record RegisterMemberRequest(
@@ -89,7 +90,8 @@ public record UpdateMemberProfileRequest(
     string? Email,
     string PresentAddress,
     string PermanentAddress,
-    string? PhotoBase64
+    string? PhotoBase64,
+    string? RowVersionBase64 = null
 );
 
 public record UpdateMemberNidRequest(
@@ -150,7 +152,8 @@ public record MemberDirectoryItemDto(
     string? SamityName,
     string? NomineeName,
     string? NomineeRelation,
-    string? NomineePhone
+    string? NomineePhone,
+    string? RowVersionBase64 = null
 );
 
 public record MemberListResultDto(

@@ -157,7 +157,8 @@
                                                 data-nid-verified="@(m.NidVerified ? "true" : "false")"
                                                 data-nominee-name="@(m.NomineeName ?? "")"
                                                 data-nominee-relation="@(m.NomineeRelation ?? "")"
-                                                data-nominee-phone="@(m.NomineePhone ?? "")">
+                                                data-nominee-phone="@(m.NomineePhone ?? "")"
+                                                data-rowversion="@(m.RowVersionBase64 ?? "")">
                                             <i class="fa-solid fa-pen-to-square"></i>
                                         </button>
                                     }
@@ -213,6 +214,8 @@
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="id" id="em-id" />
                 <input type="hidden" name="returnToIndex" value="true" />
+                <input type="hidden" name="rowVersionBase64" id="em-rowversion" />
+                <input type="hidden" name="photoBase64" id="em-photo-b64" />
                 <div class="modal-header bg-navy text-white">
                     <h5 class="modal-title" id="editMemberModalLabel">
                         <i class="fa-solid fa-pen-to-square me-2"></i>Edit Member <span id="em-code-badge" class="badge bg-light text-dark ms-2"></span>
@@ -302,6 +305,10 @@
                         <div class="col-md-4">
                             <label class="form-label small fw-semibold">Nominee Phone</label>
                             <input type="text" name="nomineePhone" id="em-nominee-phone" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-12 mt-2">
+                            <label class="form-label small fw-semibold">Replace Photo (PNG / JPG / WebP, optional)</label>
+                            <input type="file" id="em-photo-input" accept="image/png,image/jpeg,image/webp" class="form-control form-control-sm" />
                         </div>
                     </div>
                 </div>

@@ -231,6 +231,8 @@
             </div>
             <form asp-controller="MembersMvc" asp-action="UpdateProfile" asp-route-id="@Model.Id" method="post">
                 @Html.AntiForgeryToken()
+                <input type="hidden" name="rowVersionBase64" value="@(Model.RowVersion is { Length: > 0 } ? Convert.ToBase64String(Model.RowVersion) : "")" />
+                <input type="hidden" name="photoBase64" id="dp-photo-b64" />
                 <div class="modal-body">
                     <div class="row g-2">
                         <div class="col-md-4">
@@ -270,6 +272,7 @@
                         <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Name</label><input name="nomineeName" class="form-control form-control-sm" value="@Model.Nominee?.FullName" /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Relationship</label><input name="nomineeRelation" class="form-control form-control-sm" value="@Model.Nominee?.Relation" /></div>
                         <div class="col-md-4"><label class="form-label small fw-semibold">Nominee Phone</label><input name="nomineePhone" class="form-control form-control-sm" value="@Model.Nominee?.Phone" /></div>
+                        <div class="col-12 mt-2"><label class="form-label small fw-semibold">Replace Photo (PNG / JPG / WebP, optional)</label><input type="file" id="dp-photo-input" accept="image/png,image/jpeg,image/webp" class="form-control form-control-sm" /></div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -285,6 +288,14 @@
 <script>
 document.getElementById('mp-selector')?.addEventListener('change', (ev) => {
     if (ev.target.value) window.location.href = ev.target.value;
+});
+document.getElementById('dp-photo-input')?.addEventListener('change', (ev) => {
+    const f = ev.target.files[0];
+    const hidden = document.getElementById('dp-photo-b64');
+    if (!f) { if (hidden) hidden.value = ''; return; }
+    const reader = new FileReader();
+    reader.onload = () => { if (hidden) hidden.value = reader.result || ''; };
+    reader.readAsDataURL(f);
 });
 </script>
 }
