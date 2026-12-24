@@ -1,8 +1,10 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Infrastructure.Identity;
 using GctlMms.Infrastructure.Persistence;
+using GctlMms.Web.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -24,14 +26,47 @@ public class AdminMvcController : Controller
         _userManager = userManager;
     }
 
+    [RequirePermission("reports", PermissionOperation.View)]
     public async Task<IActionResult> Reports()
     {
+        if (!_tenant.HasTenant || _tenant.TenantId == Guid.Empty)
+            return Forbid();
+
+        var isHeadOfficeRole = _tenant.UserRole is AppRoles.Admin or AppRoles.Accountant;
+        Guid? scopedBranchId = null;
+        if (!isHeadOfficeRole)
+        {
+            if (!_tenant.BranchId.HasValue || _tenant.BranchId.Value == Guid.Empty)
+                return Forbid();
+            scopedBranchId = _tenant.BranchId.Value;
+        }
+
         ViewData["Title"] = "MIS Reports & PAR Analysis";
-        var branches = await _db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
-        var members = await _db.Members.AsNoTracking().ToListAsync();
-        var loans = await _db.Loans.AsNoTracking().Include(l => l.ScheduleItems).ToListAsync();
-        var savings = await _db.SavingsAccounts.AsNoTracking().ToListAsync();
-        var collections = await _db.LoanCollections.AsNoTracking().Where(c => c.Status == CollectionStatus.Posted).ToListAsync();
+
+        var tenantId = _tenant.TenantId;
+        var branchesQuery = _db.Branches.AsNoTracking().Where(b => b.TenantId == tenantId);
+        var membersQuery = _db.Members.AsNoTracking().Where(m => m.TenantId == tenantId);
+        var loansQuery = _db.Loans.AsNoTracking().Where(l => l.TenantId == tenantId);
+        var savingsQuery = _db.SavingsAccounts.AsNoTracking().Where(s => s.TenantId == tenantId);
+        var collectionsQuery = _db.LoanCollections.AsNoTracking().Where(c => c.TenantId == tenantId && c.Status == CollectionStatus.Posted);
+        var auditQuery = _db.AuditLogs.AsNoTracking().Where(a => a.TenantId == tenantId);
+
+        if (scopedBranchId.HasValue)
+        {
+            var bId = scopedBranchId.Value;
+            branchesQuery = branchesQuery.Where(b => b.Id == bId);
+            membersQuery = membersQuery.Where(m => m.BranchId == bId);
+            loansQuery = loansQuery.Where(l => l.BranchId == bId);
+            savingsQuery = savingsQuery.Where(s => s.BranchId == bId);
+            collectionsQuery = collectionsQuery.Where(c => c.BranchId == bId);
+            auditQuery = auditQuery.Where(a => a.BranchId == bId);
+        }
+
+        var branches = await branchesQuery.OrderBy(b => b.BranchCode).ToListAsync();
+        var members = await membersQuery.ToListAsync();
+        var loans = await loansQuery.Include(l => l.ScheduleItems).ToListAsync();
+        var savings = await savingsQuery.ToListAsync();
+        var collections = await collectionsQuery.ToListAsync();
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var branchRows = branches.Select(b =>
@@ -53,7 +88,7 @@ public class AdminMvcController : Controller
             );
         }).ToList();
 
-        ViewBag.AuditLogs = await _db.AuditLogs.AsNoTracking()
+        ViewBag.AuditLogs = await auditQuery
             .OrderByDescending(a => a.TimestampUtc)
             .Take(30)
             .ToListAsync();
