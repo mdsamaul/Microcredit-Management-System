@@ -12,11 +12,16 @@ public class OperationsControlService : IOperationsControlService
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
+    private readonly ICashBankAccountResolver _accountResolver;
 
-    public OperationsControlService(AppDbContext db, ITenantContext tenant)
+    public OperationsControlService(
+        AppDbContext db,
+        ITenantContext tenant,
+        ICashBankAccountResolver? accountResolver = null)
     {
         _db = db;
         _tenant = tenant;
+        _accountResolver = accountResolver ?? new CashBankAccountResolver(db, tenant);
     }
 
     private bool IsBranchLocked =>
@@ -736,18 +741,18 @@ public class OperationsControlService : IOperationsControlService
                         400);
                 }
 
-                var tenantCfg = await _db.Tenants.AsNoTracking()
-                    .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
-
-                var cashCode = (tenantCfg?.CashGlAccountCode ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(cashCode))
+                var cashRes = await _accountResolver.ResolveCashAccountAsync(ct);
+                if (!cashRes.Success || cashRes.Account is null)
                 {
                     if (tx is not null) await tx.RollbackAsync(ct);
                     return new CashHandoverOperationResult(
                         false,
-                        "Accounting configuration incomplete: Admin must configure the Cash GL Account in Organization Settings before posting adjustments.",
-                        400);
+                        cashRes.Error ?? "Accounting configuration incomplete: Admin must configure the Cash GL Account in Organization Settings before posting adjustments.",
+                        cashRes.StatusCode);
                 }
+
+                var tenantCfg = await _db.Tenants.AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
 
                 var isExcess = h.VarianceAmount > 0m;
                 var configuredOffsetCode = isExcess
@@ -773,20 +778,17 @@ public class OperationsControlService : IOperationsControlService
                         400);
                 }
 
-                var cashAcc = await _db.ChartOfAccounts.AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == cashCode && c.IsActive, ct);
                 var offsetAcc = await _db.ChartOfAccounts.AsNoTracking()
                     .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == configuredOffsetCode && c.IsActive, ct);
 
                 var expectedOffsetCat = isExcess ? AccountCategory.Income : AccountCategory.Expense;
-                if (cashAcc is null || cashAcc.Category != AccountCategory.Asset ||
-                    offsetAcc is null || offsetAcc.Category != expectedOffsetCat ||
-                    cashAcc.Id == offsetAcc.Id)
+                if (offsetAcc is null || offsetAcc.Category != expectedOffsetCat ||
+                    cashRes.Account.ChartOfAccountId == offsetAcc.Id)
                 {
                     if (tx is not null) await tx.RollbackAsync(ct);
                     return new CashHandoverOperationResult(
                         false,
-                        $"Accounting configuration incomplete: active Asset GL '{cashCode}' and distinct active {expectedOffsetCat} GL '{configuredOffsetCode}' are required.",
+                        $"Accounting configuration incomplete: active Asset GL '{cashRes.Account.AccountCode}' and distinct active {expectedOffsetCat} GL '{configuredOffsetCode}' are required.",
                         400);
                 }
 
@@ -812,7 +814,7 @@ public class OperationsControlService : IOperationsControlService
                         new()
                         {
                             TenantId = _tenant.TenantId,
-                            AccountId = isExcess ? cashAcc.Id : offsetAcc.Id,
+                            AccountId = isExcess ? cashRes.Account.ChartOfAccountId : offsetAcc.Id,
                             Debit = absVar,
                             Credit = 0m,
                             Memo = narration
@@ -820,7 +822,7 @@ public class OperationsControlService : IOperationsControlService
                         new()
                         {
                             TenantId = _tenant.TenantId,
-                            AccountId = isExcess ? offsetAcc.Id : cashAcc.Id,
+                            AccountId = isExcess ? offsetAcc.Id : cashRes.Account.ChartOfAccountId,
                             Debit = 0m,
                             Credit = absVar,
                             Memo = narration
@@ -1380,19 +1382,9 @@ public class OperationsControlService : IOperationsControlService
         var branchId = branch.Id;
         var todayUtc = DateOnly.FromDateTime(DateTime.UtcNow);
 
-        var tenantCfg = await _db.Tenants.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
-        var cashGlCode = (tenantCfg?.CashGlAccountCode ?? string.Empty).Trim();
-
-        ChartOfAccount? cashAcc = null;
-        if (!string.IsNullOrWhiteSpace(cashGlCode))
-        {
-            cashAcc = await _db.ChartOfAccounts.AsNoTracking()
-                .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId &&
-                                          c.AccountCode == cashGlCode &&
-                                          c.IsActive &&
-                                          c.Category == AccountCategory.Asset, ct);
-        }
+        var cashRes = await _accountResolver.ResolveCashAccountAsync(ct);
+        var cashAcc = cashRes.Success ? cashRes.Account : null;
+        var cashGlCode = cashAcc?.AccountCode ?? string.Empty;
 
         decimal cashOpening = 0m;
         decimal cashDayNet = 0m;
@@ -1400,7 +1392,7 @@ public class OperationsControlService : IOperationsControlService
         {
             var priorLines = await _db.VoucherLines.AsNoTracking()
                 .Where(l => l.TenantId == _tenant.TenantId &&
-                            l.AccountId == cashAcc.Id &&
+                            l.AccountId == cashAcc.ChartOfAccountId &&
                             l.Voucher != null &&
                             l.Voucher.BranchId == branchId &&
                             l.Voucher.Status == VoucherStatus.Posted &&
@@ -1412,7 +1404,7 @@ public class OperationsControlService : IOperationsControlService
 
             var dayLines = await _db.VoucherLines.AsNoTracking()
                 .Where(l => l.TenantId == _tenant.TenantId &&
-                            l.AccountId == cashAcc.Id &&
+                            l.AccountId == cashAcc.ChartOfAccountId &&
                             l.Voucher != null &&
                             l.Voucher.BranchId == branchId &&
                             l.Voucher.Status == VoucherStatus.Posted &&
@@ -1603,7 +1595,7 @@ public class OperationsControlService : IOperationsControlService
             new(12, "PENDING_WRITEOFF_REQUESTS", "Pending Loan Write-Off Requests", true, false,
                 $"{pendingWriteOffs} loan write-off request(s) pending review (advisory)."),
             new(13, "CASH_COA_ACTIVE", "Configured Cash GL Account Active", cashAcc is not null, true,
-                cashAcc is not null ? $"Configured Cash GL '{cashGlCode}' ({cashAcc.NameEn}) is active." : "Admin must configure an active Asset Cash GL Account in Organization Settings."),
+                cashAcc is not null ? $"Configured Cash GL '{cashGlCode}' ({cashAcc.AccountName}) is active." : "Admin must configure an active Asset Cash GL Account in Organization Settings."),
             new(14, "CASH_BALANCE_NON_NEGATIVE", "Non-Negative Closing Cash Balance", cashClosing >= 0m, true,
                 cashClosing >= 0m ? $"Closing GL cash balance: {cashClosing:N2}." : $"Negative closing cash balance ({cashClosing:N2}) must be reconciled."),
             new(15, "TRIAL_BALANCE_BALANCED", "Full Branch Trial Balance Equality", trialBalanceOk, true,

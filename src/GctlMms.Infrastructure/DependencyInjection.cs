@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddScoped<ILoanLifecycleService, LoanLifecycleService>();
         services.AddScoped<ISavingsService, SavingsService>();
         services.AddScoped<IVoucherCoreService, VoucherCoreService>();
+        services.AddScoped<ICashBankAccountResolver, CashBankAccountResolver>();
         services.AddScoped<IVoucherService, VoucherService>();
         services.AddScoped<IGeneralLedgerService, GeneralLedgerService>();
         services.AddScoped<ICashBookService, CashBookService>();

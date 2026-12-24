@@ -14,12 +14,18 @@ public class IncomeExpenseService : IIncomeExpenseService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenant;
     private readonly IVoucherService _voucherService;
+    private readonly ICashBankAccountResolver _accountResolver;
 
-    public IncomeExpenseService(AppDbContext db, ITenantContext tenant, IVoucherService voucherService)
+    public IncomeExpenseService(
+        AppDbContext db,
+        ITenantContext tenant,
+        IVoucherService voucherService,
+        ICashBankAccountResolver? accountResolver = null)
     {
         _db = db;
         _tenant = tenant;
         _voucherService = voucherService;
+        _accountResolver = accountResolver ?? new CashBankAccountResolver(db, tenant);
     }
 
     private bool IsHeadOfficeRole =>
@@ -645,46 +651,23 @@ public class IncomeExpenseService : IIncomeExpenseService
             return new VoucherOperationResultDto(false, $"Selected {(isIncome ? "Income" : "Expense")} category account is invalid or inactive.", 400);
 
         var sourceNorm = (request.PaymentSource ?? string.Empty).Trim();
-        ChartOfAccount? sourceCoa;
+        Guid sourceAccountId;
 
         if (sourceNorm.Equals("Cash", StringComparison.OrdinalIgnoreCase))
         {
-            var tenant = await _db.Tenants.AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Id == _tenant.TenantId, ct);
-            if (tenant is null || string.IsNullOrWhiteSpace(tenant.CashGlAccountCode))
-                return new VoucherOperationResultDto(false, "Accounting configuration incomplete: Tenant Cash GL account is not configured.", 400);
+            var cashRes = await _accountResolver.ResolveCashAccountAsync(ct);
+            if (!cashRes.Success || cashRes.Account is null)
+                return new VoucherOperationResultDto(false, cashRes.Error, cashRes.StatusCode);
 
-            var cashCode = tenant.CashGlAccountCode.Trim();
-            sourceCoa = await _db.ChartOfAccounts.AsNoTracking()
-                .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.AccountCode == cashCode, ct);
-
-            if (sourceCoa is null || !sourceCoa.IsActive || sourceCoa.Category != AccountCategory.Asset)
-                return new VoucherOperationResultDto(false, $"Configured Cash GL account '{cashCode}' is missing, inactive, or not an Asset account.", 400);
+            sourceAccountId = cashRes.Account.ChartOfAccountId;
         }
         else if (sourceNorm.Equals("Bank", StringComparison.OrdinalIgnoreCase))
         {
-            if (!request.BankAccountId.HasValue || request.BankAccountId.Value == Guid.Empty)
-                return new VoucherOperationResultDto(false, "Bank account selection is required when Payment Source is Bank.", 400);
+            var bankRes = await _accountResolver.ResolveBankAccountAsync(request.BankAccountId, ct);
+            if (!bankRes.Success || bankRes.Account is null)
+                return new VoucherOperationResultDto(false, bankRes.Error, bankRes.StatusCode);
 
-            var bank = await _db.BankAccounts.AsNoTracking()
-                .FirstOrDefaultAsync(b => b.TenantId == _tenant.TenantId && b.Id == request.BankAccountId.Value, ct);
-            if (bank is null)
-                return new VoucherOperationResultDto(false, "Selected bank account was not found.", 400);
-
-            if (!CanAccessBranch(bank.BranchId))
-                return new VoucherOperationResultDto(false, "You are not authorized to use a bank account from another branch.", 403);
-
-            if (!bank.IsActive)
-                return new VoucherOperationResultDto(false, "Selected bank account is inactive.", 400);
-
-            if (!bank.IsVerified)
-                return new VoucherOperationResultDto(false, "Selected bank account is not verified.", 400);
-
-            sourceCoa = await _db.ChartOfAccounts.AsNoTracking()
-                .FirstOrDefaultAsync(c => c.TenantId == _tenant.TenantId && c.Id == bank.ChartOfAccountId, ct);
-
-            if (sourceCoa is null || !sourceCoa.IsActive || sourceCoa.Category != AccountCategory.Asset)
-                return new VoucherOperationResultDto(false, $"Bank account '{bank.Code}' is mapped to a missing, inactive, or non-Asset GL account.", 400);
+            sourceAccountId = bankRes.Account.ChartOfAccountId;
         }
         else
         {
@@ -692,8 +675,8 @@ public class IncomeExpenseService : IIncomeExpenseService
         }
 
         var voucherType = isIncome ? VoucherType.RV : VoucherType.PV;
-        var drId = isIncome ? sourceCoa.Id : catAcc.Id;
-        var crId = isIncome ? catAcc.Id : sourceCoa.Id;
+        var drId = isIncome ? sourceAccountId : catAcc.Id;
+        var crId = isIncome ? catAcc.Id : sourceAccountId;
 
         var voucherReq = new CreateVoucherRequest(
             request.BranchId,
