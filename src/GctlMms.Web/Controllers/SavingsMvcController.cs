@@ -1,6 +1,8 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Enums;
+using GctlMms.Web.Filters;
 using GctlMms.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,6 +20,7 @@ public class SavingsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("savings.accounts", PermissionOperation.View)]
     public async Task<IActionResult> Index(string? tab = "accounts", Guid? accountId = null, string? search = null, CancellationToken ct = default)
     {
         ViewData["Title"] = "Savings Management";
@@ -29,6 +32,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("savings.accounts", PermissionOperation.Add)]
     public async Task<IActionResult> OpenAccount(
         Guid memberId,
         SavingsAccountType accountType,
@@ -59,6 +63,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("savings.deposit", PermissionOperation.Add)]
     public async Task<IActionResult> Deposit(
         Guid savingsAccountId,
         decimal amount,
@@ -87,6 +92,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("savings.periodic", PermissionOperation.Add)]
     public async Task<IActionResult> PostBatchPeriodicDeposit(
         DateOnly depositDate,
         Guid[] selectedAccountIds,
@@ -124,6 +130,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("savings.withdraw", PermissionOperation.Add)]
     public async Task<IActionResult> RequestWithdrawal(Guid savingsAccountId, decimal amount, string reason, CancellationToken ct = default)
     {
         var result = await _savingsService.RequestWithdrawalAsync(
@@ -145,6 +152,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("savings.withdraw", PermissionOperation.Edit)]
     public async Task<IActionResult> ApproveWithdrawal(Guid id, bool approve, string? remarks = null, CancellationToken ct = default)
     {
         var result = await _savingsService.ReviewWithdrawalAsync(id, new ReviewWithdrawalDto(approve, remarks), ct);
@@ -164,6 +172,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("savings.withdraw", PermissionOperation.Add)]
     public async Task<IActionResult> DisburseWithdrawal(Guid id, string paymentMethod = "Cash", CancellationToken ct = default)
     {
         var result = await _savingsService.DisburseWithdrawalAsync(id, paymentMethod, ct);
@@ -182,6 +191,7 @@ public class SavingsMvcController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Accountant}")]
+    [RequirePermission("savings.interest", PermissionOperation.Add)]
     public async Task<IActionResult> PostBatchInterest(decimal ratePercent, int periodMonths, decimal minBalance, DateOnly? postingDate = null, CancellationToken ct = default)
     {
         var result = await _savingsService.PostBatchInterestAsync(
@@ -201,6 +211,7 @@ public class SavingsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("savings.statement", PermissionOperation.View)]
     public async Task<IActionResult> Statement(Guid id, CancellationToken ct = default)
     {
         var dto = await _savingsService.GetStatementAsync(id, ct);
@@ -211,6 +222,7 @@ public class SavingsMvcController : Controller
     }
 
     [HttpGet]
+    [RequirePermission("savings.deposit", PermissionOperation.View)]
     public async Task<IActionResult> DepositReceipt(Guid id, CancellationToken ct = default)
     {
         var dto = await _savingsService.GetDepositReceiptAsync(id, ct);

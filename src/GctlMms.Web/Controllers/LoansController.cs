@@ -1,10 +1,12 @@
 using GctlMms.Application.Common.Interfaces;
+using GctlMms.Application.Common.Interfaces.AccountsFinance;
 using GctlMms.Application.DTOs;
 using GctlMms.Domain.Entities;
 using GctlMms.Domain.Enums;
 using GctlMms.Domain.Services;
 using GctlMms.Infrastructure.Persistence;
 using GctlMms.Infrastructure.Services;
+using GctlMms.Web.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -40,6 +42,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpGet("products")]
+    [RequirePermission("loans.application", PermissionOperation.View)]
     public async Task<ActionResult<List<LoanProductDetailDto>>> GetProducts(CancellationToken ct = default)
     {
         var items = await _productService.GetActiveProductsAsync(ct);
@@ -48,6 +51,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("products")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("groups.products", PermissionOperation.Add)]
     public async Task<IActionResult> SaveProduct([FromBody] SaveLoanProductRequest req, CancellationToken ct = default)
     {
         var result = await _productService.SaveAsync(req, ct);
@@ -58,6 +62,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpPost("simulate")]
+    [RequirePermission("loans.schedule", PermissionOperation.View)]
     public ActionResult<ScheduleSummaryResult> Simulate([FromBody] SimulateScheduleRequest req)
     {
         if (req.Frequency is not (InstallmentFrequency.Weekly or InstallmentFrequency.Monthly))
@@ -78,6 +83,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpGet]
+    [RequirePermission("loans.application", PermissionOperation.View)]
     public async Task<IActionResult> GetAll(
         [FromQuery] Guid? branchId,
         [FromQuery] Guid? loanProductId,
@@ -110,6 +116,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [RequirePermission("loans.application", PermissionOperation.View)]
     public async Task<IActionResult> GetDetails(Guid id, CancellationToken ct = default)
     {
         var details = await _loanAppService.GetDetailsAsync(id, ct);
@@ -118,6 +125,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpGet("{id:guid}/schedule")]
+    [RequirePermission("loans.schedule", PermissionOperation.View)]
     public async Task<IActionResult> GetSchedule(Guid id, CancellationToken ct = default)
     {
         var dto = await _disbursementService.GetScheduleAsync(id, ct);
@@ -143,6 +151,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("apply")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.application", PermissionOperation.Add)]
     public async Task<IActionResult> Apply([FromBody] ApplyLoanRequest req, CancellationToken ct = default)
     {
         var result = await _loanAppService.SubmitApplicationAsync(req, "clamp", ct);
@@ -160,6 +169,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("{id:guid}/verify")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.verification", PermissionOperation.Edit)]
     public async Task<IActionResult> Verify(Guid id, [FromBody] VerifyLoanRequest req, CancellationToken ct = default)
     {
         var result = await _loanAppService.VerifyAsync(id, req, ct);
@@ -171,6 +181,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("{id:guid}/approve")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("loans.approval", PermissionOperation.Edit)]
     public async Task<IActionResult> Approve(Guid id, [FromBody] ApproveLoanRequest req, CancellationToken ct = default)
     {
         var result = await _loanAppService.ReviewAsync(id, req, ct);
@@ -182,6 +193,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("{id:guid}/disburse")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("loans.disbursement", PermissionOperation.Add)]
     public async Task<IActionResult> Disburse(Guid id, [FromBody] DisburseLoanRequest req, CancellationToken ct = default)
     {
         var result = await _disbursementService.DisburseAsync(id, req, ct);
@@ -206,6 +218,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpPost("reschedule/preview")]
+    [RequirePermission("ops.rescheduling", PermissionOperation.View)]
     public async Task<IActionResult> PreviewReschedule([FromBody] ReschedulePreviewRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.PreviewRescheduleAsync(req, ct);
@@ -216,6 +229,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("reschedule")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer},{AppRoles.Cashier}")]
+    [RequirePermission("ops.rescheduling", PermissionOperation.Add)]
     public async Task<IActionResult> SubmitReschedule([FromBody] SubmitRescheduleRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.SubmitRescheduleAsync(req, ct);
@@ -226,6 +240,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("reschedule/{id:guid}/review")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("ops.rescheduling", PermissionOperation.Edit)]
     public async Task<IActionResult> ReviewReschedule(Guid id, [FromBody] ReviewLifecycleRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.ReviewRescheduleAsync(id, req, ct);
@@ -236,6 +251,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("writeoff")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.LoanOfficer}")]
+    [RequirePermission("loans.closing", PermissionOperation.Add)]
     public async Task<IActionResult> SubmitWriteOff([FromBody] SubmitWriteOffRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.SubmitWriteOffAsync(req, ct);
@@ -246,6 +262,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("writeoff/{id:guid}/review")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager}")]
+    [RequirePermission("loans.closing", PermissionOperation.Edit)]
     public async Task<IActionResult> ReviewWriteOff(Guid id, [FromBody] ReviewLifecycleRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.ReviewWriteOffAsync(id, req, ct);
@@ -255,6 +272,7 @@ public class LoansController : ControllerBase
     }
 
     [HttpPost("settlement-quote")]
+    [RequirePermission("loans.closing", PermissionOperation.View)]
     public async Task<IActionResult> SettlementQuote([FromBody] SettlementQuoteRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.CalculateSettlementQuoteAsync(req, ct);
@@ -265,6 +283,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("{id:guid}/settle")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("loans.closing", PermissionOperation.Add)]
     public async Task<IActionResult> SettleLoan(Guid id, [FromBody] PostSettlementRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.SettleLoanAsync(req with { LoanId = id }, ct);
@@ -275,6 +294,7 @@ public class LoansController : ControllerBase
 
     [HttpPost("{id:guid}/close")]
     [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Manager},{AppRoles.Cashier}")]
+    [RequirePermission("loans.closing", PermissionOperation.Add)]
     public async Task<IActionResult> CloseLoan(Guid id, [FromBody] CloseLoanRequest req, CancellationToken ct = default)
     {
         var result = await _lifecycleService.SettleLoanAsync(
